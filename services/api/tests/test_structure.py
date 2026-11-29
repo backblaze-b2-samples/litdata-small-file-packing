@@ -100,3 +100,26 @@ def test_all_layers_exist():
         assert layer_dir.exists(), f"Missing layer directory: app/{layer}/"
         init_file = layer_dir / "__init__.py"
         assert init_file.exists(), f"Missing __init__.py in app/{layer}/"
+
+
+def _modules_importing(prefix: str) -> set[str]:
+    found = set()
+    for pyfile in _get_python_files(APP_ROOT):
+        if any(imp == prefix or imp.startswith(prefix + ".") for imp in _get_imports(pyfile)):
+            found.add(str(pyfile.relative_to(APP_ROOT.parent)))
+    return found
+
+
+def test_litdata_confined_to_its_boundary_and_services():
+    """LitData touches B2 only through repo/litdata_storage.py's storage options."""
+    allowed = {
+        "app/repo/litdata_storage.py",
+        "app/service/packing.py",
+        "app/service/streaming.py",
+    }
+    assert _modules_importing("litdata") <= allowed
+
+
+def test_torch_confined_to_model_training_streaming():
+    allowed = {"app/service/model.py", "app/service/training.py", "app/service/streaming.py"}
+    assert _modules_importing("torch") <= allowed

@@ -8,7 +8,22 @@ import {
 } from "@tanstack/react-query";
 import {
   ApiError,
+  createDataset,
+  createRun,
+  createVersion,
+  deleteDataset,
   deleteFile,
+  deleteRun,
+  getCheckpointUrl,
+  getChunks,
+  getDataset,
+  getDatasetStats,
+  getItem,
+  getRawFiles,
+  getRun,
+  listDatasets,
+  listRuns,
+  updateDataset,
   getDownloadUrl,
   getFileDetail,
   getFiles,
@@ -18,10 +33,18 @@ import {
   getUploadActivity,
 } from "@/lib/api-client";
 import type {
+  Dataset,
+  DatasetCreate,
+  DatasetUpdate,
   FileMetadata,
   FileMetadataDetail,
   FileUrlResponse,
-} from "@vibe-coding-starter-kit/shared";
+  JobStatus,
+  RunCreate,
+  RunReport,
+  RunSummary,
+  VersionCreate,
+} from "@litdata-small-file-packing/shared";
 import { qk } from "@/lib/generated/query-keys";
 
 // Query keys are GENERATED from the API contract (`pnpm gen:api`) and their
@@ -166,5 +189,164 @@ export function useDeleteFile() {
       dropDeletedFileFromCache(qc, fileKey);
       qc.invalidateQueries({ queryKey: qk.all });
     },
+  });
+}
+
+// --- Datasets and runs ------------------------------------------------------
+//
+// Long work (generate + pack, re-pack, train, benchmark) runs in the API's job
+// worker and reports progress in `status`. Detail queries poll every 2s while
+// that status is queued/running and stop by themselves once it settles, so an
+// idle page costs nothing.
+
+const ACTIVE_POLL_MS = 2_000;
+
+export function isActive(status: JobStatus | undefined): boolean {
+  return status?.state === "queued" || status?.state === "running";
+}
+
+export function useDatasets() {
+  return useQuery({
+    queryKey: qk.datasets(),
+    queryFn: () => listDatasets(),
+    refetchInterval: (q) =>
+      q.state.data?.items.some((d) => isActive(d.status)) ? ACTIVE_POLL_MS : false,
+  });
+}
+
+export function useDatasetStats() {
+  return useQuery({ queryKey: qk.datasetStats(), queryFn: getDatasetStats });
+}
+
+export function useDataset(datasetId: string) {
+  return useQuery<Dataset, ApiError>({
+    queryKey: qk.dataset(datasetId),
+    queryFn: () => getDataset(datasetId),
+    enabled: !!datasetId,
+    refetchInterval: (q) => (isActive(q.state.data?.status) ? ACTIVE_POLL_MS : false),
+  });
+}
+
+export function useChunks(datasetId: string, version: number | undefined) {
+  return useQuery({
+    queryKey: qk.chunks(datasetId, version ?? 0),
+    queryFn: () => getChunks(datasetId, version as number),
+    enabled: !!datasetId && !!version,
+    staleTime: Infinity, // a packed version is immutable
+  });
+}
+
+export function useRawFiles(datasetId: string, cursor: string | undefined) {
+  return useQuery({
+    queryKey: qk.rawFiles(datasetId, cursor),
+    queryFn: () => getRawFiles(datasetId, cursor),
+    enabled: !!datasetId,
+  });
+}
+
+export function useItem(datasetId: string, version: number | undefined, index: number | undefined) {
+  return useQuery({
+    queryKey: qk.item(datasetId, version ?? 0, index ?? -1),
+    queryFn: () => getItem(datasetId, version as number, index as number),
+    enabled: !!datasetId && !!version && index !== undefined && index >= 0,
+    staleTime: Infinity,
+    retry: false,
+  });
+}
+
+export function useRuns(datasetId?: string) {
+  return useQuery({
+    queryKey: qk.runs(datasetId),
+    queryFn: () => listRuns(datasetId),
+    refetchInterval: (q) =>
+      q.state.data?.items.some((r) => isActive(r.status)) ? ACTIVE_POLL_MS : false,
+  });
+}
+
+export function useRun(runId: string) {
+  return useQuery<RunReport, ApiError>({
+    queryKey: qk.run(runId),
+    queryFn: () => getRun(runId),
+    enabled: !!runId,
+    refetchInterval: (q) => (isActive(q.state.data?.status) ? ACTIVE_POLL_MS : false),
+  });
+}
+
+function invalidateDatasets(qc: QueryClient) {
+  qc.invalidateQueries({ queryKey: [...qk.all, "datasets"] });
+}
+
+export function useCreateDataset() {
+  const qc = useQueryClient();
+  return useMutation<Dataset, ApiError, DatasetCreate>({
+    mutationFn: createDataset,
+    onSuccess: () => invalidateDatasets(qc),
+  });
+}
+
+export function useUpdateDataset(datasetId: string) {
+  const qc = useQueryClient();
+  return useMutation<Dataset, ApiError, DatasetUpdate>({
+    mutationFn: (body) => updateDataset(datasetId, body),
+    onSuccess: (data) => {
+      qc.setQueryData(qk.dataset(datasetId), data);
+      invalidateDatasets(qc);
+    },
+  });
+}
+
+export function useDeleteDataset() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (datasetId: string) => deleteDataset(datasetId),
+    onSuccess: (_data, datasetId) => {
+      qc.removeQueries({ queryKey: qk.dataset(datasetId) });
+      // Deleting a dataset also deleted its raw files, versions and runs.
+      qc.invalidateQueries({ queryKey: qk.all });
+    },
+  });
+}
+
+export function useCreateVersion(datasetId: string) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (body: VersionCreate) => createVersion(datasetId, body),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.dataset(datasetId) }),
+  });
+}
+
+export function useCreateRun() {
+  const qc = useQueryClient();
+  return useMutation<RunSummary, ApiError, RunCreate>({
+    mutationFn: createRun,
+    onSuccess: () => qc.invalidateQueries({ queryKey: [...qk.all, "runs"] }),
+  });
+}
+
+export function useDeleteRun() {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: (runId: string) => deleteRun(runId),
+    onSuccess: () => {
+      qc.invalidateQueries({ queryKey: [...qk.all, "runs"] });
+      qc.invalidateQueries({ queryKey: qk.datasetStats() });
+    },
+  });
+}
+
+/** A mutation, not a query: each click signs a fresh short-lived URL. */
+export function useCheckpointUrl() {
+  return useMutation({ mutationFn: (runId: string) => getCheckpointUrl(runId) });
+}
+
+/**
+ * Download one object by key (a chunk, index.json, version.json). Same
+ * presigned-GET endpoint as the bucket explorer, so it also counts as a download.
+ */
+export function useKeyDownload() {
+  const qc = useQueryClient();
+  return useMutation<FileUrlResponse, ApiError, string>({
+    mutationFn: (key) => getDownloadUrl(key),
+    onSuccess: () => qc.invalidateQueries({ queryKey: qk.stats() }),
   });
 }

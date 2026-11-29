@@ -1,6 +1,124 @@
 {
   "components": {
     "schemas": {
+      "BenchmarkSummary": {
+        "properties": {
+          "dataset_id": {
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "items": {
+            "title": "Items",
+            "type": "integer"
+          },
+          "packed_seconds": {
+            "title": "Packed Seconds",
+            "type": "number"
+          },
+          "per_object_seconds": {
+            "title": "Per Object Seconds",
+            "type": "number"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "speedup": {
+            "title": "Speedup",
+            "type": "number"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "dataset_id",
+          "version",
+          "items",
+          "packed_seconds",
+          "per_object_seconds",
+          "speedup"
+        ],
+        "title": "BenchmarkSummary",
+        "type": "object"
+      },
+      "ChunkInfo": {
+        "description": "One LitData chunk file and the global item range it holds (from index.json).",
+        "properties": {
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "first_item": {
+            "title": "First Item",
+            "type": "integer"
+          },
+          "item_count": {
+            "title": "Item Count",
+            "type": "integer"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "last_item": {
+            "title": "Last Item",
+            "type": "integer"
+          },
+          "size_bytes": {
+            "title": "Size Bytes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "filename",
+          "size_bytes",
+          "item_count",
+          "first_item",
+          "last_item"
+        ],
+        "title": "ChunkInfo",
+        "type": "object"
+      },
+      "ChunkList": {
+        "properties": {
+          "chunks": {
+            "items": {
+              "$ref": "#/components/schemas/ChunkInfo"
+            },
+            "title": "Chunks",
+            "type": "array"
+          },
+          "index_key": {
+            "title": "Index Key",
+            "type": "string"
+          },
+          "index_size_bytes": {
+            "title": "Index Size Bytes",
+            "type": "integer"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          },
+          "version_key": {
+            "title": "Version Key",
+            "type": "string"
+          }
+        },
+        "required": [
+          "version",
+          "chunks",
+          "index_key",
+          "version_key",
+          "index_size_bytes"
+        ],
+        "title": "ChunkList",
+        "type": "object"
+      },
       "DailyUploadCount": {
         "description": "One day's upload count, for the dashboard activity chart.",
         "properties": {
@@ -20,6 +138,406 @@
         "title": "DailyUploadCount",
         "type": "object"
       },
+      "Dataset": {
+        "description": "The Dataset record (`optimized/<id>/dataset.json`) plus its current job status.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "dataset_id": {
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "item_count": {
+            "title": "Item Count",
+            "type": "integer"
+          },
+          "labels": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Labels",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "raw_prefix": {
+            "description": "Key prefix holding this dataset's raw small files.",
+            "title": "Raw Prefix",
+            "type": "string"
+          },
+          "robots": {
+            "title": "Robots",
+            "type": "integer"
+          },
+          "seed": {
+            "title": "Seed",
+            "type": "integer"
+          },
+          "sessions_per_robot": {
+            "title": "Sessions Per Robot",
+            "type": "integer"
+          },
+          "source": {
+            "enum": [
+              "synthetic",
+              "b2"
+            ],
+            "title": "Source",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatus"
+          },
+          "versions": {
+            "items": {
+              "$ref": "#/components/schemas/DatasetVersion"
+            },
+            "title": "Versions",
+            "type": "array"
+          }
+        },
+        "required": [
+          "dataset_id",
+          "name",
+          "description",
+          "source",
+          "raw_prefix",
+          "item_count",
+          "robots",
+          "sessions_per_robot",
+          "seed",
+          "labels",
+          "created_at",
+          "versions",
+          "status"
+        ],
+        "title": "Dataset",
+        "type": "object"
+      },
+      "DatasetCreate": {
+        "description": "Create a dataset: generate synthetic raw files (or adopt a raw prefix) and pack v1.",
+        "properties": {
+          "chunk_bytes": {
+            "default": "16MB",
+            "enum": [
+              "4MB",
+              "16MB",
+              "64MB"
+            ],
+            "title": "Chunk Bytes",
+            "type": "string"
+          },
+          "description": {
+            "default": "",
+            "maxLength": 500,
+            "title": "Description",
+            "type": "string"
+          },
+          "item_count": {
+            "default": 2000,
+            "enum": [
+              500,
+              2000,
+              10000,
+              50000
+            ],
+            "title": "Item Count",
+            "type": "integer"
+          },
+          "name": {
+            "maxLength": 50,
+            "minLength": 2,
+            "title": "Name",
+            "type": "string"
+          },
+          "optimize_workers": {
+            "default": 2,
+            "enum": [
+              1,
+              2,
+              4
+            ],
+            "title": "Optimize Workers",
+            "type": "integer"
+          },
+          "raw_prefix": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Existing raw prefix to pack (source=b2 only). Must sit inside the sample root.",
+            "title": "Raw Prefix"
+          },
+          "robots": {
+            "default": 2,
+            "enum": [
+              1,
+              2,
+              4,
+              8
+            ],
+            "title": "Robots",
+            "type": "integer"
+          },
+          "seed": {
+            "default": 7,
+            "maximum": 2147483647.0,
+            "minimum": 0.0,
+            "title": "Seed",
+            "type": "integer"
+          },
+          "sessions_per_robot": {
+            "default": 2,
+            "enum": [
+              1,
+              2,
+              4
+            ],
+            "title": "Sessions Per Robot",
+            "type": "integer"
+          },
+          "source": {
+            "default": "synthetic",
+            "enum": [
+              "synthetic",
+              "b2"
+            ],
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "title": "DatasetCreate",
+        "type": "object"
+      },
+      "DatasetList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Dataset"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "DatasetList",
+        "type": "object"
+      },
+      "DatasetStats": {
+        "description": "Totals behind the dashboard cards, scoped to the sample root prefix.",
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
+            "type": "integer"
+          },
+          "chunks": {
+            "title": "Chunks",
+            "type": "integer"
+          },
+          "datasets": {
+            "title": "Datasets",
+            "type": "integer"
+          },
+          "items": {
+            "title": "Items",
+            "type": "integer"
+          },
+          "latest_benchmark": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BenchmarkSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "latest_run": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunSummary"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "datasets",
+          "items",
+          "chunks",
+          "bytes",
+          "latest_run",
+          "latest_benchmark"
+        ],
+        "title": "DatasetStats",
+        "type": "object"
+      },
+      "DatasetUpdate": {
+        "description": "Editable dataset fields. Packed data is immutable; a new chunk size is a new version.",
+        "properties": {
+          "description": {
+            "anyOf": [
+              {
+                "maxLength": 500,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "maxLength": 50,
+                "minLength": 2,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          }
+        },
+        "title": "DatasetUpdate",
+        "type": "object"
+      },
+      "DatasetVersion": {
+        "description": "One LitData-optimized version of a dataset.",
+        "properties": {
+          "bytes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes"
+          },
+          "chunk_bytes": {
+            "title": "Chunk Bytes",
+            "type": "string"
+          },
+          "chunk_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Count"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "item_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Count"
+          },
+          "litdata_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Litdata Version"
+          },
+          "optimize_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Optimize Seconds"
+          },
+          "status": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "uri": {
+            "description": "s3:// URI LitData reads, e.g. s3://bucket/litdata/optimized/<id>/v1",
+            "title": "Uri",
+            "type": "string"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "uri",
+          "status",
+          "chunk_bytes",
+          "chunk_count",
+          "item_count",
+          "bytes",
+          "litdata_version",
+          "optimize_seconds",
+          "created_at"
+        ],
+        "title": "DatasetVersion",
+        "type": "object"
+      },
       "DeleteFileResponse": {
         "description": "Acknowledgement that one object was removed from the bucket.",
         "properties": {
@@ -37,6 +555,70 @@
           "key"
         ],
         "title": "DeleteFileResponse",
+        "type": "object"
+      },
+      "DeleteResult": {
+        "properties": {
+          "deleted_objects": {
+            "title": "Deleted Objects",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "deleted_objects"
+        ],
+        "title": "DeleteResult",
+        "type": "object"
+      },
+      "ExactlyOnce": {
+        "description": "Result of hashing every streamed item over one full epoch.",
+        "properties": {
+          "checked": {
+            "title": "Checked",
+            "type": "boolean"
+          },
+          "checksum_mismatches": {
+            "title": "Checksum Mismatches",
+            "type": "integer"
+          },
+          "expected": {
+            "title": "Expected",
+            "type": "integer"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "passed": {
+            "title": "Passed",
+            "type": "boolean"
+          },
+          "unique": {
+            "title": "Unique",
+            "type": "integer"
+          },
+          "yielded": {
+            "title": "Yielded",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "checked",
+          "expected",
+          "yielded",
+          "unique",
+          "checksum_mismatches",
+          "passed",
+          "note"
+        ],
+        "title": "ExactlyOnce",
         "type": "object"
       },
       "FileMetadata": {
@@ -280,71 +862,6 @@
         "title": "FileMetadataDetail",
         "type": "object"
       },
-      "FileUploadResponse": {
-        "description": "The stored object as `POST /upload/verify` reports it back.",
-        "properties": {
-          "content_type": {
-            "title": "Content Type",
-            "type": "string"
-          },
-          "filename": {
-            "title": "Filename",
-            "type": "string"
-          },
-          "key": {
-            "title": "Key",
-            "type": "string"
-          },
-          "metadata": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/FileMetadataDetail"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Rich metadata, when extraction succeeded for this type."
-          },
-          "size_bytes": {
-            "title": "Size Bytes",
-            "type": "integer"
-          },
-          "size_human": {
-            "title": "Size Human",
-            "type": "string"
-          },
-          "uploaded_at": {
-            "format": "date-time",
-            "title": "Uploaded At",
-            "type": "string"
-          },
-          "url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Public object URL when the bucket is public, else null.",
-            "title": "Url"
-          }
-        },
-        "required": [
-          "key",
-          "filename",
-          "size_bytes",
-          "size_human",
-          "content_type",
-          "uploaded_at",
-          "url",
-          "metadata"
-        ],
-        "title": "FileUploadResponse",
-        "type": "object"
-      },
       "FileUrlResponse": {
         "description": "A short-lived presigned GET for downloading or previewing one object.",
         "properties": {
@@ -394,15 +911,181 @@
         "title": "HealthStatus",
         "type": "object"
       },
-      "PresignUploadRequest": {
-        "description": "What the browser declares before uploading directly to B2.",
+      "ItemView": {
+        "description": "One item read by index through StreamingDataset random access.",
         "properties": {
-          "content_type": {
-            "title": "Content Type",
+          "checksum_ok": {
+            "title": "Checksum Ok",
+            "type": "boolean"
+          },
+          "chunk_filename": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Filename"
+          },
+          "frame_png_base64": {
+            "title": "Frame Png Base64",
             "type": "string"
           },
-          "filename": {
-            "title": "Filename",
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "lidar_xy": {
+            "items": {
+              "maxItems": 2,
+              "minItems": 2,
+              "prefixItems": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "number"
+                }
+              ],
+              "type": "array"
+            },
+            "title": "Lidar Xy",
+            "type": "array"
+          },
+          "manifest_sha256": {
+            "title": "Manifest Sha256",
+            "type": "string"
+          },
+          "sha256": {
+            "description": "sha256 recomputed over the streamed bytes of the three files.",
+            "title": "Sha256",
+            "type": "string"
+          },
+          "telemetry": {
+            "additionalProperties": {
+              "type": "number"
+            },
+            "title": "Telemetry",
+            "type": "object"
+          }
+        },
+        "required": [
+          "index",
+          "label",
+          "frame_png_base64",
+          "lidar_xy",
+          "telemetry",
+          "sha256",
+          "manifest_sha256",
+          "checksum_ok",
+          "chunk_filename"
+        ],
+        "title": "ItemView",
+        "type": "object"
+      },
+      "JobStatus": {
+        "description": "Progress of the background job that last touched a dataset or run.",
+        "properties": {
+          "message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Message"
+          },
+          "progress": {
+            "description": "0..1 fraction of the current job.",
+            "maximum": 1.0,
+            "minimum": 0.0,
+            "title": "Progress",
+            "type": "number"
+          },
+          "state": {
+            "enum": [
+              "queued",
+              "running",
+              "succeeded",
+              "failed"
+            ],
+            "title": "State",
+            "type": "string"
+          },
+          "step": {
+            "description": "Human-readable current step, e.g. 'uploading raw files'.",
+            "title": "Step",
+            "type": "string"
+          },
+          "updated_at": {
+            "format": "date-time",
+            "title": "Updated At",
+            "type": "string"
+          }
+        },
+        "required": [
+          "state",
+          "step",
+          "progress",
+          "message",
+          "updated_at"
+        ],
+        "title": "JobStatus",
+        "type": "object"
+      },
+      "LossPoint": {
+        "properties": {
+          "loss": {
+            "title": "Loss",
+            "type": "number"
+          },
+          "step": {
+            "title": "Step",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "step",
+          "loss"
+        ],
+        "title": "LossPoint",
+        "type": "object"
+      },
+      "PresignedUrl": {
+        "properties": {
+          "expires_in": {
+            "title": "Expires In",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "expires_in"
+        ],
+        "title": "PresignedUrl",
+        "type": "object"
+      },
+      "RawFile": {
+        "properties": {
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "last_modified": {
+            "format": "date-time",
+            "title": "Last Modified",
             "type": "string"
           },
           "size_bytes": {
@@ -411,54 +1094,534 @@
           }
         },
         "required": [
-          "filename",
-          "content_type",
-          "size_bytes"
+          "key",
+          "size_bytes",
+          "last_modified"
         ],
-        "title": "PresignUploadRequest",
+        "title": "RawFile",
         "type": "object"
       },
-      "PresignUploadResponse": {
-        "description": "A short-lived presigned PUT the browser uploads to, plus the exact\nheaders it must send. `Content-Length` and `content-type` are signed into\nthe URL, so B2 rejects a body of any other size or type.",
+      "RawFileList": {
         "properties": {
-          "content_type": {
-            "title": "Content Type",
-            "type": "string"
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RawFile"
+            },
+            "title": "Items",
+            "type": "array"
           },
-          "expires_in": {
-            "title": "Expires In",
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items",
+          "next_cursor"
+        ],
+        "title": "RawFileList",
+        "type": "object"
+      },
+      "ReadSide": {
+        "description": "One side of the read comparison, measured on this run.",
+        "properties": {
+          "bytes": {
+            "title": "Bytes",
             "type": "integer"
           },
-          "headers": {
-            "additionalProperties": {
-              "type": "string"
-            },
-            "description": "Signed into the URL, so the browser must send them verbatim \u2014 B2 answers a mismatch with 403.",
-            "title": "Headers",
-            "type": "object"
+          "items": {
+            "title": "Items",
+            "type": "integer"
           },
-          "key": {
-            "title": "Key",
-            "type": "string"
+          "items_per_second": {
+            "title": "Items Per Second",
+            "type": "number"
           },
           "method": {
             "title": "Method",
             "type": "string"
           },
-          "url": {
-            "title": "Url",
+          "request_count_method": {
+            "title": "Request Count Method",
             "type": "string"
+          },
+          "requests": {
+            "title": "Requests",
+            "type": "integer"
+          },
+          "seconds": {
+            "title": "Seconds",
+            "type": "number"
           }
         },
         "required": [
-          "key",
-          "url",
           "method",
-          "content_type",
-          "headers",
-          "expires_in"
+          "items",
+          "bytes",
+          "requests",
+          "request_count_method",
+          "seconds",
+          "items_per_second"
         ],
-        "title": "PresignUploadResponse",
+        "title": "ReadSide",
+        "type": "object"
+      },
+      "RunCreate": {
+        "description": "Start a training or benchmark run against one dataset version.",
+        "properties": {
+          "batch_size": {
+            "default": 64,
+            "enum": [
+              32,
+              64,
+              128
+            ],
+            "title": "Batch Size",
+            "type": "integer"
+          },
+          "benchmark_items": {
+            "default": "2000",
+            "enum": [
+              "500",
+              "2000",
+              "all"
+            ],
+            "title": "Benchmark Items",
+            "type": "string"
+          },
+          "dataset_id": {
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "full_epoch": {
+            "default": false,
+            "title": "Full Epoch",
+            "type": "boolean"
+          },
+          "kind": {
+            "default": "train",
+            "enum": [
+              "train",
+              "benchmark"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "max_steps": {
+            "default": 200,
+            "enum": [
+              50,
+              200,
+              1000
+            ],
+            "title": "Max Steps",
+            "type": "integer"
+          },
+          "num_workers": {
+            "default": 2,
+            "enum": [
+              0,
+              2,
+              4
+            ],
+            "title": "Num Workers",
+            "type": "integer"
+          },
+          "per_object_concurrency": {
+            "default": 32,
+            "enum": [
+              8,
+              32,
+              64
+            ],
+            "title": "Per Object Concurrency",
+            "type": "integer"
+          },
+          "version": {
+            "minimum": 1.0,
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "dataset_id",
+          "version"
+        ],
+        "title": "RunCreate",
+        "type": "object"
+      },
+      "RunList": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/RunSummary"
+            },
+            "title": "Items",
+            "type": "array"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "RunList",
+        "type": "object"
+      },
+      "RunReport": {
+        "description": "`reports/<run-id>/report.json` plus live status and the loss curve.",
+        "properties": {
+          "checkpoint_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checkpoint Key"
+          },
+          "chunk_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chunk Count"
+          },
+          "config": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string"
+                }
+              ]
+            },
+            "title": "Config",
+            "type": "object"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "dataset_id": {
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
+          "epoch_read_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Epoch Read Seconds"
+          },
+          "exactly_once": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ExactlyOnce"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "gpu_utilization": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Gpu Utilization"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "item_count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Item Count"
+          },
+          "items_per_second": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Items Per Second"
+          },
+          "kind": {
+            "enum": [
+              "train",
+              "benchmark"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "litdata_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Litdata Version"
+          },
+          "loss": {
+            "items": {
+              "$ref": "#/components/schemas/LossPoint"
+            },
+            "title": "Loss",
+            "type": "array"
+          },
+          "loss_first": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loss First"
+          },
+          "loss_last": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Loss Last"
+          },
+          "packed": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReadSide"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "per_object": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ReadSide"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "report_key": {
+            "title": "Report Key",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatus"
+          },
+          "steps": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Steps"
+          },
+          "torch_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Torch Version"
+          },
+          "training_epoch_seconds": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Training Epoch Seconds"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "dataset_id",
+          "version",
+          "kind",
+          "host",
+          "device",
+          "created_at",
+          "status",
+          "config",
+          "litdata_version",
+          "torch_version",
+          "item_count",
+          "chunk_count",
+          "epoch_read_seconds",
+          "training_epoch_seconds",
+          "items_per_second",
+          "steps",
+          "gpu_utilization",
+          "loss_first",
+          "loss_last",
+          "packed",
+          "per_object",
+          "exactly_once",
+          "checkpoint_key",
+          "report_key",
+          "loss"
+        ],
+        "title": "RunReport",
+        "type": "object"
+      },
+      "RunSummary": {
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "dataset_id": {
+            "title": "Dataset Id",
+            "type": "string"
+          },
+          "device": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Device"
+          },
+          "final_loss": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Final Loss"
+          },
+          "host": {
+            "title": "Host",
+            "type": "string"
+          },
+          "items_per_second": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Items Per Second"
+          },
+          "kind": {
+            "enum": [
+              "train",
+              "benchmark"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "run_id": {
+            "title": "Run Id",
+            "type": "string"
+          },
+          "status": {
+            "$ref": "#/components/schemas/JobStatus"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "run_id",
+          "dataset_id",
+          "version",
+          "kind",
+          "host",
+          "device",
+          "created_at",
+          "status",
+          "items_per_second",
+          "final_loss"
+        ],
+        "title": "RunSummary",
         "type": "object"
       },
       "UploadStats": {
@@ -535,29 +1698,524 @@
         "title": "ValidationError",
         "type": "object"
       },
-      "VerifyUploadRequest": {
-        "description": "Sent after the direct PUT so the API can inspect the stored object.",
+      "VersionCreate": {
+        "description": "Re-pack the dataset's raw files into a new LitData version.",
         "properties": {
-          "key": {
-            "title": "Key",
+          "chunk_bytes": {
+            "default": "16MB",
+            "enum": [
+              "4MB",
+              "16MB",
+              "64MB"
+            ],
+            "title": "Chunk Bytes",
             "type": "string"
+          },
+          "optimize_workers": {
+            "default": 2,
+            "enum": [
+              1,
+              2,
+              4
+            ],
+            "title": "Optimize Workers",
+            "type": "integer"
           }
         },
-        "required": [
-          "key"
-        ],
-        "title": "VerifyUploadRequest",
+        "title": "VersionCreate",
         "type": "object"
       }
     }
   },
   "info": {
-    "description": "Local API for the Vibe Coding Starter Kit template, providing file upload and management backed by Backblaze B2. This contract documents the template's local API, not a hosted public endpoint.",
-    "title": "Vibe Coding Starter Kit API",
+    "description": "Local API for the LitData Small File Packing sample: generate small sensor files, pack them into LitData chunks on Backblaze B2, inspect items, stream batches into training and compare packed reads against one request per file. This contract documents the sample's local API, not a hosted public endpoint.",
+    "title": "LitData Small File Packing API",
     "version": "0.1.0"
   },
   "openapi": "3.1.0",
   "paths": {
+    "/datasets": {
+      "get": {
+        "operationId": "list_datasets_endpoint_datasets_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Datasets Endpoint",
+        "tags": [
+          "datasets"
+        ]
+      },
+      "post": {
+        "operationId": "create_dataset_endpoint_datasets_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dataset"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Dataset Endpoint",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/stats": {
+      "get": {
+        "operationId": "dataset_stats_endpoint_datasets_stats_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetStats"
+                }
+              }
+            },
+            "description": "Successful Response"
+          }
+        },
+        "summary": "Dataset Stats Endpoint",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/{dataset_id}": {
+      "delete": {
+        "operationId": "delete_dataset_endpoint_datasets__dataset_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Dataset Endpoint",
+        "tags": [
+          "datasets"
+        ]
+      },
+      "get": {
+        "operationId": "get_dataset_endpoint_datasets__dataset_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dataset"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Dataset Endpoint",
+        "tags": [
+          "datasets"
+        ]
+      },
+      "patch": {
+        "operationId": "update_dataset_endpoint_datasets__dataset_id__patch",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DatasetUpdate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dataset"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Update Dataset Endpoint",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/raw": {
+      "get": {
+        "operationId": "list_raw_endpoint_datasets__dataset_id__raw_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 60,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RawFileList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Raw Endpoint",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/versions": {
+      "post": {
+        "operationId": "create_version_endpoint_datasets__dataset_id__versions_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VersionCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DatasetVersion"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Version Endpoint",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/versions/{version}/chunks": {
+      "get": {
+        "operationId": "list_chunks_endpoint_datasets__dataset_id__versions__version__chunks_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChunkList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Chunks Endpoint",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
+    "/datasets/{dataset_id}/versions/{version}/items/{index}": {
+      "get": {
+        "operationId": "get_item_endpoint_datasets__dataset_id__versions__version__items__index__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "dataset_id",
+            "required": true,
+            "schema": {
+              "title": "Dataset Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "version",
+            "required": true,
+            "schema": {
+              "title": "Version",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "path",
+            "name": "index",
+            "required": true,
+            "schema": {
+              "title": "Index",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ItemView"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Item Endpoint",
+        "tags": [
+          "datasets"
+        ]
+      }
+    },
     "/files": {
       "get": {
         "operationId": "list_files_endpoint_files_get",
@@ -1102,26 +2760,33 @@
         ]
       }
     },
-    "/upload/presign": {
-      "post": {
-        "description": "Validate a declared upload and hand back a presigned PUT.\n\nThe browser uploads the bytes straight to B2 with the returned URL, so they\nnever traverse this Function \u2014 that is what lifts Vercel's ~4.5 MB payload\nceiling. Size and content-type are signed into the URL (see the service).",
-        "operationId": "presign_upload_upload_presign_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/PresignUploadRequest"
-              }
+    "/runs": {
+      "get": {
+        "operationId": "list_runs_endpoint_runs_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "dataset_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Dataset Id"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/PresignUploadResponse"
+                  "$ref": "#/components/schemas/RunList"
                 }
               }
             },
@@ -1138,32 +2803,71 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Presign Upload",
+        "summary": "List Runs Endpoint",
         "tags": [
-          "upload"
+          "runs"
+        ]
+      },
+      "post": {
+        "operationId": "create_run_endpoint_runs_post",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RunCreate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunSummary"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Create Run Endpoint",
+        "tags": [
+          "runs"
         ]
       }
     },
-    "/upload/verify": {
-      "post": {
-        "description": "Confirm an object just uploaded directly to B2 is valid and visible.",
-        "operationId": "verify_upload_route_upload_verify_post",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/VerifyUploadRequest"
-              }
+    "/runs/{run_id}": {
+      "delete": {
+        "operationId": "delete_run_endpoint_runs__run_id__delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
             }
-          },
-          "required": true
-        },
+          }
+        ],
         "responses": {
           "200": {
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/FileUploadResponse"
+                  "$ref": "#/components/schemas/DeleteResult"
                 }
               }
             },
@@ -1180,9 +2884,91 @@
             "description": "Validation Error"
           }
         },
-        "summary": "Verify Upload Route",
+        "summary": "Delete Run Endpoint",
         "tags": [
-          "upload"
+          "runs"
+        ]
+      },
+      "get": {
+        "operationId": "get_run_endpoint_runs__run_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunReport"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Run Endpoint",
+        "tags": [
+          "runs"
+        ]
+      }
+    },
+    "/runs/{run_id}/checkpoint": {
+      "get": {
+        "operationId": "checkpoint_endpoint_runs__run_id__checkpoint_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "run_id",
+            "required": true,
+            "schema": {
+              "title": "Run Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PresignedUrl"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Checkpoint Endpoint",
+        "tags": [
+          "runs"
         ]
       }
     }

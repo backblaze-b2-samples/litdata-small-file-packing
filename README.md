@@ -1,95 +1,85 @@
-<!-- last_verified: 2026-08-12 -->
+<!-- last_verified: 2026-11-28 -->
 <!-- gen:begin readme-header -->
-# Vibe Coding Starter Kit
+# LitData Small File Packing
 
-Stop wiring boilerplate and start building. A well-engineered full-stack foundation — dashboard, drag-and-drop upload and a file browser — with Backblaze B2 storage already wired in, so builders skip the boilerplate loop.
+Turn a small-file sensor bucket into streamable LitData chunks and train from it anywhere. Pack millions of small robot camera, lidar and telemetry files into LitData chunks on Backblaze B2, then read items by index and stream shuffled batches into a small PyTorch model on any host.
 
 Built for developers and AI coding agents: the scaffolding, the storage
 wiring and the agent-facing docs are already done, so you start on your
 app's own features instead of rebuilding the same shell. Storage is
-**[Backblaze B2](https://www.backblaze.com/sign-up/ai-cloud-storage?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-oss-start)**, integrated through the S3-compatible API.
+**[Backblaze B2](https://www.backblaze.com/sign-up/ai-cloud-storage?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-litdata-small-file-packing)**, integrated through the S3-compatible API.
 
 **What you get out of the box:**
 - Full-stack dashboard UI (Next.js 16, React 19, Tailwind v4, shadcn/ui, TanStack Query, Recharts)
-- File Upload — drag-and-drop upload with real-time progress
-- File Browser — list, preview, download, delete files
-- Dashboard — stats cards, upload chart, recent uploads
-- Metadata Extraction — image dimensions, EXIF, PDF info, checksums
-- Settings — theme plus labelled demo preference fields
-- Backend with a strict layered architecture and structural tests (FastAPI, Python 3.12+, boto3, Pydantic v2, Pillow, pypdf)
+- Datasets — generate labeled sensor files and pack them into versioned LitData chunks
+- Chunk Explorer — browse one dataset's chunks, index and raw files
+- Item Inspector — read any item by index through StreamingDataset
+- Streaming Training — stream batches into a small PyTorch model on CUDA, MPS or CPU
+- Read Comparison — time packed reads against one request per file
+- Run Reports — counts, timings, loss, checkpoint and exactly-once check per run
+- Dashboard — dataset totals, latest throughput and loss
+- File Browser — browse, preview, download and delete any object in the bucket
+- Metadata Extraction — image dimensions and checksums in the file detail panel
+- Settings — theme and run-form defaults
+- Backend with a strict layered architecture and structural tests (FastAPI, Python 3.12, LitData, PyTorch, NumPy, boto3, Pydantic v2, Pillow)
 - Agent-optimized docs — your AI coding agent can read the repo and start contributing immediately
 <!-- gen:end readme-header -->
 
 <!-- gen:begin readme-screenshots -->
-## What it looks like
 
-**Dashboard** — stats, upload activity, and recent uploads at a glance:
-
-![Dashboard view showing stat cards, upload activity chart, and recent uploads table](docs/images/b2-starterkit-dashboard1.png)
-
-**File browser** — tree view with preview, download, and delete:
-
-![File browser view showing a tree of files with hover actions](docs/images/b2-starterkit-fileview2.png)
-
-> **Deploy your own in one click** → [Deploy to Vercel](#deploying-to-vercel). One project, one origin, no CORS to wire up.
 <!-- gen:end readme-screenshots -->
+
+## How it works
+
+Robot fleets write millions of tiny files: a camera frame, a lidar sweep and a
+telemetry record per timestep, each a few KB. Training straight from one object
+per file spends most of each epoch on per-request overhead. This sample keeps
+the raw files as they are and adds a packed copy next to them with
+[LitData](https://github.com/Lightning-AI/litData)'s own tools:
+
+1. **Generate** a labeled synthetic corpus (or point at an existing raw prefix):
+   `raw/<robot>/<session>/<item>.png|.npy|.json`, about 3 KB, 4 KB and 0.4 KB each.
+2. **Pack** them with LitData `optimize` into `optimized/<dataset>/v<n>/chunk-*.bin`
+   plus `index.json`. The chunks hold the original file bytes, so every read can
+   re-hash an item and compare it with the raw manifest.
+3. **Read any item by index** with `StreamingDataset` (one chunk download).
+4. **Stream shuffled batches** with `StreamingDataLoader` into a small fused
+   PyTorch model on CUDA, Apple MPS or CPU.
+5. **Measure**: a cold packed epoch against one GET per raw file on the same
+   items, written to `reports/<run-id>/report.json` with a checkpoint and the
+   loss curve.
+
+**Where B2 fits:** one bucket holds the raw files, the packed versions and the
+run reports. Any host with the key streams the same dataset version over the
+S3-compatible API, with no copy step and no shared filesystem.
 
 ## Quick Start
 
-You need: Node.js >= 20, pnpm >= 10, Python >= 3.12, and a free **[Backblaze B2 account](https://www.backblaze.com/sign-up/ai-cloud-storage?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-oss-start)**.
+You need: Node.js >= 20, pnpm >= 10, Python >= 3.12, and a free **[Backblaze B2 account](https://www.backblaze.com/sign-up/ai-cloud-storage?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-litdata-small-file-packing)**.
 
-### Start a new project
-
-**Option 1: GitHub Template (recommended)**
-
-Click the green **"Use this template"** button at the top of this repo, name your project, then:
+**1. Clone and set up**
 
 ```bash
-git clone https://github.com/yourorg/my-cool-app.git
-cd my-cool-app
-```
-
-**Option 2: Clone and reinitialize**
-
-```bash
-git clone https://github.com/backblaze-b2-samples/vibe-coding-starter-kit.git my-cool-app
-cd my-cool-app
-rm -rf .git
-git init
-git add .
-git commit -m "Initial commit from vibe-coding-starter-kit"
-```
-
-Either way you get a clean project with no upstream history — ready to push to your own repo and point your agent at it.
-
-### Setup
-
-**1. Run setup**
-
-```bash
+git clone https://github.com/backblaze-b2-samples/litdata-small-file-packing.git
+cd litdata-small-file-packing
 pnpm run setup
 ```
 
-This copies `.env.example` to `.env` only when `.env` does not already exist,
-installs workspace dependencies from `pnpm-lock.yaml`, creates
-`services/api/.venv` if missing, validates that an existing venv uses Python
-3.12+, and installs the API's committed Python 3.12 resolution from
-`services/api/requirements.lock`. It is safe to rerun and never overwrites an
-existing `.env`.
-
-> Use the `pnpm run` form: `setup` (like `doctor`) is a built-in pnpm command
-> before pnpm 11, so bare `pnpm setup` would run pnpm's own command instead of
-> this script.
+Setup copies `.env.example` to `.env` (only if missing), installs the workspace,
+creates `services/api/.venv` with Python 3.12+ and installs the locked API
+dependencies from `services/api/requirements.lock`, including PyTorch and
+LitData (several hundred MB the first time). Use the `pnpm run` form: bare
+`pnpm setup` runs pnpm's own command before pnpm 11.
 
 **2. Add your B2 credentials**
 
-Open `.env` in your editor and keep it visible. Then head to the [Backblaze B2 dashboard](https://secure.backblaze.com/b2_buckets.htm?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-oss-start) and:
+Open `.env` and head to the [Backblaze B2 dashboard](https://secure.backblaze.com/b2_buckets.htm?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-litdata-small-file-packing):
 
 <!-- gen:begin readme-credentials -->
 1. **Create a bucket** and an **application key** with `Read and Write`
    permission, then paste each value into `.env`:
-   - `B2_APPLICATION_KEY_ID` — B2 application key ID (**keyID** in the B2 console)
-   - `B2_APPLICATION_KEY` — B2 application key (**applicationKey**) — shown once at creation
+   - `B2_APPLICATION_KEY_ID` — B2 application key ID (**keyID** in the B2 console); scope it to the bucket with name prefix `litdata/`
+   - `B2_APPLICATION_KEY` — B2 application key (**applicationKey**), shown once at creation
    - `B2_BUCKET_NAME` — bucket unique name (**Bucket Unique Name** in the B2 console)
    - `B2_REGION` — the region inside the bucket's **Endpoint** (`s3.<region>.backblazeb2.com`); the S3 endpoint is derived from it
 
@@ -97,7 +87,7 @@ Open `.env` in your editor and keep it visible. Then head to the [Backblaze B2 d
    documented in `.env.example` and in the delivery runbooks.
 <!-- gen:end readme-credentials -->
 
-> Want a walkthrough? See the docs for [creating a bucket](https://www.backblaze.com/docs/cloud-storage-create-and-manage-buckets) and [creating app keys](https://www.backblaze.com/docs/cloud-storage-create-and-manage-app-keys).
+> Walkthroughs: [creating a bucket](https://www.backblaze.com/docs/cloud-storage-create-and-manage-buckets) and [creating app keys](https://www.backblaze.com/docs/cloud-storage-create-and-manage-app-keys).
 
 **3. Run it**
 
@@ -105,131 +95,225 @@ Open `.env` in your editor and keep it visible. Then head to the [Backblaze B2 d
 pnpm dev
 ```
 
-That's it. Frontend at `localhost:3000`, API at `localhost:8000`. Upload a file and see it working. Interactive API docs (Swagger UI) are at `localhost:8000/docs`, with ReDoc at `/redoc`.
+Open `localhost:3000`, go to **Datasets**, click **New dataset**, pick
+2,000 items (6,000 small files) and **Create and pack**. The dataset page shows
+the job's progress, then the chunk explorer and item inspector. Start a
+**Train** run and a **Benchmark reads** run from the same page. The API is at
+`localhost:8000` (Swagger UI at `/docs`). `pnpm dev` runs `pnpm run doctor`
+first and explains any setup problem it finds.
 
-`pnpm dev` runs the preflight check first — it catches the common setup gotchas (wrong Node/Python version, missing venv, missing or placeholder `.env`, ports already taken) and tells you exactly how to fix each one. Run it standalone any time with `pnpm run doctor`.
+### Scope the B2 key to `litdata/`
+
+Everything the sample writes sits under one prefix (`SAMPLE_ROOT_PREFIX`,
+default `litdata/`): `litdata/raw/`, `litdata/optimized/` and `litdata/reports/`.
+When you create the application key, restrict it to your bucket **and** to the
+file name prefix `litdata/` (read and write). A leaked key then cannot touch
+anything else in the bucket, and the full-bucket explorer at `/files` shows only
+what that key can list. Details: [docs/SECURITY.md](docs/SECURITY.md#scoped-b2-application-key).
 
 ### Supported local environments
 
-Local scripts run on macOS, Linux, and WSL2 — native Windows isn't supported
-yet (the dev scripts use POSIX shell syntax), so use WSL2 on Windows. Cloud or
-sandboxed agent environments also need permission to install dependencies and to
-bind localhost ports; see
-[docs/verification.md](docs/verification.md#local-environments) for the sandbox,
-port-fallback, and IPv6 behavior.
+macOS, Linux and WSL2 (native Windows is not supported: the scripts use POSIX
+shell). PyTorch picks CUDA, then Apple MPS, then CPU at runtime; CPU is always
+enough to run the whole sample. See
+[docs/verification.md](docs/verification.md#local-environments) for sandbox and
+port notes.
+
+## Run on another host
+
+The training code is the same on a laptop and on a GPU VM. `litpack.py` drives
+the service layer from a terminal and writes to the same bucket, so its runs
+show up in the web UI:
+
+```bash
+cd services/api
+.venv/bin/python scripts/litpack.py generate --dataset fleet-a --items 10000 --chunk-bytes 16MB
+.venv/bin/python scripts/litpack.py inspect --dataset fleet-a --version 1 --index 4242
+.venv/bin/python scripts/litpack.py train --dataset fleet-a --version 1 --batch-size 128 --num-workers 4 --max-steps 1000
+.venv/bin/python scripts/litpack.py benchmark --dataset fleet-a --version 1 --items 2000 --concurrency 32
+.venv/bin/python scripts/litpack.py optimize --dataset fleet-a --chunk-bytes 64MB   # pack v2 from the raw files in B2
+```
+
+Every command prints JSON and exits non-zero on failure. Shared flags:
+`--dataset`, `--version`, `--items`, `--chunk-bytes`, `--num-workers`,
+`--batch-size`, `--max-steps`, `--concurrency`, `--full-epoch`, and
+`--report/--no-report` (keep or delete the run report in B2). On a second host,
+clone the repo, run `pnpm run setup` (or create the venv and
+`pip install -r services/api/requirements.lock`), put the same `.env` in the repo
+root, and run any command against a dataset created elsewhere.
+
+## Correctness evidence
+
+From `RUN_LIVE_B2_TESTS=1 pnpm test:live:b2` against a real B2 bucket on a
+macOS arm64 laptop (14 CPU cores, CPU only), LitData 0.2.76, PyTorch 2.15.0,
+on 2026-11-28. All numbers are measured on this run, on this host and network.
+
+| Check | 10,000 items (30,000 files) | 2,000 items (6,000 files) |
+| --- | --- | --- |
+| Generate + upload raw files + `optimize` | 1,235 s (optimize 29.8 s) | 251 s (optimize 9.3 s) |
+| Chunks written / packed size (16MB target) | 6 / 70.0 MB | 2 / 14.0 MB |
+| Item and chunk counts match `index.json` | yes | yes |
+| Random access, 20 indices, sha256 matches the raw manifest | 20 / 20 | 20 / 20 |
+| Full `StreamingDataLoader` epoch, 2 workers | 18.6 s | 13.9 s |
+| Items read / unique / checksum mismatches | 10,000 / 10,000 / 0 | 2,000 / 2,000 / 0 |
+| Training, 200 steps, batch 64, CPU | 210 items/s, loss 1.359 to 0.002 | 121 items/s, loss 1.364 to 0.001 |
+| `checkpoint.pt`, `metrics.jsonl`, `report.json` in `reports/<run-id>/` | yes | yes |
+| Read comparison on 2,000 items: packed epoch (cold cache) | 17.6 s, 18 requests, 70.0 MB | 13.8 s, 6 requests, 14.0 MB |
+| Read comparison on 2,000 items: one GET per file, 32 in parallel | 77.8 s, 6,000 requests, 13.8 MB | 59.1 s, 6,000 requests, 13.8 MB |
+| LitData requests carrying `b2ai-litdata-small-file-packing` | 44 / 44 | 44 / 44 |
+
+How to read the comparison: the per-file request count is exact (botocore
+events). The packed count is derived from what LitData fetched into its cold
+cache (1 HEAD + 1 GET per file below 8 MiB, one ranged GET per 8 MiB part
+above), and the report says so. On the 10,000-item dataset the packed side
+fetched all six chunks for 2,000 items, because two DataLoader workers each
+start on their own chunks and prefetch ahead; that extra transfer is counted,
+and it was still the faster read. The raw upload time is the same small-file
+cost seen from the write side: 30,000 PUTs.
+
+One fix came out of these runs: deleting a dataset right after a run of about
+70,000 requests met B2 `SlowDown` responses, so bulk deletes now back off and
+retry (`repo/b2_bulk.py::_with_backoff`).
+
+## User-agent propagation (LitData 0.2.76)
+
+Every request this sample sends, including LitData's own, carries
+`user_agent_extra="b2ai-litdata-small-file-packing"`. Findings from reading the
+installed LitData source, confirmed by tests:
+
+- `storage_options` given to `optimize` and `StreamingDataset` goes straight
+  into `boto3.Session().client("s3", **storage_options)`
+  (`litdata/streaming/client.py::S3Client._create_client`). So `endpoint_url`,
+  the credentials, `region_name` and `config=botocore.config.Config(user_agent_extra=...)`
+  reach the boto3 client on both the `optimize` upload path
+  (`S3FsProvider.upload_file`) and the streaming download path (`S3Downloader`).
+- LitData 0.2.76 no longer uses `s5cmd`; there is nothing to disable. Its
+  alternative transport is `obstore` (a Rust S3 client, installed as a LitData
+  dependency), which copies the endpoint and credentials but **not** the user
+  agent. There is no environment variable for it, so
+  `repo/litdata_storage.py::force_boto3_transport()` sets
+  `litdata.streaming.downloader._OBSTORE_AVAILABLE = False`, and every LitData
+  request goes through boto3.
+- Also from these runs: LitData `optimize` registers a SIGINT handler, which
+  fails off the main thread; the API runs it on a worker thread, so
+  `allow_optimize_off_main_thread()` skips that registration there.
+- Evidence: `tests/test_litdata_storage.py` asserts LitData's client carries
+  our endpoint and `user_agent_extra` and that obstore is off; the live test
+  captured the `User-Agent` header on 44 real LitData requests to B2.
+
+Full write-up: [ARCHITECTURE.md](ARCHITECTURE.md#litdata-storage-boundary).
+
+## Human validation checklist
+
+These steps use the same CLI and are run by a person; they are not automated
+here. Record the numbers in the run reports (the report already stores host,
+device, versions, timings and request counts).
+
+- [ ] **Cross-host read.** Create a 50,000-item dataset on host A
+      (`litpack.py generate --items 50000`), then on host B in another location
+      run `benchmark --items all` and `train --full-epoch`. Record per host:
+      packed epoch seconds, items/s, request counts, exactly-once result.
+- [ ] **Vultr GPU reference run.** On a Vultr GPU instance, `pnpm run setup`
+      (or install the lock), then `train --batch-size 128 --num-workers 4 --max-steps 1000`
+      and `benchmark --items all --concurrency 64`. Record: device (`cuda`),
+      `gpu_utilization`, items/s, training epoch seconds, packed vs per-object
+      read seconds and requests.
+- [ ] **Chunk size.** Pack v2 with `--chunk-bytes 64MB` and repeat the
+      benchmark; compare packed requests and epoch time with v1.
 
 ## When to use
 
-Use this repository as a template or sample implementation when you want to
-clone or fork a working file-management dashboard, connect it to your own B2
-bucket, and then rebrand and extend it for your application. It provides
-production-minded engineering controls—including strict architecture,
-contract checks, tests, linting, and deployment runbooks—so you can begin with
-a dependable scaffold instead of a blank prototype.
+Use this as a working reference when your training data is many small objects
+in S3-compatible storage and you want to see what packing does before changing
+your pipeline: the generator, packer, loader, model and reports are small enough
+to read in one sitting, and the CLI runs the same code on any host.
 
 ## When not to use
 
-Do not choose this repository expecting a complete hosted SaaS product or a
-drop-in production service. It does not provide managed hosting, user accounts,
-authentication, tenant isolation, billing, or on-call operations. Before using
-an adapted application in production, you own its product-specific security,
-operations, capacity, compliance, and support decisions.
+It is not a training framework, a data platform or a hosted service: no
+distributed training, no hyperparameter tuning, no convergence claims, no user
+accounts or authentication. If you already standardize on WebDataset tar
+shards, see the related WebDataset sample below. Before adapting it for
+production you own security, operations, capacity and support decisions.
 
 ## Why Backblaze B2?
 
-[Backblaze B2](https://www.backblaze.com/cloud-storage?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-oss-start) is the object storage this kit is built around — a deliberate default, not just a demo backend:
+[Backblaze B2](https://www.backblaze.com/cloud-storage?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-litdata-small-file-packing) holds every stage of
+this pipeline in one bucket:
 
-- **S3-compatible API.** B2 speaks the S3 API, so the `boto3` calls, SDKs, and tooling you already use for AWS S3 work unchanged — you just point them at B2's endpoint. This kit uses the S3-compatible API throughout (isolated in `services/api/app/repo/`), so nothing is locked to a proprietary client.
-- **Built for data-heavy apps.** B2 storage runs at a fraction of hyperscaler pricing with generous free egress to many CDN and compute partners — what you want when an AI app accumulates uploads, datasets, model artifacts, and generated media.
-- **Free to start.** A [free B2 account](https://www.backblaze.com/sign-up/ai-cloud-storage?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-oss-start) is enough to run everything in this repo.
+- **S3-compatible API.** LitData, boto3 and the rest of the S3 tooling work
+  unchanged against the B2 endpoint; all access is isolated in
+  `services/api/app/repo/`.
+- **Built for data-heavy training.** Raw corpora, packed versions, checkpoints
+  and reports accumulate fast; B2 keeps them affordable and reachable from any
+  host that trains.
+- **Free to start.** A [free B2 account](https://www.backblaze.com/sign-up/ai-cloud-storage?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-litdata-small-file-packing)
+  runs everything in this repo.
 
-## Building Your App
+## Building on this sample
 
-When you adapt this kit for a new app, keep the shared scaffolding and only swap out what's app-specific:
+- **Keep** the UI kit (`apps/web/src/components/ui/`, tokens in `globals.css`,
+  `/design`) and the full-bucket explorer (`/files`).
+- **Swap the generator** for your own sensor files by pointing a dataset at an
+  existing raw prefix (`.png/.npy/.json` triplets), or adapt
+  `service/sensors.py` and `service/packing.py::pack_item` to your formats.
+- **Swap the model** in `service/model.py`; the loop in `service/training.py`
+  stays the same.
+- **Keep the storage boundary**: LitData learns about B2 only through
+  `repo/litdata_storage.py::storage_options()`.
 
-- **Keep** the UI kit (`apps/web/src/components/ui/` + design tokens in `globals.css` + `/design`).
-- **Keep** the File Explorer (`/files`) and Upload (`/upload`) pages and their sidebar nav entries — they're the reusable B2-backed surface.
-- **Adapt** the Dashboard (`/`) to your use case — replace the default stats, chart, and recent uploads with metrics that reflect what your app actually does.
-- **Rebrand** by editing a single file: `apps/web/src/lib/app-config.ts` holds the app name and description (`APP_NAME`, `APP_DESCRIPTION`). Changing them there updates the page title, sidebar, and breadcrumb everywhere — no other files to touch.
-
-Full contract and rationale: [AGENTS.md §2 — Shared Scaffolding Contract](AGENTS.md#2-shared-scaffolding-contract).
+Full contract: [AGENTS.md section 2, Shared Scaffolding Contract](AGENTS.md#2-shared-scaffolding-contract).
 
 ## Agent-First Architecture
 
-This repo is optimized for coding agents. Use the template, point your agent at it, and start building.
-
-The structure follows the principle that **repository knowledge is the system of record**. Anything an agent can't access in-context doesn't exist — so everything it needs to reason about the codebase is versioned, co-located, and discoverable from the repo itself.
-
-### How it works
-
-**[AGENTS.md](AGENTS.md) is the single source of truth for all coding agents.** Its bounded, agent-sized entry point gives agents the repository layout, architectural invariants, commands, conventions, and pointers to deeper docs. Agent-specific files (CLAUDE.md, GEMINI.md, Copilot instructions, etc.) are thin pointers back to AGENTS.md.
-
-**Architecture is enforced mechanically, not by convention.** Layering rules, import boundaries, backend application Python file-size limits, and SDK containment are verified by structural tests and lints that run on every change. When rules are enforceable by code, agents follow them reliably.
-
-**The knowledge base is structured for progressive disclosure:**
+[AGENTS.md](AGENTS.md) is the single source of truth for coding agents:
+layout, invariants, commands and pointers to deeper docs. Agent-specific files
+(`CLAUDE.md`, `GEMINI.md`, Copilot instructions) are thin pointers to it.
+Architecture is enforced mechanically: structural tests keep `boto3` in
+`repo/`, `litdata` in its three modules and `torch` in model, training and
+streaming; Python files stay under 300 lines; the API contract and the
+generated client seam are checked on every `pnpm verify`.
 
 ```
-AGENTS.md              Single source of truth — layout, invariants, commands, conventions
-ARCHITECTURE.md        System layout, layering rules, data flows
+AGENTS.md              Single source of truth: layout, invariants, commands
+ARCHITECTURE.md        Layering, LitData storage boundary, data flows
 docs/
-  features/            Feature docs (inputs, outputs, flows, edge cases)
+  features/            One doc per feature (inputs, outputs, flow, edge cases)
   app-workflows.md     User journeys
-  dev-workflows.md     Engineering workflows, command index, releases
-  verification.md      What each gate checks, and failure recovery
-  frontend-conventions.md  Frontend conventions and data fetching
-  SECURITY.md          Security principles
-  RELIABILITY.md       Reliability expectations
-  exec-plans/          Execution plans and tech debt tracker
+  dev-workflows.md     Engineering workflows, command index
+  verification.md      What each gate checks, live tests, failure recovery
+  SECURITY.md          Scoped key, prefix-scoped deletes, input validation
+  RELIABILITY.md       Background jobs, single process, cache, cold vs warm reads
+  exec-plans/          Plans, tech debt, sample manifest
 ```
-
-### Key design decisions
-
-| Principle | Implementation |
-|-----------|---------------|
-| Give agents a single source of truth | AGENTS.md — bounded layout, invariants, commands, conventions |
-| Enforce invariants mechanically | Structural tests + ruff + ESLint verify boundaries |
-| DRY documentation | Each fact lives in one place; no redundant files to drift |
-| Strict layered architecture | `types -> config -> repo -> service -> runtime`, enforced by tests |
-| Prefer boring, composable libraries | stdlib logging over frameworks, Pydantic over ad-hoc validation |
-| Contain external SDKs | `boto3` only in `repo/` layer — verified by structural test |
-| Keep files agent-sized | 300-line limit for backend app Python, enforced by test |
-| Docs updated with code | Same-PR requirement prevents documentation rot |
-| Structured observability | JSON logging, `/metrics` endpoint, request tracing |
-
-This approach draws from [OpenAI's experience building with Codex](https://openai.com/index/harness-engineering/): agents work best in environments with strict boundaries, predictable structure, and progressive context disclosure.
 
 ## Core Features
 
 <!-- gen:begin readme-core-features -->
-- [File Upload](docs/features/file-upload.md) — drag-and-drop upload with real-time progress
-- [File Browser](docs/features/file-browser.md) — list, preview, download, delete files
-- [Dashboard](docs/features/dashboard.md) — stats cards, upload chart, recent uploads
-- [Metadata Extraction](docs/features/metadata-extraction.md) — image dimensions, EXIF, PDF info, checksums
-- [Settings](docs/features/settings.md) — theme plus labelled demo preference fields
+- [Datasets](docs/features/datasets.md) — generate labeled sensor files and pack them into versioned LitData chunks
+- [Chunk Explorer](docs/features/chunk-explorer.md) — browse one dataset's chunks, index and raw files
+- [Item Inspector](docs/features/item-inspector.md) — read any item by index through StreamingDataset
+- [Streaming Training](docs/features/streaming-training.md) — stream batches into a small PyTorch model on CUDA, MPS or CPU
+- [Read Comparison](docs/features/read-comparison.md) — time packed reads against one request per file
+- [Run Reports](docs/features/run-reports.md) — counts, timings, loss, checkpoint and exactly-once check per run
+- [Dashboard](docs/features/dashboard.md) — dataset totals, latest throughput and loss
+- [File Browser](docs/features/file-browser.md) — browse, preview, download and delete any object in the bucket
+- [Metadata Extraction](docs/features/metadata-extraction.md) — image dimensions and checksums in the file detail panel
+- [Settings](docs/features/settings.md) — theme and run-form defaults
 <!-- gen:end readme-core-features -->
-- [Design System](docs/design-system.md) — tokens, primitives, AI elements, the blaze generating loader, and inline `ErrorState` / `EmptyState` patterns. Live preview at `/design`.
-- Inline error handling — fetch failures surface *what's wrong* (API offline, 401, 5xx) and offer a Retry, instead of silently rendering empty state.
-- Single-source config — one `.env` at the repo root powers both API and web app, validated at startup so misconfig fails fast with a readable message.
-- Centralized data layer — every fetch goes through TanStack Query hooks in `apps/web/src/lib/queries.ts`; cache invalidation is one call after a mutation. The types, route registry and query keys underneath are generated from the API contract by `pnpm gen:api`, so the client cannot drift from the backend.
-- Checked local API contract — [`docs/api/openapi.json`](docs/api/openapi.json) plus `pnpm contract:check` catch FastAPI/client route drift; it describes the template API you run, not a hosted public endpoint.
-- Structural tests — verify layering rules, import boundaries, SDK containment, and backend application Python file-size limits
-- Structured JSON logging — every request traced with `request_id` and timing
-- `/health` endpoint — B2 connectivity check
-- `/metrics` endpoint — Prometheus-format counters (request count, latency, uploads)
-- `/docs` + `/redoc` — auto-generated interactive API docs (toggle off in prod with `ENABLE_DOCS=false`)
-- Per-IP rate limiting and magic-byte upload validation — see [SECURITY.md](docs/SECURITY.md)
+- Synthetic, deterministic sensor generator: same seed, same bytes, labels learnable from frame position and lidar bearing.
+- Every finite form field is a selector with a guidance hint, validated again by the API (`Literal` request fields).
+- In-process job worker with progress in `status.json`; pages poll only while a job runs.
+- Structured JSON logging, `/health` (B2 connectivity), Prometheus `/metrics`, interactive API docs at `/docs` (toggle with `ENABLE_DOCS=false`).
 
 ## Tech Stack
 
-- TypeScript, Next.js 16, React 19, Tailwind v4, shadcn/ui, Recharts
-- TanStack Query — caching, dedup, retry, stale-while-revalidate for every fetch
-- Python 3.12+, FastAPI, boto3, Pydantic v2, Pillow, pypdf
+- TypeScript, Next.js 16, React 19, Tailwind v4, shadcn/ui, TanStack Query, Recharts
+- Python 3.12+, FastAPI, LitData 0.2.76, PyTorch, NumPy, boto3, Pydantic v2, Pillow
 - Backblaze B2 (S3-compatible object storage)
 - pnpm workspaces (monorepo)
 
 ## Commands
-
-The commands you reach for day to day:
 
 <!-- gen:begin readme-commands -->
 | Command | What it does |
@@ -247,39 +331,25 @@ The commands you reach for day to day:
 | `pnpm test:verify` | Run throwaway verification specs from `apps/web/e2e/verify/` against the app, with the shared browser fixtures |
 <!-- gen:end readme-commands -->
 
-`pnpm verify` is the gate to run before opening a PR. It needs
-`services/api/.venv` from `pnpm run setup`, but no B2 credentials or browser, and
-it breaks down into `pnpm verify:api` (backend lint, tests, structure),
-`pnpm verify:web` (frontend lint, unit tests, typecheck + build), and
-`pnpm check:agent-docs` (agent-doc drift).
+`pnpm verify` is the gate before a PR: credential-free, no browser, it runs
+`pnpm check:agent-docs`, `pnpm verify:api` (lint, tests including a real local
+LitData round trip and a 30-step CPU training test, structure) and
+`pnpm verify:web` (generator drift, lint, unit tests, typecheck, build). Real-bucket tests are
+opt-in: `RUN_LIVE_B2_TESTS=1 pnpm test:live:b2` (add `LIVE_ITEMS=2000` for a
+shorter run). Full reference: [docs/dev-workflows.md](docs/dev-workflows.md#commands)
+and [docs/verification.md](docs/verification.md).
 
-For the full command reference (`dev:web`, `dev:api`, `lint`, `test:*`,
-`check:structure`, `test:e2e`, live B2 tests), see
-[docs/dev-workflows.md](docs/dev-workflows.md#commands). For worktree/parallel-run
-notes, port-fallback behavior, and slow-run recovery, see
-[docs/verification.md](docs/verification.md).
-
-## Deploying to Vercel
-
-Deploys as **one Vercel project** — the Next.js web app and FastAPI API build
-from the same repo and share one origin (web at `/`, API under `/api`), so
-there's **no CORS and no second URL to wire up**.
+## Deploying
 
 <!-- gen:begin readme-deploy-button -->
-[![Deploy to Vercel](https://vercel.com/button)](https://vercel.com/new/clone?repository-url=https%3A%2F%2Fgithub.com%2Fbackblaze-b2-samples%2Fvibe-coding-starter-kit&project-name=vibe-coding-starter-kit&repository-name=vibe-coding-starter-kit&demo-title=Vibe%20Coding%20Starter%20Kit&demo-description=A%20well-engineered%20full-stack%20foundation%20%E2%80%94%20dashboard%2C%20drag-and-drop%20upload%20and%20a%20file%20browser%20%E2%80%94%20with%20Backblaze%20B2%20storage%20already%20wired%20in%2C%20so%20builders%20skip%20the%20boilerplate%20loop.&demo-image=https%3A%2F%2Fraw.githubusercontent.com%2Fbackblaze-b2-samples%2Fvibe-coding-starter-kit%2Fmain%2Fdocs%2Fimages%2Fb2-starterkit-dashboard1.png&env=B2_APPLICATION_KEY_ID%2CB2_APPLICATION_KEY%2CB2_BUCKET_NAME%2CB2_REGION&envDescription=B2%20credentials%20and%20bucket&envLink=https%3A%2F%2Fgithub.com%2Fbackblaze-b2-samples%2Fvibe-coding-starter-kit%2Fblob%2Fmain%2Finfra%2Fvercel%2FREADME.md)
+_This app does not ship a one-click deploy button._
 <!-- gen:end readme-deploy-button -->
 
-Set your B2 credentials and bucket, and you're live. Uploads go **directly from
-the browser to B2** (presigned PUT), so Vercel's 4.5 MB payload limit doesn't
-apply — you keep the 100 MB default. Two things to know before a real deploy:
-
-- Your bucket's CORS must allow the deploy origin.
-- The deployed API is unauthenticated and bucket-wide — use a dedicated B2
-  bucket/prefix and key for any preview.
-
-Full setup — variable reference, the two-Projects alternative, security,
-preview/production, `/health` checks, and rollback — is in the
-[Vercel delivery contract](infra/vercel/README.md).
+Run it locally, or on Railway as two services (`web` and `api`) following the
+[Railway delivery contract](infra/railway/README.md); keep the API at one
+replica because jobs run in-process. Vercel is not a target: the API imports
+PyTorch and LitData and runs multi-minute jobs, which do not fit serverless
+Function limits. Deploying anything is always a human-approved action.
 
 ## Documentation Map
 
@@ -288,7 +358,7 @@ preview/production, `/health` checks, and rollback — is in the
 | --- | --- |
 | [AGENTS.md](AGENTS.md) | Agent table of contents — start here |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | System layout, layering, data flows |
-| [docs/features/](docs/features/) | Feature docs (file upload, file browser, dashboard, metadata extraction, settings) |
+| [docs/features/](docs/features/) | Feature docs (datasets, chunk explorer, item inspector, streaming training, read comparison, run reports, dashboard, file browser, metadata extraction, settings) |
 | [docs/design-system.md](docs/design-system.md) | Design tokens, primitives, loader, error/empty states |
 | [docs/app-workflows.md](docs/app-workflows.md) | User journeys |
 | [docs/dev-workflows.md](docs/dev-workflows.md) | Engineering workflows, command index, releases |
@@ -297,66 +367,66 @@ preview/production, `/health` checks, and rollback — is in the
 | [docs/SECURITY.md](docs/SECURITY.md) | Security principles |
 | [docs/RELIABILITY.md](docs/RELIABILITY.md) | Reliability expectations |
 | [docs/api/openapi.json](docs/api/openapi.json) | The checked-in API contract the client seam is generated from |
-| [infra/vercel/README.md](infra/vercel/README.md) | Vercel deployment contract |
 | [infra/railway/README.md](infra/railway/README.md) | Railway delivery contract |
 | [docs/exec-plans/](docs/exec-plans/) | Execution plans, tech debt, and the sample manifest |
 <!-- gen:end readme-doc-map -->
 
 ## FAQ
 
-**What is the Vibe Coding Starter Kit?**
-An open-source, full-stack template (Next.js 16 + FastAPI) with a pre-built dashboard UI, drag-and-drop file upload, and file browser, with [Backblaze B2](https://www.backblaze.com/cloud-storage?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-oss-start) cloud storage already integrated. You clone it, connect it to your own B2 bucket, then rebrand and extend it for your app.
+**Does it need a GPU?**
+No. Everything runs on CPU; CUDA or Apple MPS are used automatically when present.
 
-**Is it free?**
-Yes. The code is MIT-licensed (see [License](#license)), and Backblaze B2 offers a free account to get started.
+**Does it work with my own data?**
+Yes, if your raw files can be grouped into items. Create a dataset with source
+"Existing raw prefix in B2" for `.png/.npy/.json` triplets, or adapt
+`service/packing.py::pack_item` for other formats.
 
-**Can I use it in production?**
-It's a template/sample Backblaze maintains to help developers get started with B2. Production use is possible with caution and requires your own validation — you own the product-specific security, operations, capacity, compliance, and support decisions for anything you adapt, and the repository software carries no SLA. See [When not to use](#when-not-to-use) and [Maintenance and support](#maintenance-and-support).
+**Why not s5cmd?**
+LitData 0.2.76 does not use it anymore. Its newer `obstore` transport would
+drop the custom user agent, so the sample switches it off and LitData uses boto3.
 
-**Does it include authentication, user accounts, or multi-tenant isolation?**
-No. It does not provide managed hosting, user accounts, authentication, tenant isolation, billing, or on-call operations. Add whatever your application requires on top of the scaffold.
+**Is the speedup a promise?**
+No. The read comparison is measured on each run, on that host and network, and
+labelled that way. Run it yourself, or on the hosts in the validation checklist.
 
-**Do I have to use Backblaze B2?**
-It integrates Backblaze B2 through the S3-compatible API, and B2 is the storage the kit is built around. You supply your own B2 bucket and application key during setup.
-
-**Is it really built for AI coding agents?**
-Yes. [AGENTS.md](AGENTS.md) is the single source of truth for coding agents, architectural boundaries are enforced mechanically by structural tests and lints (not by convention), and the docs use progressive disclosure — so an agent can read the repo and start contributing immediately.
-
-**What's the tech stack?**
-Frontend: TypeScript, Next.js 16, React 19, Tailwind v4, shadcn/ui, TanStack Query. Backend: Python 3.12+, FastAPI, boto3, Pydantic v2. Storage: Backblaze B2 (S3-compatible). See [Tech Stack](#tech-stack).
-
-**How do I rebrand it for my own app?**
-Edit a single file — `apps/web/src/lib/app-config.ts` (`APP_NAME`, `APP_DESCRIPTION`) — and the page title, sidebar, and breadcrumb update everywhere. See [Building Your App](#building-your-app).
-
-**How do I deploy it?**
-It deploys to Vercel as a single project — the web app and FastAPI API build from the same repo and share one origin (web at `/`, API under `/api`), so there's no CORS or second URL to wire up. A Railway path is also documented. Deploying is always a human-approved action — see [Deploying to Vercel](#deploying-to-vercel).
-
-**Does it work on Windows?**
-Local scripts are supported on macOS, Linux, and WSL2. Native Windows is not supported yet — use WSL2 on Windows.
+**What does it cost to run?**
+No AI provider and no paid API: only B2 storage and transactions. The default
+2,000-item dataset is about 15 MB of raw files plus about 14 MB of chunks.
 
 **Where do I get help or report bugs?**
-Report repository defects and feature requests through [GitHub Issues](https://github.com/backblaze-b2-samples/vibe-coding-starter-kit/issues). For B2 account, billing, service, or API help, use [Backblaze Support](https://www.backblaze.com/help).
+[GitHub Issues](https://github.com/backblaze-b2-samples/litdata-small-file-packing/issues)
+for this repository; [Backblaze Support](https://www.backblaze.com/help) for B2
+account, billing or API questions.
 
 ## Maintenance and support
 
-Backblaze maintains this open-source template/sample to help developers get
-started with B2. Production use is possible with caution and requires your own
-validation. Report repository defects and feature requests through
-[GitHub Issues](https://github.com/backblaze-b2-samples/vibe-coding-starter-kit/issues);
-for B2 account, billing, service, or API help, use
-[Backblaze Support](https://www.backblaze.com/help). This template/sample is
-not covered by the Backblaze service level agreement, and no SLA is provided
-for the repository software; any B2 service or support commitments are governed
-separately by the applicable Backblaze terms and support plan.
+Backblaze maintains this open-source sample to help developers get started
+with B2. Production use is possible with caution and requires your own
+validation. This sample is not covered by the Backblaze service level
+agreement, and no SLA is provided for the repository software; any B2 service
+or support commitments are governed separately by the applicable Backblaze
+terms and support plan.
 
 ## Contributing
 
-Start with [AGENTS.md](AGENTS.md). It's the map — everything else is discoverable from there. For local commit hooks, follow [the pre-commit workflow](docs/verification.md#pre-commit).
+Start with [AGENTS.md](AGENTS.md). For local commit hooks, follow [the pre-commit workflow](docs/verification.md#pre-commit).
 
 ## License
 
-MIT License - see [LICENSE](LICENSE) for details.
+The code is MIT-licensed; see [LICENSE](LICENSE). Main third-party components:
+
+| Component | License |
+| --- | --- |
+| [LitData](https://github.com/Lightning-AI/litData) | Apache-2.0 |
+| [boto3](https://github.com/boto/boto3) | Apache-2.0 |
+| [PyTorch](https://github.com/pytorch/pytorch) | BSD-3-Clause |
+| [NumPy](https://github.com/numpy/numpy) | BSD-3-Clause |
+
+Data: every file is produced by the sample's own synthetic generator
+(`service/sensors.py`); no third-party dataset is downloaded or redistributed.
 
 ## Related projects
 
-**Claude Agent B2 Skill** — manage Backblaze B2 from your terminal using natural language (list/search, audits, stale or large file detection, security checks, safe cleanup). Repo: [claude-skill-b2-cloud-storage](https://github.com/backblaze-b2-samples/claude-skill-b2-cloud-storage).
+- [webdataset-streaming-pytorch-training](https://github.com/backblaze-b2-samples/webdataset-streaming-pytorch-training): the same small-file problem solved with WebDataset tar shards streamed from B2.
+- [LitData](https://github.com/Lightning-AI/litData): the packing and streaming library this sample uses.
+- [claude-skill-b2-cloud-storage](https://github.com/backblaze-b2-samples/claude-skill-b2-cloud-storage): manage Backblaze B2 from your terminal using natural language.

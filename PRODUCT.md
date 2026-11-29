@@ -2,20 +2,27 @@
 
 ## Users
 
-AI coding agents and "vibe coders" (developers who lean on AI to move fast) who clone
-this kit as the foundation for a new full-stack app. Their context: they want to skip
-the boilerplate loop (dashboard, upload, file browser, cloud storage wiring) and go
-straight to building their app's unique features. They read the repo, keep the shared
-scaffolding, and rebrand + rewrite the dashboard for their own use case.
+ML and robotics data engineers who keep sensor data in object storage and train on
+whichever host has a free GPU. Their fleets write millions of tiny camera, lidar and
+telemetry files, and training straight from one object per file spends most of each
+epoch on per-request overhead. They want a working reference they can read, run and
+adapt, plus AI coding agents that extend it on their behalf.
 
 ## Product Purpose
 
-An engineering-grade full-stack starter kit (Next.js 16 + React 19 + Tailwind v4 +
-shadcn/ui frontend, FastAPI backend) with Backblaze B2 cloud storage integrated out of
-the box. It ships a dashboard, drag-and-drop upload, and a file browser so builders
-start from a working app, not a blank page. Success = a builder can clone it, run it,
-rebrand it via one config file, and trust every screen enough to build on top without
-first fixing it.
+A reference app for the "too many small files" problem, built on LitData's own
+packing and streaming tools configured for Backblaze B2. It generates a labeled
+synthetic sensor corpus (or adopts an existing raw prefix), packs it into LitData
+chunks with `optimize`, reads any item by index, streams shuffled batches into a small
+PyTorch model on CUDA, MPS or CPU, and measures packed reads against one request per
+file. B2 holds the raw files, the chunks and the run reports in one bucket, so any
+host with credentials streams the same dataset version without a copy step.
+
+Success = an engineer packs a dataset, sees every item come back exactly once with
+matching checksums, trains from it on their own host, and has a measured comparison to
+show for the change. Out of scope: a custom packer or format, loaders other than
+LitData, training to convergence, distributed training, and any claim about B2
+service limits.
 
 ## Maturity and Support Boundary
 
@@ -29,11 +36,9 @@ and no SLA is provided for the repository software.
 
 ## Brand Personality
 
-Confident, precise, quietly professional. Voice is direct and free of hype ("Stop
-wiring boilerplate and start building"). The interface should feel like a modern
-developer tool — considered, calm, trustworthy — not a marketing showpiece. It is a
-**neutral foundation** that others rebrand: the design carries craft through restraint,
-not through a strong opinionated identity of its own.
+Confident, precise, quietly professional. Voice is direct and free of hype; numbers
+are labelled "measured on this run", never promised. The interface should feel like a
+modern developer tool: considered, calm, trustworthy, not a marketing showpiece.
 
 ## Anti-references
 

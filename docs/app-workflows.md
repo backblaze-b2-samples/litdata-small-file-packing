@@ -1,53 +1,79 @@
-<!-- last_verified: 2026-08-06 -->
+<!-- last_verified: 2026-11-28 -->
 # App Workflows
 
 User journeys inside the application.
 
-## Upload Files
+## Create and Pack a Dataset
 
-- User navigates to `/upload`
-- Drops or selects files in the dropzone
-- Client validates file size (max 100MB) and type
-- Files upload **directly from the browser to B2** (a presigned PUT). A determinate progress bar tracks the bytes leaving the browser; once they are all sent the row switches to "Verifying upload..." with an *indeterminate* sweeping bar while the API HEADs and magic-byte-sniffs the stored object. That phase has no percentage to report, and a bar parked at a full 100% read as finished-but-stuck
-- On success: toast notification, green checkmark, and a "View in Files" link through to the browser
-- On failure: red status icon with error message
-- User can clear completed uploads
-- The queue lives in an app-wide provider: navigating to another page keeps the upload running, shows an "Uploading N files" indicator in the header, and keeps the duplicate-upload guard armed
-- Reloading or closing mid-upload asks for confirmation first; if the upload dies anyway, the next load says which file didn't finish
-- See: [File Upload](features/file-upload.md)
+- User opens `/datasets` and clicks "New dataset"
+- Fills in a name (2 to 50 characters, lowercased into the dataset ID) and an optional description
+- Picks the raw data source: "Synthetic generator" (needs no data) or "Existing raw prefix in B2" (then enters a prefix inside `<root>raw/`)
+- Picks items, robots, sessions per robot, chunk size and optimize workers from selectors, and types a seed. Each control shows its safe starting value as a "Guidance: ..." hint; nothing is pre-selected, so every choice is deliberate
+- Submits: the API answers 202 and the app opens `/datasets/<id>`, where the overview polls every 2 s through "generating and uploading raw files", "packing v1 with LitData optimize" and "v1 ready: N chunks"
+- To try another chunk size, "New version" packs `v2` from the raw files already in B2, leaving `v1` and its reports untouched
+- Name and description stay editable; delete (danger zone, confirm dialog) removes only this dataset's own prefixes
+- See: [Datasets](features/datasets.md)
 
-## Browse and Manage Files
+## Chunk Explorer
 
-- User navigates to `/files`
-- Page loads the 100 most recent objects from the API (sorted most recent first). While it loads, the page says so on screen and escalates the wording if the wait runs long — a full bucket listing measured 2.8s-21s cold
-- If that limit was hit, a notice states how many objects the bucket actually holds — the page never claims to show everything
-- Files displayed in tree view with folders and type-specific icons
-- Folders auto-expand on load until the *majority* of the listed files are reachable without clicking, so the page's own "click a file" instruction is always actionable. Stopping at the first visible file was not enough: one stray top-level object left the other 99 sealed in collapsed folders while the page claimed to show 100
-- Clicking a file row opens its preview; the per-row actions menu (preview / download / delete) is always visible, on every viewport
-- Arriving at `/files?preview=<key>` expands that file's folders and opens its preview directly. This is how the ⌘K palette and the dashboard's recent-uploads rows hand off a *specific* file; the param is consumed on arrival so it doesn't re-fire later
-- **Preview**: opens dialog with image/PDF preview + metadata panel, and the file's Download / Delete actions — the advertised "click a file" path offers everything the row menu does. The loading state holds until the media paints; a failure offers "Open in a new tab". The preview URL is signed with `Content-Disposition: inline` so PDFs render in place
-- **Download**: shows a pending state on the row plus a toast while the presigned URL is fetched, then starts the download via an anchor click (which, unlike a popup, still works if the click's user activation expired during a slow presign). Failures are reported; the click can never silently do nothing
-- **Delete**: the confirmation dialog stays open showing "Deleting..." until the request settles, then the row disappears with the toast (optimistic cache update) and the list reconciles with the server. The dialog is held deliberately — Radix closes on action click by default, which dismissed the only pending state and left the row looking untouched while the delete was still in flight
-- Empty bucket shows "No files found" with upload prompt
-- See: [File Browser](features/file-browser.md)
+- On `/datasets/<id>`, the "Chunk explorer" card shows the selected version
+- Chunks tab: every `chunk-*.bin` with size, item count and global index range, then `index.json` and `version.json`; each row downloads through a presigned GET
+- Raw files tab: pages through this dataset's own `raw/<robot>/<session>/` keys (Previous / Next); a PNG frame opens in a preview dialog
+- The version picker in the page header switches every card to another ready version
+- See: [Chunk Explorer](features/chunk-explorer.md)
+
+## Inspect Items by Index
+
+- On `/datasets/<id>`, the "Item inspector" card takes an index (0 to item count - 1) or "Random"
+- The API reads that one item through LitData `StreamingDataset` random access, downloading only the chunk that holds it
+- The card shows the camera frame, a top-down lidar scatter, the telemetry values, the label, and a green "Checksum matches the raw manifest" badge (red if the bytes differ)
+- See: [Item Inspector](features/item-inspector.md)
+
+## Train from Streamed Batches
+
+- On `/datasets/<id>`, the run panel defaults to "Train"
+- User picks batch size, DataLoader workers (0 is the safe macOS fallback) and max steps, or turns on "Full epoch" to train exactly one epoch and check exactly-once delivery
+- Values saved on the Settings page pre-select these controls; unsaved ones show guidance
+- "Start run" queues the run and opens `/runs/<run-id>`, which polls "step N/M, loss X" until the report is written
+- The report shows device (CUDA, MPS or CPU), throughput, epoch time, the loss chart and a "Download checkpoint.pt" button
+- See: [Streaming Training](features/streaming-training.md)
+
+## Compare Packed and Per-File Reads
+
+- In the run panel, user switches the kind to "Benchmark reads" and picks how many items (500, 2,000 or all) and the per-object GET concurrency
+- The run streams a cold packed epoch, then fetches the same items' raw files one GET each
+- The report shows a bar per method plus items, bytes, requests, read time and items/s, with how each request count was obtained; "all" items also yields an exactly-once result
+- See: [Read Comparison](features/read-comparison.md)
+
+## Run Reports
+
+- `/runs` lists every run newest first, with status, device, throughput and final loss
+- `/runs/<run-id>` shows the report stored at `reports/<run-id>/report.json`, the exactly-once badge, the LitData and PyTorch versions and the host description
+- A finished run can be deleted (only `reports/<run-id>/` is removed)
+- Runs started from `litpack.py` on another host appear here too, because they write to the same bucket
+- See: [Run Reports](features/run-reports.md)
 
 ## View Dashboard
 
-- User navigates to `/` (home)
-- Three parallel API calls load: stats, recent files, upload activity — all served from one shared bucket listing that the API warms at startup
-- While stats load, the page states it in words above the cards rather than showing silent skeletons
-- Stats cards show: total files, storage used, uploads today, total downloads
-- Upload chart shows last 7 days of upload activity as bar chart
-- Recent uploads table shows last 10 files with filename, size, type, date. Each filename links to that file's preview on `/files` — `/files` teaches "click a file to preview it", so the same gesture here has to answer rather than being inert text
-- Empty state: "No files uploaded yet" messages
+- User navigates to `/`
+- Stat cards: datasets, items (and raw file count), LitData chunks, bytes stored under the sample root, last run throughput with its device, and the latest packed vs per-file read times
+- "Latest training loss" charts the most recent finished training run, linked to its report
+- "Recent runs" lists the last six runs
+- Empty states point to the Datasets page
 - See: [Dashboard](features/dashboard.md)
+
+## Browse the Bucket
+
+- User navigates to `/files` to see every object in the bucket, including other apps' data, raw sensor files, chunks and reports
+- Files are shown in a tree; folders auto-expand until most listed files are reachable, and a notice says when the listing was capped
+- Clicking a file opens its preview (PNG frames render; `.npy`, `.json` and `.bin` show size and checksums in the metadata panel) with Download and Delete
+- `/files?preview=<key>` opens a specific file directly (used by the command palette)
+- See: [File Browser](features/file-browser.md)
 
 ## Change Preferences
 
 - User navigates to `/settings`
-- A banner at the top states that the page is mostly a demonstration: only Theme is wired up for real, the rest showcases what a settings page can look like when you adapt the kit
-- **Theme** (real): editing it and saving applies it immediately and persists it (`next-themes`), and the header's theme toggle drives the same state
-- **Profile and preference fields** (demo): Display name, Bio, Default file view (Tree/List/Grid), Email me on every upload, Warn me when approaching quota + threshold. Each is labelled "Demo field", persists to `localStorage` only, and drives no behaviour — there is no account system, mailer, quota banner, activity log, or List/Grid view behind them yet
-- Saving reports honestly: a success toast that separates the real theme change from the locally-stored demo values, or a warning toast if the browser blocked storage (theme still changes). It never claims a save that did not happen — the original page toasted "Settings saved" for fields that changed nothing
-- Danger Zone actions are a demo — no real delete runs
+- **Theme**: Light, Dark or System; applied on save and persisted by `next-themes` (the header toggle drives the same state)
+- **Run-form defaults**: batch size, DataLoader workers, max steps, per-object concurrency and benchmark items. Each can stay on "No default (show guidance)". Saved values live in this browser's `localStorage` and pre-select the run panel on dataset pages
+- Saving reports honestly: a success toast, or a warning when the browser blocked storage
 - See: [Settings](features/settings.md)

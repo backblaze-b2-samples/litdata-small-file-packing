@@ -1,14 +1,28 @@
 import type {
+  ChunkList,
   DailyUploadCount,
+  Dataset,
+  DatasetCreate,
+  DatasetList,
+  DatasetStats,
+  DatasetUpdate,
+  DatasetVersion,
   DeleteFileResponse,
+  DeleteResult,
   FileMetadata,
   FileMetadataDetail,
-  FileUploadResponse,
   FileUrlResponse,
   HealthStatus,
-  PresignUploadResponse,
+  ItemView,
+  PresignedUrl,
+  RawFileList,
+  RunCreate,
+  RunList,
+  RunReport,
+  RunSummary,
   UploadStats,
-} from "@vibe-coding-starter-kit/shared";
+  VersionCreate,
+} from "@litdata-small-file-packing/shared";
 
 import { API_CLIENT_ROUTES } from "./generated/api-routes";
 
@@ -19,8 +33,8 @@ import { API_CLIENT_ROUTES } from "./generated/api-routes";
 // registry moved behind a generator.
 //
 // Everything else in this file is hand-written on purpose — error policy, base
-// URL resolution, the legacy-route fallback, the CORS diagnostics and the XHR
-// upload transport are per-app judgement the contract does not describe. See
+// URL resolution, the legacy-route fallback, the CORS diagnostics and path
+// parameter substitution are per-app judgement the contract does not describe. See
 // `scripts/gen/api-gen.config.json` (`escapeHatch`).
 export { API_CLIENT_ROUTES };
 
@@ -74,32 +88,6 @@ function networkError(): ApiError {
   }
   return new ApiError(
     "Couldn't reach the API, or the server returned an error the browser blocked (CORS). Check the API logs.",
-    0,
-  );
-}
-
-/**
- * Build the status-0 ApiError for a failed browser→B2 PUT.
- *
- * Deliberately not `networkError()`: these bytes never touch the API, so
- * "check the API logs" sends the developer to the one place that looks fine —
- * the presign that produced this URL succeeded and logged a clean 200.
- *
- * On a deployed origin the overwhelmingly likely cause is that the *bucket's*
- * CORS does not allow that origin, so the browser blocks the PUT before it
- * leaves and XHR reports only a contentless `error` event. Local dev rarely
- * trips it because localhost origins are usually already allowed — which is
- * exactly why it first appears immediately after a deploy. Name the cause and
- * the remedy instead of leaving a mystery.
- */
-function storageNetworkError(): ApiError {
-  if (typeof navigator !== "undefined" && navigator.onLine === false) {
-    return new ApiError("You appear to be offline — check your connection", 0);
-  }
-  return new ApiError(
-    "Couldn't upload to B2 storage. If this app is deployed, the bucket's CORS " +
-      "must allow this origin — run services/api/scripts/setup_b2_cors.py " +
-      "--origin <your origin>.",
     0,
   );
 }
@@ -259,83 +247,115 @@ export async function deleteFile(key: string) {
 }
 
 /**
- * Upload a file directly to B2 in three steps: presign (the API validates the
- * declared file and signs a short-lived PUT), a direct browser→B2 PUT, then
- * verify (the API inspects the stored object). The bytes never pass through the
- * API, which is what removes Vercel's ~4.5 MB Function payload ceiling.
- *
- * The `(file, onProgress) => FileUploadResponse` signature is unchanged, so the
- * upload queue and progress UI don't care that the transport changed. Progress
- * tracks the browser→B2 leg; when it reaches 100% the queue enters its
- * server-side phase (see `upload-status`) while `verify` runs.
+ * Fill a registry path template (`/datasets/{dataset_id}`) with encoded values.
+ * Throws on a placeholder left unfilled, so a typo can never send a request to
+ * a literal `{dataset_id}` URL.
  */
-export async function uploadFile(
-  file: File,
-  onProgress?: (percent: number) => void
-): Promise<FileUploadResponse> {
-  const presign = await apiFetch<PresignUploadResponse>(
-    API_CLIENT_ROUTES.uploadPresign.path,
-    {
-      method: API_CLIENT_ROUTES.uploadPresign.method.toUpperCase(),
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        filename: file.name,
-        content_type: file.type,
-        size_bytes: file.size,
-      }),
+export function routePath(
+  template: string,
+  params: Record<string, string | number>
+): string {
+  const path = template.replace(/\{(\w+)\}/g, (_match, name: string) => {
+    if (!(name in params)) {
+      throw new ApiError(`Missing path parameter: ${name}`, 400);
     }
-  );
-
-  await putFileToStorage(presign, file, onProgress);
-
-  return apiFetch<FileUploadResponse>(API_CLIENT_ROUTES.uploadVerify.path, {
-    method: API_CLIENT_ROUTES.uploadVerify.method.toUpperCase(),
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ key: presign.key }),
+    return encodeURIComponent(String(params[name]));
   });
+  return path;
 }
 
-/**
- * PUT the raw file bytes to the presigned B2 URL. XHR (not fetch) because only
- * XHR exposes upload progress. The signed URL binds the exact size and
- * content-type, so `presign.headers` must be sent verbatim — B2 answers a
- * mismatch with 403.
- */
-function putFileToStorage(
-  presign: PresignUploadResponse,
-  file: File,
-  onProgress?: (percent: number) => void
-): Promise<void> {
-  return new Promise((resolve, reject) => {
-    const xhr = new XMLHttpRequest();
+function withQuery(path: string, query: Record<string, string | number | undefined>) {
+  const entries = Object.entries(query).filter(
+    (entry): entry is [string, string | number] => entry[1] !== undefined && entry[1] !== ""
+  );
+  if (entries.length === 0) return path;
+  return `${path}?${new URLSearchParams(entries.map(([k, v]) => [k, String(v)])).toString()}`;
+}
 
-    xhr.upload.addEventListener("progress", (e) => {
-      if (e.lengthComputable && onProgress) {
-        onProgress(Math.round((e.loaded / e.total) * 100));
-      }
-    });
+function jsonInit(route: { method: string }, body?: unknown): RequestInit {
+  return {
+    method: route.method.toUpperCase(),
+    headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  };
+}
 
-    xhr.addEventListener("load", () => {
-      if (xhr.status >= 200 && xhr.status < 300) {
-        resolve();
-      } else {
-        // B2 errors are XML, not JSON — surface a stable message rather than
-        // the raw body (a 403 here means the signed size/type was violated).
-        reject(
-          new ApiError(`Upload to storage failed (${xhr.status})`, xhr.status)
-        );
-      }
-    });
+const R = API_CLIENT_ROUTES;
 
-    xhr.addEventListener("error", () => reject(storageNetworkError()));
-    xhr.addEventListener("abort", () =>
-      reject(new ApiError("Upload aborted", 0)),
-    );
+export async function listDatasets(cursor?: string, limit = 50) {
+  return apiFetch<DatasetList>(withQuery(R.datasets.path, { cursor, limit }));
+}
 
-    xhr.open(presign.method.toUpperCase(), presign.url);
-    for (const [name, value] of Object.entries(presign.headers)) {
-      xhr.setRequestHeader(name, value);
-    }
-    xhr.send(file);
-  });
+export async function createDataset(body: DatasetCreate) {
+  return apiFetch<Dataset>(R.datasetCreate.path, jsonInit(R.datasetCreate, body));
+}
+
+export async function getDatasetStats() {
+  return apiFetch<DatasetStats>(R.datasetStats.path);
+}
+
+export async function getDataset(datasetId: string) {
+  return apiFetch<Dataset>(routePath(R.dataset.path, { dataset_id: datasetId }));
+}
+
+export async function updateDataset(datasetId: string, body: DatasetUpdate) {
+  return apiFetch<Dataset>(
+    routePath(R.datasetUpdate.path, { dataset_id: datasetId }),
+    jsonInit(R.datasetUpdate, body)
+  );
+}
+
+export async function deleteDataset(datasetId: string) {
+  return apiFetch<DeleteResult>(
+    routePath(R.datasetDelete.path, { dataset_id: datasetId }),
+    jsonInit(R.datasetDelete)
+  );
+}
+
+export async function createVersion(datasetId: string, body: VersionCreate) {
+  return apiFetch<DatasetVersion>(
+    routePath(R.versionCreate.path, { dataset_id: datasetId }),
+    jsonInit(R.versionCreate, body)
+  );
+}
+
+export async function getChunks(datasetId: string, version: number) {
+  return apiFetch<ChunkList>(
+    routePath(R.versionChunks.path, { dataset_id: datasetId, version })
+  );
+}
+
+export async function getRawFiles(datasetId: string, cursor?: string, limit = 60) {
+  return apiFetch<RawFileList>(
+    withQuery(routePath(R.datasetRaw.path, { dataset_id: datasetId }), { cursor, limit })
+  );
+}
+
+export async function getItem(datasetId: string, version: number, index: number) {
+  return apiFetch<ItemView>(
+    routePath(R.datasetItem.path, { dataset_id: datasetId, version, index })
+  );
+}
+
+export async function listRuns(datasetId?: string) {
+  return apiFetch<RunList>(withQuery(R.runs.path, { dataset_id: datasetId }));
+}
+
+export async function createRun(body: RunCreate) {
+  return apiFetch<RunSummary>(R.runCreate.path, jsonInit(R.runCreate, body));
+}
+
+export async function getRun(runId: string) {
+  return apiFetch<RunReport>(routePath(R.run.path, { run_id: runId }));
+}
+
+export async function getCheckpointUrl(runId: string) {
+  return apiFetch<PresignedUrl>(routePath(R.runCheckpoint.path, { run_id: runId }));
+}
+
+export async function deleteRun(runId: string) {
+  return apiFetch<DeleteResult>(
+    routePath(R.runDelete.path, { run_id: runId }),
+    jsonInit(R.runDelete)
+  );
 }

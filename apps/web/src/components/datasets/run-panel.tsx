@@ -1,0 +1,120 @@
+"use client";
+
+import { useEffect } from "react";
+import { useRouter } from "next/navigation";
+import { useForm, useWatch } from "react-hook-form";
+import { zodResolver } from "@hookform/resolvers/zod";
+import { Play } from "lucide-react";
+import { toast } from "sonner";
+import type { Dataset } from "@litdata-small-file-packing/shared";
+
+import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel } from "@/components/ui/form";
+import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { ChoiceField } from "@/components/datasets/choice-field";
+import { BATCH_SIZES, BENCHMARK_ITEMS, CONCURRENCY, GUIDANCE, MAX_STEPS, NUM_WORKERS, labelOf } from "@/lib/form-options";
+import { runCreateSchema, toRunCreate, type RunCreateValues } from "@/lib/dataset-schema";
+import { loadRunDefaults } from "@/lib/run-defaults";
+import { useCreateRun } from "@/lib/queries";
+
+const EMPTY: RunCreateValues = {
+  kind: "train",
+  batch_size: "",
+  num_workers: "",
+  max_steps: "",
+  full_epoch: false,
+  per_object_concurrency: "",
+  benchmark_items: "",
+};
+
+export function RunPanel({ dataset, version, lastDevice }: { dataset: Dataset; version: number | undefined; lastDevice: string | null }) {
+  const router = useRouter();
+  const create = useCreateRun();
+  const form = useForm<RunCreateValues>({ resolver: zodResolver(runCreateSchema), defaultValues: EMPTY });
+  const kind = useWatch({ control: form.control, name: "kind" });
+
+  // Pre-select only what the user saved on the Settings page; everything else shows guidance.
+  useEffect(() => {
+    const saved = loadRunDefaults();
+    const asText = (v: number | string | undefined) => (v === undefined ? "" : String(v));
+    form.reset({
+      ...EMPTY,
+      batch_size: asText(saved.batch_size),
+      num_workers: asText(saved.num_workers),
+      max_steps: asText(saved.max_steps),
+      per_object_concurrency: asText(saved.per_object_concurrency),
+      benchmark_items: asText(saved.benchmark_items),
+    });
+  }, [form]);
+
+  const onSubmit = (v: RunCreateValues) => {
+    if (!version) return;
+    create.mutate(toRunCreate(dataset.dataset_id, version, v), {
+      onSuccess: (run) => {
+        toast.success("Run queued", { description: run.run_id });
+        router.push(`/runs/${run.run_id}`);
+      },
+      onError: (e) => toast.error("Couldn't start the run", { description: e.message }),
+    });
+  };
+
+  return (
+    <Card>
+      <CardHeader className="border-b border-border py-4 px-5">
+        <CardTitle className="card-title">Run{version ? ` on v${version}` : ""}</CardTitle>
+      </CardHeader>
+      <CardContent className="p-5">
+        <Form {...form}>
+          <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+            <FormField control={form.control} name="kind" render={({ field }) => (
+              <FormItem>
+                <FormLabel>Kind</FormLabel>
+                <Tabs value={field.value} onValueChange={field.onChange}>
+                  <TabsList>
+                    <TabsTrigger value="train">Train</TabsTrigger>
+                    <TabsTrigger value="benchmark">Benchmark reads</TabsTrigger>
+                  </TabsList>
+                </Tabs>
+                <FormDescription>
+                  {field.value === "train"
+                    ? "Streams shuffled batches with StreamingDataLoader into the fused model and saves checkpoint.pt."
+                    : "One cold packed epoch against one GET per raw file, on the same items."}
+                </FormDescription>
+              </FormItem>
+            )} />
+            <div className="grid gap-4 sm:grid-cols-2">
+              <ChoiceField control={form.control} name="batch_size" label="Batch size" choices={BATCH_SIZES} guidance={String(GUIDANCE.batch_size)} />
+              <ChoiceField control={form.control} name="num_workers" label="DataLoader workers" choices={NUM_WORKERS} guidance={String(GUIDANCE.num_workers)}
+                description="0 is the safe macOS fallback." />
+              <ChoiceField control={form.control} name="max_steps" label="Max steps" choices={MAX_STEPS} guidance={labelOf(MAX_STEPS, GUIDANCE.max_steps)}
+                description={kind === "train" ? "Ignored when Full epoch is on." : "Used by training runs only."} />
+              <ChoiceField control={form.control} name="per_object_concurrency" label="Per-object concurrency" choices={CONCURRENCY}
+                guidance={String(GUIDANCE.per_object_concurrency)} description="Benchmark only: parallel GETs." />
+              <ChoiceField control={form.control} name="benchmark_items" label="Benchmark items" choices={BENCHMARK_ITEMS}
+                guidance={labelOf(BENCHMARK_ITEMS, GUIDANCE.benchmark_items)} description="Benchmark only. All also checks exactly-once." />
+              <FormField control={form.control} name="full_epoch" render={({ field }) => (
+                <FormItem className="flex flex-row items-center justify-between rounded-md border border-border p-3">
+                  <div className="space-y-0.5">
+                    <FormLabel>Full epoch</FormLabel>
+                    <FormDescription>Train exactly one epoch and check every item was read once.</FormDescription>
+                  </div>
+                  <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} /></FormControl>
+                </FormItem>
+              )} />
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Device: picked when the run starts (CUDA, then Apple MPS, then CPU).
+              {lastDevice ? ` The last run on this dataset used ${lastDevice.toUpperCase()}.` : ""}
+            </p>
+            <Button type="submit" disabled={!version || create.isPending}>
+              <Play aria-hidden className="h-3.5 w-3.5" />
+              {create.isPending ? "Queuing..." : "Start run"}
+            </Button>
+          </form>
+        </Form>
+      </CardContent>
+    </Card>
+  );
+}

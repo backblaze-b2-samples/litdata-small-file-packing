@@ -11,7 +11,7 @@
 
 /** The verbs this app's routes actually use, narrowed from the contract. */
 export type ApiClientRoute = {
-  method: "delete" | "get" | "post";
+  method: "delete" | "get" | "patch" | "post";
   path: string;
 };
 
@@ -22,8 +22,16 @@ export type ApiClientRoute = {
  * placeholder and a `.method.toUpperCase()` stays exact.
  */
 export const API_CLIENT_ROUTES = {
+  datasetDelete: { method: "delete", path: "/datasets/{dataset_id}" },
   fileByKeyDelete: { method: "delete", path: "/files-by-key" },
   legacyFileDelete: { method: "delete", path: "/files/{key}" },
+  runDelete: { method: "delete", path: "/runs/{run_id}" },
+  datasets: { method: "get", path: "/datasets" },
+  dataset: { method: "get", path: "/datasets/{dataset_id}" },
+  datasetRaw: { method: "get", path: "/datasets/{dataset_id}/raw" },
+  versionChunks: { method: "get", path: "/datasets/{dataset_id}/versions/{version}/chunks" },
+  datasetItem: { method: "get", path: "/datasets/{dataset_id}/versions/{version}/items/{index}" },
+  datasetStats: { method: "get", path: "/datasets/stats" },
   files: { method: "get", path: "/files" },
   fileByKeyDetail: { method: "get", path: "/files-by-key/detail" },
   fileByKeyDownload: { method: "get", path: "/files-by-key/download" },
@@ -35,6 +43,11 @@ export const API_CLIENT_ROUTES = {
   fileStats: { method: "get", path: "/files/stats" },
   uploadActivity: { method: "get", path: "/files/stats/activity" },
   health: { method: "get", path: "/health" },
-  uploadPresign: { method: "post", path: "/upload/presign" },
-  uploadVerify: { method: "post", path: "/upload/verify" },
+  runs: { method: "get", path: "/runs" },
+  run: { method: "get", path: "/runs/{run_id}" },
+  runCheckpoint: { method: "get", path: "/runs/{run_id}/checkpoint" },
+  datasetUpdate: { method: "patch", path: "/datasets/{dataset_id}" },
+  datasetCreate: { method: "post", path: "/datasets" },
+  versionCreate: { method: "post", path: "/datasets/{dataset_id}/versions" },
+  runCreate: { method: "post", path: "/runs" },
 } as const satisfies Record<string, ApiClientRoute>;

@@ -1,0 +1,99 @@
+"use client";
+
+import { useState } from "react";
+import { useParams } from "next/navigation";
+
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { ErrorState } from "@/components/ui/error-state";
+import { Label } from "@/components/ui/label";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
+import { JobStatusBadge } from "@/components/common/job-status-badge";
+import { ChunkExplorer } from "@/components/datasets/chunk-explorer";
+import { DatasetDangerZone, EditDatasetForm } from "@/components/datasets/edit-and-delete";
+import { ItemInspector } from "@/components/datasets/item-inspector";
+import { RunPanel } from "@/components/datasets/run-panel";
+import { VersionsCard } from "@/components/datasets/versions-card";
+import { RunsTable } from "@/components/runs/runs-table";
+import { useDataset, useRuns } from "@/lib/queries";
+import { formatDate } from "@/lib/utils";
+
+export default function DatasetPage() {
+  const { id } = useParams<{ id: string }>();
+  const { data: dataset, isLoading, error, refetch } = useDataset(id);
+  const runs = useRuns(id);
+  const [picked, setPicked] = useState<number | undefined>(undefined);
+
+  if (error) return <ErrorState error={error} onRetry={() => refetch()} />;
+  if (isLoading || !dataset) return <Skeleton className="h-96 w-full" />;
+
+  const ready = dataset.versions.filter((v) => v.status === "succeeded").map((v) => v.version);
+  const version = picked !== undefined && ready.includes(picked) ? picked : ready[ready.length - 1];
+  const readyItems = dataset.versions.find((v) => v.version === version)?.item_count ?? dataset.item_count;
+  const lastDevice = runs.data?.items.find((r) => r.device)?.device ?? null;
+
+  return (
+    <div className="space-y-6">
+      <div className="animate-fade-in flex flex-wrap items-start justify-between gap-4 border-b border-border pb-5">
+        <div className="min-w-0">
+          <h1 className="page-title">{dataset.name}</h1>
+          <p className="font-mono text-xs text-muted-foreground mt-1">{dataset.dataset_id}</p>
+          {dataset.description && <p className="text-sm text-muted-foreground mt-1.5 max-w-prose">{dataset.description}</p>}
+        </div>
+        {ready.length > 0 && (
+          <div className="space-y-1.5">
+            <Label htmlFor="version-picker">Version</Label>
+            <Select value={String(version)} onValueChange={(v) => setPicked(Number(v))}>
+              <SelectTrigger id="version-picker" className="w-28"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                {ready.map((v) => <SelectItem key={v} value={String(v)}>v{v}</SelectItem>)}
+              </SelectContent>
+            </Select>
+          </div>
+        )}
+      </div>
+
+      <Card>
+        <CardHeader className="border-b border-border py-4 px-5">
+          <CardTitle className="card-title">Overview</CardTitle>
+        </CardHeader>
+        <CardContent className="p-5 space-y-4">
+          <JobStatusBadge status={dataset.status} detailed />
+          <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
+            <div><dt className="text-muted-foreground">Source</dt><dd className="capitalize">{dataset.source}</dd></div>
+            <div><dt className="text-muted-foreground">Items</dt><dd className="tabular-nums">{dataset.item_count.toLocaleString("en-US")} ({(dataset.item_count * 3).toLocaleString("en-US")} files)</dd></div>
+            <div><dt className="text-muted-foreground">Robots x sessions</dt><dd>{dataset.robots} x {dataset.sessions_per_robot}</dd></div>
+            <div><dt className="text-muted-foreground">Seed</dt><dd className="font-mono">{dataset.seed}</dd></div>
+            <div><dt className="text-muted-foreground">Labels</dt><dd>{dataset.labels.join(", ")}</dd></div>
+            <div><dt className="text-muted-foreground">Created</dt><dd>{formatDate(dataset.created_at)}</dd></div>
+            <div className="sm:col-span-3"><dt className="text-muted-foreground">Raw prefix</dt><dd className="font-mono text-xs break-all">{dataset.raw_prefix}</dd></div>
+          </dl>
+        </CardContent>
+      </Card>
+
+      <VersionsCard dataset={dataset} />
+
+      <div className="grid gap-6 xl:grid-cols-2">
+        <ChunkExplorer dataset={dataset} version={version} />
+        <ItemInspector datasetId={dataset.dataset_id} version={version} itemCount={readyItems} />
+      </div>
+
+      <div className="grid gap-6 xl:grid-cols-2">
+        <RunPanel dataset={dataset} version={version} lastDevice={lastDevice} />
+        <Card>
+          <CardHeader className="border-b border-border py-4 px-5">
+            <CardTitle className="card-title">Runs on this dataset</CardTitle>
+          </CardHeader>
+          <CardContent className="p-0">
+            {runs.error ? <ErrorState error={runs.error} onRetry={() => runs.refetch()} /> : <RunsTable runs={runs.data?.items ?? []} showDataset={false} />}
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="grid gap-6 xl:grid-cols-2">
+        <EditDatasetForm dataset={dataset} />
+        <DatasetDangerZone dataset={dataset} />
+      </div>
+    </div>
+  );
+}

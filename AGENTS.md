@@ -1,9 +1,9 @@
-<!-- last_verified: 2026-08-06 -->
+<!-- last_verified: 2026-11-28 -->
 # AGENTS.md
 
 This is the authoritative control surface for all coding agents. Read this first.
 
-Additions to the Vibe Coding Starter Kit must be useful to applications across different domains. Develop use-case-specific functionality as independent samples.
+This sample packs small robot sensor files into LitData chunks on Backblaze B2 and streams them into PyTorch training. Keep changes inside that story; build a different use case as its own sample.
 
 ## Instruction Authority
 
@@ -20,7 +20,6 @@ packages/shared/   Shared TypeScript types, generated from the API contract
 docs/              System of record (features, workflows, security, reliability)
 docs/exec-plans/   Execution plans, tech debt, and sample.json (the gen:docs input)
 scripts/gen/       Generator policy: API naming, sample-manifest schema
-infra/vercel/      Vercel deployment contract
 infra/railway/     Railway delivery contract (per-service railway.json at their service roots)
 ```
 <!-- gen:end agents-repo-map -->
@@ -32,14 +31,14 @@ These pieces are shared scaffolding rather than app-specific code: keep them, an
 **Keep as-is (do not strip, rename, or replace)**
 - **UI kit / design system.** `apps/web/src/components/ui/` (shadcn primitives), the design tokens in `apps/web/src/app/globals.css`, and the `/design` reference page. Build new screens with these primitives; never edit the generated `components/ui/` files directly. Restyling happens through tokens in `globals.css`.
 - **File Explorer.** `/files` route, `apps/web/src/app/files/`, and `apps/web/src/components/files/`. The Files sidebar entry in `apps/web/src/components/layout/app-sidebar.tsx` stays.
-- **Upload.** `/upload` route, `apps/web/src/app/upload/`, and `apps/web/src/components/upload/`. The Upload sidebar entry stays.
-- The sidebar nav itself (Dashboard, Upload, Files, Settings, plus the Design System utility link).
+- **Datasets and Runs.** `/datasets`, `/datasets/[id]` (chunk explorer, item inspector, run panel), `/runs`, `/runs/[id]`. This sample has no upload screen on purpose: sensor data comes from the generator or an existing raw prefix.
+- The sidebar nav itself (Dashboard, Datasets, Runs, Files, Settings, plus the Design System utility link).
 
 **Adapt to this app**
-- **Dashboard.** `/` route and `apps/web/src/components/dashboard/` (stats cards, upload chart, recent uploads table) are illustrative defaults. Replace them with metrics, charts, and tables that reflect what this app actually does (e.g. transcripts processed, embeddings indexed, classifications run). New aggregations must flow through the same `runtime -> service -> repo` layering and be exposed via TanStack Query hooks in `apps/web/src/lib/queries.ts` — no bare `useEffect + fetch`, and no hand-added `qk` entry: query keys come from `pnpm gen:api`.
+- **Dashboard.** `/` route and `apps/web/src/components/dashboard/` (stat cards, latest loss chart, recent runs) reflect datasets, chunks and runs. New aggregations must flow through the same `runtime -> service -> repo` layering and be exposed via TanStack Query hooks in `apps/web/src/lib/queries.ts`: no bare `useEffect + fetch`, and no hand-added `qk` entry: query keys come from `pnpm gen:api`.
 - Update `docs/features/dashboard.md` in the same PR as any dashboard change (see §9).
 
-**Why this contract exists** — the UI kit, Files, and Upload pages are the reusable B2-backed scaffolding; stripping them costs the app its whole storage surface. The dashboard is the one screen designed to be rewritten per app.
+**Why this contract exists**: the UI kit and the Files explorer are the reusable B2-backed scaffolding; stripping them costs the app its whole storage surface.
 
 ## 3. Architectural Invariants
 
@@ -47,6 +46,9 @@ These pieces are shared scaffolding rather than app-specific code: keep them, an
 
 - No backward imports across layers
 - No `boto3` outside `repo/`
+- LitData reaches B2 only through `repo/litdata_storage.py::storage_options()` (endpoint, keys, `user_agent_extra`); `litdata` is imported only there, in `service/packing.py` and in `service/streaming.py`; `torch` only in `service/model.py`, `service/training.py`, `service/streaming.py`
+- Never re-enable LitData's obstore transport: it drops the custom user agent (see ARCHITECTURE.md, "LitData storage boundary")
+- Long work goes through `service/jobs.py` (one worker); deletes are scoped to one dataset's or one run's own prefix
 - No business logic in route handlers (`runtime/`)
 - All external APIs wrapped in `repo/` adapters
 - All request/response data validated at boundary (Pydantic models)
@@ -76,6 +78,8 @@ These pieces are shared scaffolding rather than app-specific code: keep them, an
 |------|-------------|
 | No backward imports | `tests/test_structure.py::test_no_backward_imports` |
 | No boto3 outside repo/ | `tests/test_structure.py::test_boto3_only_in_repo` |
+| LitData and torch stay in their modules | `tests/test_structure.py::test_litdata_confined_to_its_boundary_and_services`, `::test_torch_confined_to_model_training_streaming` |
+| LitData's own S3 client carries the B2 endpoint and user agent; obstore is off | `tests/test_litdata_storage.py` |
 | Backend app Python file size < 300 lines | `tests/test_structure.py::test_api_app_python_file_size_limit` |
 | All layers exist | `tests/test_structure.py::test_all_layers_exist` |
 | No bare print() | `ruff` rule T20 |
@@ -227,7 +231,6 @@ If documentation and implementation conflict, update docs in the same PR. Docume
 | The API contract itself | [docs/api/openapi.json](docs/api/openapi.json) |
 | Execution plans | [docs/exec-plans/](docs/exec-plans/) |
 | Tech debt | [docs/exec-plans/tech-debt-tracker.md](docs/exec-plans/tech-debt-tracker.md) |
-| Deploying to vercel | [infra/vercel/README.md](infra/vercel/README.md) |
 | Deploying to railway | [infra/railway/README.md](infra/railway/README.md) |
 <!-- gen:end agents-doc-map -->
 

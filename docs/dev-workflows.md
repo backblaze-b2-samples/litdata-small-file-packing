@@ -1,4 +1,4 @@
-<!-- last_verified: 2026-09-09 -->
+<!-- last_verified: 2026-11-28 -->
 # Dev Workflows
 
 Engineering workflows for this repo: the command index, the per-task checklists,
@@ -24,12 +24,14 @@ and the release process. Two companion docs carry the reference material:
 - Frontend half only: `pnpm verify:web`
 - Full local suite: `pnpm verify:full`
 - Quick (backend): `pnpm test:api`
+- Live B2 tests (opt-in, real bucket): `RUN_LIVE_B2_TESTS=1 pnpm test:live:b2` (`LIVE_ITEMS=2000` for a shorter run)
+- Sample CLI on any host: `cd services/api && .venv/bin/python scripts/litpack.py --help`
 - Frontend unit: `pnpm test:web` (vitest, excludes e2e)
 - Structure: `pnpm check:structure`
 - Frontend typecheck: `pnpm typecheck`
 - Frontend lint: `pnpm lint`
 - Backend lint: `pnpm lint:api`
-- E2E: `pnpm test:e2e` (run `pnpm --filter @vibe-coding-starter-kit/web exec playwright install chromium` once first)
+- E2E: `pnpm test:e2e` (run `pnpm --filter @litdata-small-file-packing/web exec playwright install chromium` once first)
 - App verification specs: `pnpm test:verify` (specs in the gitignored `apps/web/e2e/verify/`)
 
 What each gate checks, its prerequisites, and how to recover when one fails:

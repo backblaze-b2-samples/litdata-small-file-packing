@@ -1,0 +1,125 @@
+"""Read-side views of one dataset (chunk explorer, raw files, item inspector) and dashboard totals."""
+
+import base64
+import re
+from functools import lru_cache
+
+from app.config import settings
+from app.repo import b2_bulk
+from app.repo.litdata_storage import version_prefix
+from app.service import records, reports, streaming
+from app.service.datasets import DatasetError, DatasetNotFoundError, list_datasets, require_record
+from app.types.datasets import LABELS, ChunkInfo, ChunkList, ItemView, RawFile, RawFileList
+from app.types.runs import BenchmarkSummary, DatasetStats
+
+RECENT_REPORTS = 25
+
+
+def _require_version(record: dict, version_no: int) -> dict:
+    for v in record["versions"]:
+        if v["version"] == version_no:
+            if v["status"] != "succeeded":
+                raise DatasetError(f"Version v{version_no} is {v['status']}, not ready to read")
+            return v
+    raise DatasetNotFoundError(f"Version v{version_no} not found")
+
+
+@lru_cache(maxsize=32)
+def _index_chunks(dataset_id: str, version_no: int) -> tuple[tuple[str, int], ...]:
+    """(filename, item count) per chunk, in LitData's global index order. Immutable once packed."""
+    index = b2_bulk.get_json(records.index_key(dataset_id, version_no))
+    if not isinstance(index, dict):
+        raise DatasetNotFoundError(f"index.json missing for v{version_no}")
+    return tuple((c["filename"], int(c["chunk_size"])) for c in index.get("chunks", []))
+
+
+def list_chunks(dataset_id: str, version_no: int) -> ChunkList:
+    _require_version(require_record(dataset_id), version_no)
+    prefix = version_prefix(dataset_id, version_no)
+    sizes = {o["Key"][len(prefix) :]: o["Size"] for o in b2_bulk.list_prefix(prefix)}
+    chunks: list[ChunkInfo] = []
+    first = 0
+    for filename, count in _index_chunks(dataset_id, version_no):
+        chunks.append(
+            ChunkInfo(
+                key=prefix + filename, filename=filename, size_bytes=sizes.get(filename, 0),
+                item_count=count, first_item=first, last_item=first + count - 1,
+            )
+        )
+        first += count
+    return ChunkList(
+        version=version_no,
+        chunks=chunks,
+        index_key=records.index_key(dataset_id, version_no),
+        version_key=records.version_key(dataset_id, version_no),
+        index_size_bytes=sizes.get("index.json", 0),
+    )
+
+
+def list_raw(dataset_id: str, cursor: str | None, limit: int = 60) -> RawFileList:
+    record = require_record(dataset_id)
+    limit = max(1, min(limit, 300))
+    prefix = record["raw_prefix"]
+    own = re.compile(rf"^{re.escape(records.raw_root() + dataset_id)}-r\d{{2}}/") if record["source"] == "synthetic" else None
+    objects, nxt = b2_bulk.list_page(prefix, cursor, limit)
+    items = [
+        RawFile(key=o["Key"], size_bytes=o["Size"], last_modified=o["LastModified"])
+        for o in objects
+        if own is None or own.match(o["Key"])
+    ]
+    return RawFileList(items=items, next_cursor=nxt)
+
+
+def _chunk_for(dataset_id: str, version_no: int, index: int) -> str | None:
+    first = 0
+    for filename, count in _index_chunks(dataset_id, version_no):
+        if index < first + count:
+            return filename
+        first += count
+    return None
+
+
+def get_item(dataset_id: str, version_no: int, index: int) -> ItemView:
+    """Random access `ds[index]` through StreamingDataset, checked against the raw manifest."""
+    _require_version(require_record(dataset_id), version_no)
+    try:
+        item = streaming.read_item(dataset_id, version_no, index)
+    except IndexError as e:
+        raise DatasetError(str(e)) from None
+    manifest = {int(e["index"]): e["sha256"] for e in records.read_manifest(dataset_id)}
+    expected = manifest.get(item["index"], "")
+    lidar = item["lidar"]
+    return ItemView(
+        index=index,
+        label=LABELS[item["label"]],
+        frame_png_base64=base64.b64encode(item["frame_png"]).decode(),
+        lidar_xy=[(round(float(x), 3), round(float(y), 3)) for x, y in lidar[:, :2]],
+        telemetry=item["telemetry_dict"],
+        sha256=item["sha256"],
+        manifest_sha256=expected,
+        checksum_ok=bool(item["checksum_ok"]) and item["sha256"] == expected,
+        chunk_filename=_chunk_for(dataset_id, version_no, index),
+    )
+
+
+def get_stats() -> DatasetStats:
+    page = list_datasets(limit=1000)
+    items = sum(d.item_count for d in page.items)
+    chunks = sum(v.chunk_count or 0 for d in page.items for v in d.versions if v.status == "succeeded")
+    stored = sum(o["Size"] for o in b2_bulk.cached_prefix_listing(settings.sample_root))
+    recent = reports.read_reports(reports.list_run_ids()[:RECENT_REPORTS])
+    latest_run = reports.to_summary(recent[0]) if recent else None
+    latest_benchmark = None
+    for r in recent:
+        if r.get("kind") == "benchmark" and r.get("packed") and r.get("per_object"):
+            p, o = r["packed"], r["per_object"]
+            latest_benchmark = BenchmarkSummary(
+                run_id=r["run_id"], dataset_id=r["dataset_id"], version=r["version"], items=p["items"],
+                packed_seconds=p["seconds"], per_object_seconds=o["seconds"],
+                speedup=round(o["seconds"] / p["seconds"], 2) if p["seconds"] else 0.0,
+            )
+            break
+    return DatasetStats(
+        datasets=len(page.items), items=items, chunks=chunks, bytes=stored,
+        latest_run=latest_run, latest_benchmark=latest_benchmark,
+    )

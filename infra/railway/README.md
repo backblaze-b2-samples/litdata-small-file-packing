@@ -64,8 +64,10 @@ them in a config file, commit, issue, PR, terminal transcript, or screenshot.
 | API | `B2_BUCKET_NAME` | Non-secret configuration | bucket unique name (**Bucket Unique Name** in the B2 console). |
 | API | `B2_REGION` | Non-secret configuration | the region inside the bucket's **Endpoint** (`s3.<region>.backblazeb2.com`); the S3 endpoint is derived from it. |
 | API | `B2_PUBLIC_URL_BASE` | Non-secret configuration | public object base URL, when the bucket is public. |
+| API | `SAMPLE_ROOT_PREFIX` | Non-secret configuration | root key prefix for raw files, optimized datasets and reports (default `litdata/`). |
+| API | `LITDATA_CACHE_DIR` | Non-secret configuration | local directory for LitData's chunk cache (default under `.local/`). |
 | Web | `NEXT_PUBLIC_API_URL` | Public build-time configuration | separate-origin deploys only; Next.js inlines it at build time. |
-| API | `ENABLE_DOCS`, `ALLOWED_KEY_PREFIX` | Non-secret configuration | Set `ENABLE_DOCS=false` in production. `ALLOWED_KEY_PREFIX=uploads/` confines key operations when the bucket is shared. |
+| API | `ENABLE_DOCS`, `ALLOWED_KEY_PREFIX` | Non-secret configuration | Set `ENABLE_DOCS=false` in production. `ALLOWED_KEY_PREFIX=litdata/` confines key operations when the bucket is shared. |
 | API | `API_CORS_ORIGINS`, `API_CORS_ORIGIN_REGEX` | Non-secret service configuration | Set the exact web origin per environment; never a broad production origin to cover rotating previews. |
 | API | rate and size settings | Non-secret service configuration | `RATE_LIMIT_PER_MINUTE`, `RATE_LIMIT_WRITE_PER_MINUTE`, `MAX_FILE_SIZE`. |
 <!-- gen:end railway-variables -->

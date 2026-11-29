@@ -22,10 +22,18 @@
  */
 export const qk = {
   all: ["b2"] as const,
+  datasets: (cursor?: string, limit?: number) => [...qk.all, "datasets", cursor, limit ?? 50] as const,
+  dataset: (dataset_id: string) => [...qk.all, "datasets", "detail", dataset_id] as const,
+  rawFiles: (dataset_id: string, cursor?: string, limit?: number) => [...qk.all, "datasets", "raw", dataset_id, cursor, limit ?? 60] as const,
+  chunks: (dataset_id: string, version: number) => [...qk.all, "datasets", "chunks", dataset_id, version] as const,
+  item: (dataset_id: string, version: number, index: number) => [...qk.all, "datasets", "item", dataset_id, version, index] as const,
+  datasetStats: () => [...qk.all, "datasets", "stats"] as const,
   files: (prefix?: string, limit?: number) => [...qk.all, "files", prefix ?? "", limit ?? 100] as const,
   detail: (key: string) => [...qk.all, "detail", key] as const,
   preview: (key: string) => [...qk.all, "preview", key] as const,
   stats: () => [...qk.all, "stats"] as const,
   uploadActivity: (days?: number) => [...qk.all, "stats", "activity", days ?? 7] as const,
   health: () => [...qk.all, "health"] as const,
+  runs: (dataset_id?: string) => [...qk.all, "runs", dataset_id] as const,
+  run: (run_id: string) => [...qk.all, "runs", "detail", run_id] as const,
 };

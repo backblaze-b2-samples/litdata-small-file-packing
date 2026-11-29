@@ -217,6 +217,14 @@ When deliberately adding or updating an API dependency:
    unexpected, restore the prior input/lock instead of accepting generated
    OpenAPI churn.
 
+This sample's lock also pins the ML stack: `litdata`, `torch` (CPU and Apple
+MPS wheels from PyPI; on Linux PyPI serves the CUDA build, which falls back to
+CPU when no GPU is present) and `numpy`, plus LitData's own dependencies
+(`obstore`, `torchvision`, `lightning-utilities`). The first `pnpm run setup`
+downloads several hundred MB for torch. A GPU host that needs a specific CUDA
+build can install torch from the PyTorch index after setup; the training code
+detects CUDA, then MPS, then CPU at runtime and never requires a GPU.
+
 If a fresh clone fails dependency installation, first confirm that
 `services/api/requirements.lock` is present and rerun `pnpm run setup`; do not
 run an unconstrained install from `requirements.txt` as a recovery shortcut.
@@ -275,9 +283,20 @@ shell chain.
 
 Normal API tests deny socket connections and mock the B2 boundary in `/health`,
 so a populated developer `.env` cannot turn this gate into a live service test.
-To intentionally validate real connectivity with approved non-production
+To intentionally validate against a real bucket with approved non-production
 credentials, run `RUN_LIVE_B2_TESTS=1 pnpm test:live:b2`. Without that explicit
-flag the live test skips, and it is never part of `pnpm verify` or CI.
+flag the live tests skip, and they are never part of `pnpm verify` or CI.
+
+`pnpm test:live:b2` runs everything in `services/api/live_tests/`: the kit's
+connectivity check and `test_litdata_b2.py`, the end-to-end LitData flow
+(generate and upload 10,000 items = 30,000 small files, `optimize`, counts
+against `index.json`, 20 random-access reads, one full 2-worker epoch with the
+exactly-once check, a 200-step CPU training run, the report schema, a
+2,000-item read comparison, and the `User-Agent` on real LitData requests). Set
+`LIVE_ITEMS=2000` for a shorter run. It deletes only its own `live-<timestamp>`
+dataset and run prefixes and writes its numbers to `.local/live-evidence.json`.
+Do not run it alongside another heavy ML job on the same machine: the timings
+would be meaningless and memory can run out.
 
 The commands are deliberately composable: use the smaller commands while
 iterating, `pnpm verify` as the usual PR gate, and `pnpm verify:full` only when

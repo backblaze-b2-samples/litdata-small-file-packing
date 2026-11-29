@@ -1,0 +1,57 @@
+"""In-memory stand-in for `app.repo.b2_bulk`, so service tests never touch the network."""
+
+import json
+from datetime import UTC, datetime
+
+from app.repo import b2_bulk
+
+
+class FakeBucket:
+    def __init__(self):
+        self.objects: dict[str, bytes] = {}
+
+    def put_bytes(self, key, body, content_type="application/octet-stream"):
+        self.objects[key] = bytes(body)
+
+    def put_json(self, key, payload):
+        self.objects[key] = json.dumps(payload, default=str).encode()
+
+    def get_bytes(self, key):
+        return self.objects.get(key)
+
+    def get_json(self, key):
+        body = self.objects.get(key)
+        return None if body is None else json.loads(body)
+
+    def _obj(self, key):
+        return {"Key": key, "Size": len(self.objects[key]), "LastModified": datetime(2026, 11, 1, tzinfo=UTC)}
+
+    def list_prefix(self, prefix):
+        return [self._obj(k) for k in sorted(self.objects) if k.startswith(prefix)]
+
+    def list_child_prefixes(self, prefix):
+        names = {k[len(prefix) :].split("/", 1)[0] for k in self.objects if k.startswith(prefix) and "/" in k[len(prefix) :]}
+        return sorted(names)
+
+    def list_page(self, prefix, cursor, limit):
+        keys = [k for k in sorted(self.objects) if k.startswith(prefix)]
+        start = int(cursor or 0)
+        page = keys[start : start + limit]
+        nxt = str(start + limit) if start + limit < len(keys) else None
+        return [self._obj(k) for k in page], nxt
+
+    def delete_prefix(self, prefix):
+        doomed = [k for k in self.objects if k.startswith(prefix)]
+        for k in doomed:
+            del self.objects[k]
+        return len(doomed)
+
+    def install(self, monkeypatch):
+        for name in (
+            "put_bytes", "put_json", "get_bytes", "get_json", "list_prefix",
+            "list_child_prefixes", "list_page", "delete_prefix",
+        ):
+            monkeypatch.setattr(b2_bulk, name, getattr(self, name))
+        monkeypatch.setattr(b2_bulk, "cached_prefix_listing", self.list_prefix)
+        monkeypatch.setattr(b2_bulk, "invalidate_listing", lambda: None)
+        return self

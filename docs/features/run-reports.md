@@ -1,0 +1,52 @@
+<!-- last_verified: 2026-11-28 -->
+# Feature: Run Reports
+
+## Purpose
+Keep every run's evidence (counts, timings, device, versions, loss, checkpoint, exactly-once result) in the bucket next to the data, so runs from different hosts compare side by side.
+
+## Used By
+- UI: `/runs` (all runs), `/runs/[id]` (report, loss chart, comparison bars, exactly-once badge, checkpoint download, delete)
+- API: `GET /runs`, `GET /runs/{run_id}`, `GET /runs/{run_id}/checkpoint`, `DELETE /runs/{run_id}`
+- CLI: every `litpack.py train | benchmark` writes one (`--no-report` deletes it after printing)
+
+## Core Functions
+- `service/reports.py`: `write_report`, `write_metrics`, `upload_checkpoint`, `read_loss`, `to_report`
+- `service/runs.py`: `create_run`, `list_runs`, `get_run`, `checkpoint_url`, `delete_run`
+
+## Canonical Files
+- Pattern exemplar: `services/api/app/service/reports.py`
+
+## Inputs
+- run_id (path); dataset_id (optional list filter)
+
+## Outputs
+- `reports/<run-id>/report.json`, `metrics.jsonl`, `checkpoint.pt` (train), `status.json`
+- `PresignedUrl` (600 s) for the checkpoint
+
+## Flow
+- `POST /runs` writes a skeleton `report.json` (config, host, item and chunk counts) and queues the run.
+- The job fills in device, LitData and PyTorch versions, timings and results, then uploads metrics and the checkpoint with the sample's UA-tagged client.
+- `GET /runs/{id}` merges the report, the live status and a down-sampled loss curve (at most ~500 points).
+
+## Edge Cases
+- `host` is a hardware description (OS, architecture, CPU count), never the machine's hostname.
+- No checkpoint (benchmark or unfinished run): 404 on the checkpoint route.
+- Delete while running: 409. Delete is scoped to `reports/<run-id>/`.
+
+## UX States (if applicable)
+- Empty: "No runs yet".
+- Loading: skeleton; active runs poll every 2 s.
+- Error: inline `ErrorState`.
+
+## Verification
+- Test files: `services/api/tests/test_datasets_api.py::test_runs_need_a_ready_version_and_report_lifecycle`; live steps 5 to 7
+- Required cases: run refused on a version that is not ready, report readable before it finishes, delete refused while running
+- Focused verify command: `cd services/api && .venv/bin/python -m pytest tests/test_datasets_api.py -k runs`
+- Default pre-PR verify command: `pnpm verify`
+- Full local verify command: `pnpm verify:full` when E2E/live prerequisites apply
+- Pass criteria: the live run's report validates against `RunReport` and its prefix holds report, metrics, checkpoint and status
+
+## Related Docs
+- [README.md](../../README.md)
+- [ARCHITECTURE.md](../../ARCHITECTURE.md)
+- [docs/app-workflows.md](../app-workflows.md)

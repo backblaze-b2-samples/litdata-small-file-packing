@@ -1,0 +1,147 @@
+"""Dataset and run routes end to end through the service layer, with B2 faked in memory."""
+
+import pytest
+
+from app.service import jobs, records
+from app.service.benchmark import packed_requests
+from tests.fake_b2 import FakeBucket
+
+
+@pytest.fixture
+def bucket(monkeypatch):
+    fake = FakeBucket().install(monkeypatch)
+    monkeypatch.setattr(jobs, "submit", lambda *a, **k: None)
+    records.read_manifest.cache_clear()
+    with records._status_lock:
+        records._live_status.clear()
+    yield fake
+
+
+def _create(client, **over):
+    body = {"name": "Warehouse Fleet A", "item_count": 500, "robots": 2, "sessions_per_robot": 2, **over}
+    return client.post("/datasets", json=body)
+
+
+def _mark_ready(fake, did="warehouse-fleet-a"):
+    def change(r):
+        r["versions"][0].update(status="succeeded", chunk_count=2, item_count=4)
+    records.update_dataset(did, change)
+    records.set_status(records.dataset_prefix(did), "succeeded", "ready", 1.0)
+    fake.put_json(records.index_key(did, 1), {"chunks": [{"filename": "chunk-0-0.bin", "chunk_size": 3}, {"filename": "chunk-1-0.bin", "chunk_size": 1}]})
+    fake.put_bytes(records.index_key(did, 1).replace("index.json", "chunk-0-0.bin"), b"x" * 10)
+
+
+async def test_create_list_get_patch(client, bucket):
+    resp = await _create(client)
+    assert resp.status_code == 202
+    data = resp.json()
+    assert data["dataset_id"] == "warehouse-fleet-a"
+    assert data["status"]["state"] == "queued"
+    assert data["raw_prefix"] == "litdata/raw/warehouse-fleet-a-r"
+    assert data["versions"][0]["uri"].endswith("/litdata/optimized/warehouse-fleet-a/v1")
+
+    listed = (await client.get("/datasets")).json()
+    assert [d["dataset_id"] for d in listed["items"]] == ["warehouse-fleet-a"]
+
+    patched = await client.patch("/datasets/warehouse-fleet-a", json={"description": "dock 3"})
+    assert patched.status_code == 200 and patched.json()["description"] == "dock 3"
+    assert (await client.get("/datasets/nope")).status_code == 404
+
+
+async def test_duplicate_name_conflicts(client, bucket):
+    await _create(client)
+    assert (await _create(client)).status_code == 409
+
+
+async def test_finite_fields_reject_free_values(client, bucket):
+    assert (await _create(client, item_count=1234)).status_code == 422
+    assert (await _create(client, chunk_bytes="1GB")).status_code == 422
+
+
+async def test_b2_source_raw_prefix_must_sit_inside_raw_root(client, bucket):
+    bad = await _create(client, source="b2", raw_prefix="other-app/raw/")
+    assert bad.status_code == 400
+    ok = await _create(client, name="adopted", source="b2", raw_prefix="litdata/raw/fleet-x-r01")
+    assert ok.status_code == 202 and ok.json()["raw_prefix"] == "litdata/raw/fleet-x-r01/"
+
+
+async def test_delete_is_prefix_scoped(client, bucket):
+    await _create(client)
+    _mark_ready(bucket)
+    bucket.put_bytes("litdata/raw/warehouse-fleet-a-r01/s001/0000000.png", b"p")
+    bucket.put_bytes("litdata/raw/warehouse-fleet-a-rover-r01/s001/0000000.png", b"keep")
+    bucket.put_bytes("other-app/file.txt", b"keep")
+    resp = await client.delete("/datasets/warehouse-fleet-a")
+    assert resp.status_code == 200 and resp.json()["deleted_objects"] >= 3
+    assert sorted(bucket.objects) == ["litdata/raw/warehouse-fleet-a-rover-r01/s001/0000000.png", "other-app/file.txt"]
+
+
+async def test_delete_refused_while_job_runs(client, bucket):
+    await _create(client)
+    assert (await client.delete("/datasets/warehouse-fleet-a")).status_code == 409
+
+
+async def test_chunk_explorer_ranges(client, bucket):
+    await _create(client)
+    _mark_ready(bucket)
+    chunks = (await client.get("/datasets/warehouse-fleet-a/versions/1/chunks")).json()
+    assert [(c["first_item"], c["last_item"]) for c in chunks["chunks"]] == [(0, 2), (3, 3)]
+    assert chunks["chunks"][0]["size_bytes"] == 10
+
+
+async def test_runs_need_a_ready_version_and_report_lifecycle(client, bucket):
+    await _create(client)
+    run = {"dataset_id": "warehouse-fleet-a", "version": 1, "kind": "train"}
+    assert (await client.post("/runs", json=run)).status_code == 400
+    _mark_ready(bucket)
+    created = await client.post("/runs", json=run)
+    assert created.status_code == 202
+    run_id = created.json()["run_id"]
+    report = (await client.get(f"/runs/{run_id}")).json()
+    assert report["config"]["batch_size"] == 64 and report["loss"] == []
+    assert (await client.get(f"/runs/{run_id}/checkpoint")).status_code == 404
+    assert [r["run_id"] for r in (await client.get("/runs")).json()["items"]] == [run_id]
+    assert (await client.delete(f"/runs/{run_id}")).status_code == 409
+
+
+async def test_stats_totals(client, bucket):
+    await _create(client)
+    _mark_ready(bucket)
+    stats = (await client.get("/datasets/stats")).json()
+    assert stats["datasets"] == 1 and stats["items"] == 500 and stats["chunks"] == 2
+    assert stats["bytes"] > 0
+
+
+def test_packed_request_accounting(tmp_path):
+    (tmp_path / "index.json").write_bytes(b"{}")
+    (tmp_path / "chunk-0-0.bin").write_bytes(b"x" * 100)
+    (tmp_path / "chunk-0-1.bin").write_bytes(b"x" * (9 * 1024 * 1024))
+    (tmp_path / "chunk-0-1.bin.lock").write_bytes(b"")
+    requests, nbytes, files = packed_requests(tmp_path)
+    assert files == 3
+    assert requests == 2 + 2 + 3  # index, small chunk, 9 MiB chunk split into two 8 MiB parts
+    assert nbytes == 2 + 100 + 9 * 1024 * 1024
+
+
+def test_bulk_delete_retries_throttling(monkeypatch):
+    """B2 answers SlowDown after a large bulk run; the delete must back off and finish."""
+    from botocore.exceptions import ClientError
+
+    from app.repo import b2_bulk
+
+    calls = {"n": 0}
+
+    def flaky():
+        calls["n"] += 1
+        if calls["n"] < 3:
+            raise ClientError({"Error": {"Code": "SlowDown", "Message": "slow down"}}, "DeleteObjects")
+        return "ok"
+
+    monkeypatch.setattr(b2_bulk.time, "sleep", lambda _s: None)
+    assert b2_bulk._with_backoff(flaky) == "ok" and calls["n"] == 3
+
+    def denied():
+        raise ClientError({"Error": {"Code": "AccessDenied", "Message": "no"}}, "DeleteObjects")
+
+    with pytest.raises(ClientError):
+        b2_bulk._with_backoff(denied)

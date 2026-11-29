@@ -8,16 +8,143 @@
 // contract. To change what is here, change the FastAPI route or Pydantic
 // model and re-run `pnpm contract:export && pnpm gen:api`.
 
+export interface BenchmarkSummary {
+  dataset_id: string;
+  items: number;
+  packed_seconds: number;
+  per_object_seconds: number;
+  run_id: string;
+  speedup: number;
+  version: number;
+}
+
+/**
+ * One LitData chunk file and the global item range it holds (from
+ * index.json).
+ */
+export interface ChunkInfo {
+  filename: string;
+  first_item: number;
+  item_count: number;
+  key: string;
+  last_item: number;
+  size_bytes: number;
+}
+
+export interface ChunkList {
+  chunks: ChunkInfo[];
+  index_key: string;
+  index_size_bytes: number;
+  version: number;
+  version_key: string;
+}
+
 /** One day's upload count, for the dashboard activity chart. */
 export interface DailyUploadCount {
   date: string;
   uploads: number;
 }
 
+/**
+ * The Dataset record (`optimized/<id>/dataset.json`) plus its current job
+ * status.
+ */
+export interface Dataset {
+  created_at: string;
+  dataset_id: string;
+  description: string;
+  item_count: number;
+  labels: string[];
+  name: string;
+  /** Key prefix holding this dataset's raw small files. */
+  raw_prefix: string;
+  robots: number;
+  seed: number;
+  sessions_per_robot: number;
+  source: string;
+  status: JobStatus;
+  versions: DatasetVersion[];
+}
+
+/**
+ * Create a dataset: generate synthetic raw files (or adopt a raw prefix)
+ * and pack v1.
+ */
+export interface DatasetCreate {
+  chunk_bytes?: string;
+  description?: string;
+  item_count?: number;
+  name: string;
+  optimize_workers?: number;
+  /**
+   * Existing raw prefix to pack (source=b2 only). Must sit inside the
+   * sample root.
+   */
+  raw_prefix?: string | null;
+  robots?: number;
+  seed?: number;
+  sessions_per_robot?: number;
+  source?: string;
+}
+
+export interface DatasetList {
+  items: Dataset[];
+  next_cursor: string | null;
+}
+
+/** Totals behind the dashboard cards, scoped to the sample root prefix. */
+export interface DatasetStats {
+  bytes: number;
+  chunks: number;
+  datasets: number;
+  items: number;
+  latest_benchmark: BenchmarkSummary | null;
+  latest_run: RunSummary | null;
+}
+
+/**
+ * Editable dataset fields. Packed data is immutable; a new chunk size is a
+ * new version.
+ */
+export interface DatasetUpdate {
+  description?: string | null;
+  name?: string | null;
+}
+
+/** One LitData-optimized version of a dataset. */
+export interface DatasetVersion {
+  bytes: number | null;
+  chunk_bytes: string;
+  chunk_count: number | null;
+  created_at: string;
+  item_count: number | null;
+  litdata_version: string | null;
+  optimize_seconds: number | null;
+  status: string;
+  /** s3:// URI LitData reads, e.g. s3://bucket/litdata/optimized/<id>/v1 */
+  uri: string;
+  version: number;
+}
+
 /** Acknowledgement that one object was removed from the bucket. */
 export interface DeleteFileResponse {
   deleted: boolean;
   key: string;
+}
+
+export interface DeleteResult {
+  deleted_objects: number;
+}
+
+/** Result of hashing every streamed item over one full epoch. */
+export interface ExactlyOnce {
+  checked: boolean;
+  checksum_mismatches: number;
+  expected: number;
+  note: string | null;
+  passed: boolean;
+  unique: number;
+  yielded: number;
 }
 
 /** One stored object as the file list and the by-key metadata route see it. */
@@ -77,20 +204,6 @@ export interface FileMetadataDetail {
   uploaded_at: string;
 }
 
-/** The stored object as `POST /upload/verify` reports it back. */
-export interface FileUploadResponse {
-  content_type: string;
-  filename: string;
-  key: string;
-  /** Rich metadata, when extraction succeeded for this type. */
-  metadata: FileMetadataDetail | null;
-  size_bytes: number;
-  size_human: string;
-  uploaded_at: string;
-  /** Public object URL when the bucket is public, else null. */
-  url: string | null;
-}
-
 /** A short-lived presigned GET for downloading or previewing one object. */
 export interface FileUrlResponse {
   /**
@@ -116,29 +229,121 @@ export interface HealthStatus {
   status: string;
 }
 
-/** What the browser declares before uploading directly to B2. */
-export interface PresignUploadRequest {
-  content_type: string;
-  filename: string;
+/** One item read by index through StreamingDataset random access. */
+export interface ItemView {
+  checksum_ok: boolean;
+  chunk_filename: string | null;
+  frame_png_base64: string;
+  index: number;
+  label: string;
+  lidar_xy: unknown[][];
+  manifest_sha256: string;
+  /** sha256 recomputed over the streamed bytes of the three files. */
+  sha256: string;
+  telemetry: Record<string, number>;
+}
+
+/** Progress of the background job that last touched a dataset or run. */
+export interface JobStatus {
+  message: string | null;
+  /** 0..1 fraction of the current job. */
+  progress: number;
+  state: string;
+  /** Human-readable current step, e.g. 'uploading raw files'. */
+  step: string;
+  updated_at: string;
+}
+
+export interface LossPoint {
+  loss: number;
+  step: number;
+}
+
+export interface PresignedUrl {
+  expires_in: number;
+  url: string;
+}
+
+export interface RawFile {
+  key: string;
+  last_modified: string;
   size_bytes: number;
 }
 
-/**
- * A short-lived presigned PUT the browser uploads to, plus the exact
- * headers it must send. `Content-Length` and `content-type` are signed
- * into the URL, so B2 rejects a body of any other size or type.
- */
-export interface PresignUploadResponse {
-  content_type: string;
-  expires_in: number;
-  /**
-   * Signed into the URL, so the browser must send them verbatim — B2
-   * answers a mismatch with 403.
-   */
-  headers: Record<string, string>;
-  key: string;
+export interface RawFileList {
+  items: RawFile[];
+  next_cursor: string | null;
+}
+
+/** One side of the read comparison, measured on this run. */
+export interface ReadSide {
+  bytes: number;
+  items: number;
+  items_per_second: number;
   method: string;
-  url: string;
+  request_count_method: string;
+  requests: number;
+  seconds: number;
+}
+
+/** Start a training or benchmark run against one dataset version. */
+export interface RunCreate {
+  batch_size?: number;
+  benchmark_items?: string;
+  dataset_id: string;
+  full_epoch?: boolean;
+  kind?: string;
+  max_steps?: number;
+  num_workers?: number;
+  per_object_concurrency?: number;
+  version: number;
+}
+
+export interface RunList {
+  items: RunSummary[];
+}
+
+/** `reports/<run-id>/report.json` plus live status and the loss curve. */
+export interface RunReport {
+  checkpoint_key: string | null;
+  chunk_count: number | null;
+  config: Record<string, number | boolean | string>;
+  created_at: string;
+  dataset_id: string;
+  device: string | null;
+  epoch_read_seconds: number | null;
+  exactly_once: ExactlyOnce | null;
+  gpu_utilization: number | null;
+  host: string;
+  item_count: number | null;
+  items_per_second: number | null;
+  kind: string;
+  litdata_version: string | null;
+  loss: LossPoint[];
+  loss_first: number | null;
+  loss_last: number | null;
+  packed: ReadSide | null;
+  per_object: ReadSide | null;
+  report_key: string;
+  run_id: string;
+  status: JobStatus;
+  steps: number | null;
+  torch_version: string | null;
+  training_epoch_seconds: number | null;
+  version: number;
+}
+
+export interface RunSummary {
+  created_at: string;
+  dataset_id: string;
+  device: string | null;
+  final_loss: number | null;
+  host: string;
+  items_per_second: number | null;
+  kind: string;
+  run_id: string;
+  status: JobStatus;
+  version: number;
 }
 
 /** Aggregate bucket figures behind the dashboard stat cards. */
@@ -158,7 +363,8 @@ export interface ValidationError {
   type: string;
 }
 
-/** Sent after the direct PUT so the API can inspect the stored object. */
-export interface VerifyUploadRequest {
-  key: string;
+/** Re-pack the dataset's raw files into a new LitData version. */
+export interface VersionCreate {
+  chunk_bytes?: string;
+  optimize_workers?: number;
 }

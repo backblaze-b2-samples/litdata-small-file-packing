@@ -1,20 +1,14 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
-import { useForm } from "react-hook-form";
+import { useForm, type Control } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useTheme } from "next-themes";
-import { FlaskConical } from "lucide-react";
 import { toast } from "sonner";
 
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Switch } from "@/components/ui/switch";
 import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import {
   Select,
   SelectContent,
@@ -31,76 +25,124 @@ import {
   FormLabel,
   FormMessage,
 } from "@/components/ui/form";
-import { DangerZone } from "./danger-zone";
-import {
-  DEFAULT_THEME,
-  THEME_OPTIONS,
-  normalizeTheme,
-} from "@/lib/theme-preference";
+import { DEFAULT_THEME, THEME_OPTIONS, normalizeTheme } from "@/lib/theme-preference";
 import { settingsSchema, type SettingsValues } from "@/lib/settings-schema";
 import {
-  DEMO_PREFERENCES_DEFAULTS,
-  loadDemoPreferences,
-  saveDemoPreferences,
-} from "@/lib/demo-preferences";
+  BATCH_SIZES,
+  BENCHMARK_ITEMS,
+  CONCURRENCY,
+  GUIDANCE,
+  MAX_STEPS,
+  NUM_WORKERS,
+  type Choice,
+} from "@/lib/form-options";
+import { loadRunDefaults, saveRunDefaults, type RunDefaults } from "@/lib/run-defaults";
 
-// This page is a SHOWCASE. Theme is the one preference the app genuinely
-// honours (owned by next-themes, applied for real). Everything else — the
-// Profile fields and the notification / quota / default-view preferences — is a
-// deliberate DEMO: it shows what a settings page can look like when you adapt
-// the kit, without pretending the kit ships the backend (account system,
-// mailer, quota service, activity log) that would make them do anything. A
-// banner says so, and the demo values persist to localStorage only. This used
-// to mislead: the same fields toasted "Settings saved" with no hint they were
-// inert. See docs/features/settings.md.
-const defaultValues: SettingsValues = {
-  ...DEMO_PREFERENCES_DEFAULTS,
+type RunField = Exclude<keyof SettingsValues, "theme">;
+
+const RUN_FIELDS: {
+  name: RunField;
+  label: string;
+  choices: Choice<string | number>[];
+  guidance: string | number;
+  numeric: boolean;
+}[] = [
+  { name: "batch_size", label: "Batch size", choices: BATCH_SIZES, guidance: GUIDANCE.batch_size, numeric: true },
+  { name: "num_workers", label: "DataLoader workers", choices: NUM_WORKERS, guidance: GUIDANCE.num_workers, numeric: true },
+  { name: "max_steps", label: "Max training steps", choices: MAX_STEPS, guidance: GUIDANCE.max_steps, numeric: true },
+  {
+    name: "per_object_concurrency",
+    label: "Per-object GET concurrency (benchmark)",
+    choices: CONCURRENCY,
+    guidance: GUIDANCE.per_object_concurrency,
+    numeric: true,
+  },
+  { name: "benchmark_items", label: "Benchmark items", choices: BENCHMARK_ITEMS, guidance: GUIDANCE.benchmark_items, numeric: false },
+];
+
+const EMPTY: SettingsValues = {
   theme: DEFAULT_THEME,
+  batch_size: "none",
+  num_workers: "none",
+  max_steps: "none",
+  per_object_concurrency: "none",
+  benchmark_items: "none",
 };
+
+function toForm(saved: RunDefaults): Omit<SettingsValues, "theme"> {
+  const out = { ...EMPTY } as Record<RunField, string>;
+  for (const field of RUN_FIELDS) {
+    const value = saved[field.name];
+    if (value !== undefined) out[field.name] = String(value);
+  }
+  return out as Omit<SettingsValues, "theme">;
+}
+
+function fromForm(values: SettingsValues): RunDefaults {
+  const out: Record<string, string | number> = {};
+  for (const field of RUN_FIELDS) {
+    const raw = values[field.name];
+    if (raw !== "none") out[field.name] = field.numeric ? Number(raw) : raw;
+  }
+  return out as RunDefaults;
+}
+
+function RunDefaultField({ control, field: spec }: { control: Control<SettingsValues>; field: (typeof RUN_FIELDS)[number] }) {
+  return (
+    <FormField
+      control={control}
+      name={spec.name}
+      render={({ field }) => (
+        <FormItem>
+          <FormLabel>{spec.label}</FormLabel>
+          <Select onValueChange={field.onChange} value={field.value}>
+            <FormControl>
+              <SelectTrigger className="w-72">
+                <SelectValue />
+              </SelectTrigger>
+            </FormControl>
+            <SelectContent>
+              <SelectItem value="none">No default (show guidance)</SelectItem>
+              {spec.choices.map((c) => (
+                <SelectItem key={String(c.value)} value={String(c.value)}>
+                  {c.label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <FormDescription>Guidance: {String(spec.guidance)}.</FormDescription>
+          <FormMessage />
+        </FormItem>
+      )}
+    />
+  );
+}
 
 export function SettingsForm() {
   const [submitting, setSubmitting] = useState(false);
-  // next-themes is the single owner of the theme (it persists it under its own
-  // storage key); the radio group is a view onto it, which is why the header
-  // toggle and this form always agree.
+  // next-themes owns the theme; the radio group is a view onto it.
   const { setTheme, theme } = useTheme();
   const hydratedRef = useRef(false);
-  const form = useForm<SettingsValues>({
-    resolver: zodResolver(settingsSchema),
-    defaultValues,
-  });
+  const form = useForm<SettingsValues>({ resolver: zodResolver(settingsSchema), defaultValues: EMPTY });
 
-  // Hydrate once, after next-themes has resolved the active theme on the client
-  // (it is undefined during the first paint). Theme comes from next-themes; the
-  // demo fields come from their own localStorage blob.
   useEffect(() => {
     if (hydratedRef.current || theme === undefined) return;
     hydratedRef.current = true;
-    form.reset({
-      ...loadDemoPreferences(),
-      theme: normalizeTheme(theme),
-    });
+    form.reset({ ...toForm(loadRunDefaults()), theme: normalizeTheme(theme) });
   }, [form, theme]);
 
-  const onSubmit = async (values: SettingsValues) => {
+  const onSubmit = (values: SettingsValues) => {
     setSubmitting(true);
-    // Theme is real: applied immediately AND persisted (next-themes' own key).
     setTheme(values.theme);
-    // The rest is the demo: persisted locally only, never sent anywhere.
-    const { theme: _theme, ...demo } = values;
-    const stored = saveDemoPreferences({ ...demo, bio: demo.bio ?? "" });
+    const stored = saveRunDefaults(fromForm(values));
     setSubmitting(false);
-
     if (stored) {
       toast.success("Preferences saved in this browser", {
-        description:
-          "Theme is applied now. Profile and the other preferences are a demo — stored locally, not sent anywhere.",
+        description: "Theme is applied now. Run defaults pre-select the run form on dataset pages.",
       });
     } else {
-      // Honest: don't claim a save that didn't happen.
-      toast.warning("Theme applied; demo preferences not stored", {
-        description:
-          "Your browser blocked local storage, so the demo values won't persist. Theme still changed.",
+      toast.warning("Theme applied; run defaults not stored", {
+        description: "Your browser blocked local storage, so the run defaults won't persist.",
       });
     }
   };
@@ -108,76 +150,11 @@ export function SettingsForm() {
   return (
     <Form {...form}>
       <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
-        {/* The one thing the old page was missing: say plainly what is real. */}
-        <Alert>
-          <FlaskConical />
-          <AlertTitle>Most of this page is a demonstration</AlertTitle>
-          <AlertDescription>
-            <span>
-              It shows what a settings page can look like when you build on this
-              starter kit. Only <strong>Theme</strong> is wired up for real. The
-              Profile fields and the notification, quota, and default-view
-              preferences are illustrative placeholders — they save to this
-              browser but drive no behaviour, because the kit ships no account
-              system, mailer, quota service, or activity log. Point them at your
-              own API when you add one. See{" "}
-              <code>docs/features/settings.md</code>.
-            </span>
-          </AlertDescription>
-        </Alert>
-
-        {/* Profile (demo) */}
         <Card>
           <CardHeader className="border-b border-border py-4 px-5">
-            <CardTitle className="card-title">Profile</CardTitle>
+            <CardTitle className="card-title">Appearance</CardTitle>
           </CardHeader>
-          <CardContent className="p-5 space-y-4">
-            <FormField
-              control={form.control}
-              name="displayName"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Display name</FormLabel>
-                  <FormControl>
-                    <Input placeholder="Your name" {...field} />
-                  </FormControl>
-                  <FormDescription>
-                    Demo field. In a real build this might appear in activity
-                    logs or share links.
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-            <FormField
-              control={form.control}
-              name="bio"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Bio</FormLabel>
-                  <FormControl>
-                    <Textarea
-                      placeholder="A short description of this workspace"
-                      className="resize-none"
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormDescription>
-                    Demo field. Max 160 characters.
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-          </CardContent>
-        </Card>
-
-        {/* Preferences */}
-        <Card>
-          <CardHeader className="border-b border-border py-4 px-5">
-            <CardTitle className="card-title">Preferences</CardTitle>
-          </CardHeader>
-          <CardContent className="p-5 space-y-6">
+          <CardContent className="p-5">
             <FormField
               control={form.control}
               name="theme"
@@ -185,119 +162,16 @@ export function SettingsForm() {
                 <FormItem>
                   <FormLabel>Theme</FormLabel>
                   <FormControl>
-                    <RadioGroup
-                      onValueChange={field.onChange}
-                      value={field.value}
-                      className="flex gap-6"
-                    >
+                    <RadioGroup onValueChange={field.onChange} value={field.value} className="flex gap-6">
                       {THEME_OPTIONS.map((t) => (
-                        <label
-                          key={t}
-                          className="flex items-center gap-2 text-sm capitalize cursor-pointer"
-                        >
+                        <label key={t} className="flex items-center gap-2 text-sm capitalize cursor-pointer">
                           <RadioGroupItem value={t} />
                           {t}
                         </label>
                       ))}
                     </RadioGroup>
                   </FormControl>
-                  <FormDescription>
-                    Applied for real when you save. The header toggle changes it
-                    too.
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="defaultView"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Default file view</FormLabel>
-                  <Select onValueChange={field.onChange} value={field.value}>
-                    <FormControl>
-                      <SelectTrigger className="w-60">
-                        <SelectValue />
-                      </SelectTrigger>
-                    </FormControl>
-                    <SelectContent>
-                      <SelectItem value="tree">Tree</SelectItem>
-                      <SelectItem value="list">List</SelectItem>
-                      <SelectItem value="grid">Grid</SelectItem>
-                    </SelectContent>
-                  </Select>
-                  <FormDescription>
-                    Demo field. Only the tree view ships today; List and Grid are
-                    placeholders for you to build.
-                  </FormDescription>
-                  <FormMessage />
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="emailOnUpload"
-              render={({ field }) => (
-                <FormItem className="flex flex-row items-center justify-between rounded-md border border-border p-3">
-                  <div className="space-y-0.5">
-                    <FormLabel>Email me on every upload</FormLabel>
-                    <FormDescription>
-                      Demo field. A real build would send a receipt per upload.
-                    </FormDescription>
-                  </div>
-                  <FormControl>
-                    <Switch
-                      checked={field.value}
-                      onCheckedChange={field.onChange}
-                    />
-                  </FormControl>
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="warnNearQuota"
-              render={({ field }) => (
-                <FormItem className="flex flex-row items-start gap-3">
-                  <FormControl>
-                    <Checkbox
-                      checked={field.value}
-                      onCheckedChange={field.onChange}
-                    />
-                  </FormControl>
-                  <div className="grid gap-1.5 leading-none">
-                    <FormLabel>Warn me when approaching quota</FormLabel>
-                    <FormDescription>
-                      Demo field. Would show a banner once usage crosses your
-                      threshold.
-                    </FormDescription>
-                  </div>
-                </FormItem>
-              )}
-            />
-
-            <FormField
-              control={form.control}
-              name="quotaThreshold"
-              render={({ field }) => (
-                <FormItem>
-                  <FormLabel>Quota warning threshold (%)</FormLabel>
-                  <FormControl>
-                    <Input
-                      type="number"
-                      min={50}
-                      max={95}
-                      className="w-32 font-mono tabular-nums"
-                      {...field}
-                    />
-                  </FormControl>
-                  <FormDescription>
-                    Demo field. Between 50 and 95.
-                  </FormDescription>
+                  <FormDescription>Applied when you save. The header toggle changes it too.</FormDescription>
                   <FormMessage />
                 </FormItem>
               )}
@@ -305,18 +179,24 @@ export function SettingsForm() {
           </CardContent>
         </Card>
 
-        <DangerZone />
+        <Card>
+          <CardHeader className="border-b border-border py-4 px-5">
+            <CardTitle className="card-title">Run-form defaults</CardTitle>
+          </CardHeader>
+          <CardContent className="p-5 space-y-5">
+            <p className="text-sm text-muted-foreground">
+              Values you pick here pre-select the train and benchmark form on a dataset page.
+              Leave a field on &quot;No default&quot; to see the guidance hint instead.
+            </p>
+            {RUN_FIELDS.map((spec) => (
+              <RunDefaultField key={spec.name} control={form.control} field={spec} />
+            ))}
+          </CardContent>
+        </Card>
 
-        {/* Action bar */}
         <div className="flex items-center justify-end gap-2">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() =>
-              form.reset({ ...DEMO_PREFERENCES_DEFAULTS, theme: DEFAULT_THEME })
-            }
-          >
-            Reset
+          <Button type="button" variant="outline" onClick={() => form.reset({ ...EMPTY, theme: form.getValues("theme") })}>
+            Clear run defaults
           </Button>
           <Button type="submit" disabled={submitting}>
             {submitting ? "Saving..." : "Save changes"}

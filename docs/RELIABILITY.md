@@ -1,4 +1,4 @@
-<!-- last_verified: 2026-08-06 -->
+<!-- last_verified: 2026-11-28 -->
 # Reliability
 
 Reliability expectations and practices for this project.
@@ -29,14 +29,48 @@ Reliability expectations and practices for this project.
 ## Observability
 
 - Request timing middleware logs duration for every request
-- `/metrics` endpoint exposes basic Prometheus-format counters
-- Upload success/failure counts tracked
+- `/metrics` endpoint exposes basic Prometheus-format request counters
+- Every long job writes progress to `status.json` (dataset or run prefix) and logs one line when it finishes or fails
+
+## Background jobs and the single-process assumption
+
+- Dataset creation (generate + upload + `optimize`), new versions, training and
+  benchmarks run on **one in-process worker thread** (`service/jobs.py`), in
+  the order they were queued. Two heavy jobs never overlap: two LitData or
+  PyTorch jobs at once would compete for CPU, memory and the network and make
+  every timing meaningless.
+- LitData `optimize` and `StreamingDataLoader` start their own processes with
+  the `spawn` start method from that worker. A crash inside them fails the job
+  (status `failed` with the message); the API keeps serving.
+- Status is mirrored in memory for fast polling and persisted to B2. If the
+  process restarts mid-job, the job does not resume: its `status.json` stays at
+  the last `running` step. Delete the dataset or run (or the stale
+  `status.json`) and start again. Delete and new-version are refused with 409
+  while a status says queued or running.
+- **Run the API as exactly one process and one replica** (local, or Railway
+  with one replica). A second replica would not see the first one's in-memory
+  status or job queue. Serverless platforms are unsupported for the API (see
+  [ARCHITECTURE.md](../ARCHITECTURE.md#deployment)).
+
+## LitData cache: cold and warm reads
+
+- LitData downloads whole chunks into a local cache before yielding items.
+  The cache lives under `LITDATA_CACHE_DIR` (default `.local/litdata-cache/` in
+  the repo, gitignored), in one subdirectory per purpose: `inspect/`, `train/`,
+  `bench/`, plus `staging/` for raw files waiting to be packed.
+- Training and benchmark runs **clear their own subdirectory first**, so every
+  reported epoch time is a cold read from B2. The item inspector keeps its
+  cache, so a second read from the same chunk costs no request (warm read).
+- Give the cache room for one version's chunks (about the size shown on the
+  versions table). `staging/` is removed after each dataset is packed.
+- A packed version is immutable: chunk tables and items are cached in process
+  without expiry.
 
 ## Stateful Counters — durability caveats
 
 The download counter and the `/metrics` counters are **in-process, per replica**. Consequences to plan for before scaling:
 
-- **Download counter** (`app/repo/counter.py`) persists to a JSON file at `DOWNLOAD_COUNT_FILE` (default `.data/download_count.json`, resolved from the repo root — deliberately outside `services/api/`, which `uvicorn --reload` watches, so a download never writes into the dev reloader's watch tree). On an ephemeral filesystem (Railway without a mounted volume or Vercel Functions) it **resets to 0 on every redeploy**. With multiple replicas or Function instances each keeps its own file/count. For durable, shared counts: mount a persistent volume or swap the adapter for Redis/DB.
+- **Download counter** (`app/repo/counter.py`) persists to a JSON file at `DOWNLOAD_COUNT_FILE` (default `.data/download_count.json`, resolved from the repo root: deliberately outside `services/api/`, which `uvicorn --reload` watches, so a download never writes into the dev reloader's watch tree). On an ephemeral filesystem (Railway without a mounted volume) it **resets to 0 on every redeploy**. With multiple replicas each keeps its own file/count. For durable, shared counts: mount a persistent volume or swap the adapter for Redis/DB.
 - **`/metrics` counters** live in process memory and reset on restart. Behind a load balancer, each replica reports only its own slice — scrape with an instance label and aggregate, or push to a shared collector.
 
 ## Rate Limiting
@@ -47,9 +81,10 @@ The download counter and the `/metrics` counters are **in-process, per replica**
 ## Graceful Degradation
 
 - File listing returns empty list (not error) when B2 has no objects
-- Metadata extraction failures don't block upload (return partial metadata)
+- Metadata extraction failures in the bucket explorer return partial metadata with a warning
+- A raw file that changed after its manifest line was written fails the version (sha256 mismatch) instead of packing different bytes
 - Frontend shows skeleton states while loading, error states on failure — and, for the bucket-listing waits that can run for seconds, on-screen copy that escalates instead of silent skeletons (`lib/loading-progress.ts`)
-- A full bucket listing (needed by both `/files` and `/files/stats`) is cached, warmed at startup, and served **stale-while-revalidate**: after the first scan, an expired entry is returned immediately while a background thread refreshes it, so a slow or failing B2 list never turns into a user-visible 8-20s wait. `LIST_CACHE_TTL_SECONDS` (default 300) bounds staleness for changes made outside this app; the app's own uploads and deletes invalidate the cache outright. A failed background refresh keeps serving the previous snapshot and is logged
+- A full bucket listing (needed by both `/files` and `/files/stats`) is cached, warmed at startup, and served **stale-while-revalidate**: after the first scan, an expired entry is returned immediately while a background thread refreshes it, so a slow or failing B2 list never turns into a user-visible 8-20s wait. `LIST_CACHE_TTL_SECONDS` (default 300) bounds staleness for changes made outside this app; the app's own writes and deletes invalidate the cache outright. A failed background refresh keeps serving the previous snapshot and is logged
 - `WARM_LIST_CACHE_ON_STARTUP=false` skips the startup scan (offline dev, or when startup must not touch B2)
 
 ## Deployment
@@ -57,14 +92,10 @@ The download counter and the `/metrics` counters are **in-process, per replica**
 - The API contracts check `/health`; it confirms process readiness, but the
   response is still HTTP 200 when B2 is degraded. Promotion therefore also
   requires `b2_connected: true` and an affected-flow smoke test.
-- Railway uses a persistent service model; Vercel runs the API as a Function.
-  On Vercel, set `WARM_LIST_CACHE_ON_STARTUP=false` to avoid a cold-start bucket
-  scan. Uploads go directly from the browser to B2 (presigned PUT), so they no
-  longer pass through the Function and Vercel's 4.5 MB payload ceiling does not
-  apply — `MAX_FILE_SIZE` can stay at the 100 MB default. The bucket must allow
-  the deploy origin in its CORS (see infra/vercel/README.md).
-- See [infra/railway/README.md](../infra/railway/README.md) or
-  [infra/vercel/README.md](../infra/vercel/README.md) for the selected
-  platform's versioned configuration, approval, rollback, and cleanup procedure.
+- Railway uses a persistent service model, which fits the job worker. Size the
+  API service for PyTorch (a few hundred MB of RSS on CPU) plus the LitData
+  cache on its disk.
+- See [infra/railway/README.md](../infra/railway/README.md) for the versioned
+  configuration, approval, rollback, and cleanup procedure.
 - Environment-specific configuration uses platform variables; no environment
   values are committed to the repository.

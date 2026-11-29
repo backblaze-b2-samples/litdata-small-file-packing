@@ -1,85 +1,53 @@
 {
   "$schema": "../../scripts/gen/sample.schema.json",
   "schema_version": 1,
-  "name": "Vibe Coding Starter Kit",
-  "slug": "vibe-coding-starter-kit",
-  "package_scope": "@vibe-coding-starter-kit",
-  "purpose": "A well-engineered full-stack foundation — dashboard, drag-and-drop upload and a file browser — with Backblaze B2 storage already wired in, so builders skip the boilerplate loop.",
-  "tagline": "Stop wiring boilerplate and start building.",
-  "primary_entity": { "schema": "FileMetadata", "singular": "file", "plural": "files" },
+  "name": "LitData Small File Packing",
+  "slug": "litdata-small-file-packing",
+  "package_scope": "@litdata-small-file-packing",
+  "purpose": "Pack millions of small robot camera, lidar and telemetry files into LitData chunks on Backblaze B2, then read items by index and stream shuffled batches into a small PyTorch model on any host.",
+  "tagline": "Turn a small-file sensor bucket into streamable LitData chunks and train from it anywhere.",
+  "primary_entity": { "schema": "Dataset", "singular": "dataset", "plural": "datasets" },
   "features": [
-    {
-      "title": "File Upload",
-      "route": "/upload",
-      "doc": "docs/features/file-upload.md",
-      "summary": "drag-and-drop upload with real-time progress",
-      "workflow_heading": "Upload Files"
-    },
-    {
-      "title": "File Browser",
-      "route": "/files",
-      "doc": "docs/features/file-browser.md",
-      "summary": "list, preview, download, delete files",
-      "workflow_heading": "Browse and Manage Files"
-    },
-    {
-      "title": "Dashboard",
-      "route": "/",
-      "doc": "docs/features/dashboard.md",
-      "summary": "stats cards, upload chart, recent uploads",
-      "workflow_heading": "View Dashboard"
-    },
-    {
-      "title": "Metadata Extraction",
-      "route": null,
-      "doc": "docs/features/metadata-extraction.md",
-      "summary": "image dimensions, EXIF, PDF info, checksums"
-    },
-    {
-      "title": "Settings",
-      "route": "/settings",
-      "doc": "docs/features/settings.md",
-      "summary": "theme plus labelled demo preference fields",
-      "workflow_heading": "Change Preferences"
-    }
+    { "title": "Datasets", "route": "/datasets", "doc": "docs/features/datasets.md", "summary": "generate labeled sensor files and pack them into versioned LitData chunks", "workflow_heading": "Create and Pack a Dataset" },
+    { "title": "Chunk Explorer", "route": "/datasets/[id]", "doc": "docs/features/chunk-explorer.md", "summary": "browse one dataset's chunks, index and raw files" },
+    { "title": "Item Inspector", "route": "/datasets/[id]", "doc": "docs/features/item-inspector.md", "summary": "read any item by index through StreamingDataset", "workflow_heading": "Inspect Items by Index" },
+    { "title": "Streaming Training", "route": "/runs", "doc": "docs/features/streaming-training.md", "summary": "stream batches into a small PyTorch model on CUDA, MPS or CPU", "workflow_heading": "Train from Streamed Batches" },
+    { "title": "Read Comparison", "route": "/runs", "doc": "docs/features/read-comparison.md", "summary": "time packed reads against one request per file", "workflow_heading": "Compare Packed and Per-File Reads" },
+    { "title": "Run Reports", "route": "/runs/[id]", "doc": "docs/features/run-reports.md", "summary": "counts, timings, loss, checkpoint and exactly-once check per run" },
+    { "title": "Dashboard", "route": "/", "doc": "docs/features/dashboard.md", "summary": "dataset totals, latest throughput and loss", "workflow_heading": "View Dashboard" },
+    { "title": "File Browser", "route": "/files", "doc": "docs/features/file-browser.md", "summary": "browse, preview, download and delete any object in the bucket", "workflow_heading": "Browse the Bucket" },
+    { "title": "Metadata Extraction", "route": null, "doc": "docs/features/metadata-extraction.md", "summary": "image dimensions and checksums in the file detail panel" },
+    { "title": "Settings", "route": "/settings", "doc": "docs/features/settings.md", "summary": "theme and run-form defaults", "workflow_heading": "Change Preferences" }
   ],
   "b2_surface": [
-    { "operation": "put_object", "why": "store an uploaded object" },
-    { "operation": "presigned PUT", "why": "the browser uploads bytes directly to B2, bypassing the Function payload cap" },
-    { "operation": "list_objects_v2", "why": "the shared full-bucket listing behind the file list and the stats cards" },
-    { "operation": "head_object", "why": "cheap per-key metadata, and the /health connectivity probe" },
-    { "operation": "get_object", "why": "re-read bytes to recompute rich metadata on demand" },
-    { "operation": "presigned GET", "why": "download and inline preview URLs" },
-    { "operation": "delete_object", "why": "remove an object" }
+    { "operation": "put_object", "why": "store raw sensor files, dataset records, run reports and checkpoints" },
+    { "operation": "LitData optimize upload", "why": "LitData writes chunks and index.json through boto3 configured with the B2 endpoint and user agent" },
+    { "operation": "LitData streaming download", "why": "StreamingDataset fetches chunks into its local cache through the same boto3 configuration" },
+    { "operation": "get_object", "why": "one-request-per-file comparison and reading an existing raw prefix" },
+    { "operation": "list_objects_v2", "why": "datasets, chunk explorer, raw files and the full-bucket listing" },
+    { "operation": "head_object", "why": "file metadata and the /health connectivity probe" },
+    { "operation": "presigned GET", "why": "frame previews, chunk and checkpoint downloads" },
+    { "operation": "delete_objects", "why": "prefix-scoped removal of one dataset or one run" }
   ],
-  "b2_key_prefix": "uploads/",
+  "b2_key_prefix": "litdata/",
   "stack": {
     "web": "Next.js 16, React 19, Tailwind v4, shadcn/ui, TanStack Query, Recharts",
-    "api": "FastAPI, Python 3.12+, boto3, Pydantic v2, Pillow, pypdf",
+    "api": "FastAPI, Python 3.12, LitData, PyTorch, NumPy, boto3, Pydantic v2, Pillow",
     "storage": "Backblaze B2 (S3-compatible API)",
     "package_manager": "pnpm workspaces"
   },
-  "deployment_targets": ["vercel", "railway"],
+  "deployment_targets": ["railway"],
   "env_vars": [
-    { "name": "B2_APPLICATION_KEY_ID", "required": true, "secret": true, "note": "B2 application key ID (**keyID** in the B2 console)" },
-    { "name": "B2_APPLICATION_KEY", "required": true, "secret": true, "note": "B2 application key (**applicationKey**) — shown once at creation" },
+    { "name": "B2_APPLICATION_KEY_ID", "required": true, "secret": true, "note": "B2 application key ID (**keyID** in the B2 console); scope it to the bucket with name prefix `litdata/`" },
+    { "name": "B2_APPLICATION_KEY", "required": true, "secret": true, "note": "B2 application key (**applicationKey**), shown once at creation" },
     { "name": "B2_BUCKET_NAME", "required": true, "secret": false, "note": "bucket unique name (**Bucket Unique Name** in the B2 console)" },
     { "name": "B2_REGION", "required": true, "secret": false, "note": "the region inside the bucket's **Endpoint** (`s3.<region>.backblazeb2.com`); the S3 endpoint is derived from it" },
     { "name": "B2_PUBLIC_URL_BASE", "required": false, "secret": false, "note": "public object base URL, when the bucket is public" },
+    { "name": "SAMPLE_ROOT_PREFIX", "required": false, "secret": false, "note": "root key prefix for raw files, optimized datasets and reports (default `litdata/`)" },
+    { "name": "LITDATA_CACHE_DIR", "required": false, "secret": false, "note": "local directory for LitData's chunk cache (default under `.local/`)" },
     { "name": "NEXT_PUBLIC_API_URL", "required": false, "secret": false, "note": "separate-origin deploys only; Next.js inlines it at build time" }
   ],
-  "attribution_token": "b2ai-oss-start",
-  "repo": { "org": "backblaze-b2-samples", "name": "vibe-coding-starter-kit" },
-  "screenshots": [
-    {
-      "path": "docs/images/b2-starterkit-dashboard1.png",
-      "alt": "Dashboard view showing stat cards, upload activity chart, and recent uploads table",
-      "caption": "**Dashboard** — stats, upload activity, and recent uploads at a glance:"
-    },
-    {
-      "path": "docs/images/b2-starterkit-fileview2.png",
-      "alt": "File browser view showing a tree of files with hover actions",
-      "caption": "**File browser** — tree view with preview, download, and delete:"
-    }
-  ]
+  "attribution_token": "b2ai-litdata-small-file-packing",
+  "repo": { "org": "backblaze-b2-samples", "name": "litdata-small-file-packing" },
+  "screenshots": []
 }

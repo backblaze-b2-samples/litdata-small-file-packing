@@ -310,9 +310,14 @@ function renderQueryKeys(operations, config) {
       continue;
     }
 
-    const parameters = (operation.spec.parameters ?? []).filter(
-      (parameter) => parameter.in === "query",
-    );
+    // Path parameters first (they identify the resource, e.g. one dataset),
+    // then query parameters. Without the path parameters every resource of a
+    // route would share one cache entry.
+    const all = operation.spec.parameters ?? [];
+    const parameters = [
+      ...all.filter((parameter) => parameter.in === "path"),
+      ...all.filter((parameter) => parameter.in === "query"),
+    ];
     const signature = parameters
       .map((parameter) => {
         const optional = parameter.required ? "" : "?";

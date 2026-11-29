@@ -38,7 +38,7 @@ class Settings(BaseSettings):
     # app-config.ts, so this is the backend's declaration of the same slug:
     # keep it equal to the package name, and derive identifiers from it rather
     # than writing a second name a rename sweep has to know about.
-    app_slug: str = "vibe-coding-starter-kit"
+    app_slug: str = "litdata-small-file-packing"
 
     api_port: int = 8000
     # Interactive API docs (/docs, /redoc, /openapi.json). On by default for
@@ -55,12 +55,18 @@ class Settings(BaseSettings):
     # listing each one. NEVER ship this to production.
     api_cors_origin_regex: str = ""
 
-    # Upload limits
+    # Ceiling for the bucket explorer's on-demand detail panel, which buffers a
+    # whole object in memory to recompute checksums and image fields.
     max_file_size: int = 100 * 1024 * 1024  # 100MB
-    # TTL for the presigned PUT the browser uploads directly to B2 with. Long
-    # enough for a big file on a slow link, short enough that a leaked URL is a
-    # narrow, single-key, single-size window.
-    presign_upload_expiry_seconds: int = 900  # 15 minutes
+
+    # Root key prefix for everything this sample writes: raw sensor files
+    # (`raw/`), LitData datasets (`optimized/`) and run reports (`reports/`).
+    # Must sit inside ALLOWED_KEY_PREFIX when that is set (checked at startup).
+    sample_root_prefix: str = "litdata/"
+    # LitData's local chunk cache and the generator's staging area. Empty means
+    # `<repo>/.local/litdata-cache` (gitignored). Benchmarks clear their own
+    # subdirectory before each timed epoch so the read is cold.
+    litdata_cache_dir: str = ""
 
     # Optional confinement for key-addressed reads/deletes. Empty by default so
     # the by-key routes accept any key shape (they deliberately support nested
@@ -125,6 +131,12 @@ class Settings(BaseSettings):
         edit here rather than an environment variable.
         """
         return f"https://s3.{self.b2_region}.backblazeb2.com"
+
+    @property
+    def sample_root(self) -> str:
+        """`SAMPLE_ROOT_PREFIX` normalized to end with exactly one slash."""
+        root = self.sample_root_prefix.strip().strip("/")
+        return f"{root}/" if root else ""
 
     @property
     def cors_origins(self) -> list[str]:
