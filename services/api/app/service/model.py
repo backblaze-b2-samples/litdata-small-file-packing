@@ -4,6 +4,7 @@ import torch
 from torch import nn
 
 from app.types.datasets import LABELS
+from app.types.runs import DeviceInfo
 
 
 def pick_device() -> torch.device:
@@ -14,6 +15,11 @@ def pick_device() -> torch.device:
     if mps is not None and mps.is_available():
         return torch.device("mps")
     return torch.device("cpu")
+
+
+def detected_device() -> DeviceInfo:
+    """What a run started now would use on this host, for the read-only run panel field."""
+    return DeviceInfo(device=pick_device().type)
 
 
 class FusedSensorNet(nn.Module):

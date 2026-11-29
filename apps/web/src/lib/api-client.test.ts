@@ -217,10 +217,10 @@ describe("getFileDetail", () => {
 describe("routePath", () => {
   it("encodes each path parameter", () => {
     expect(
-      routePath("/datasets/{dataset_id}/versions/{version}/items/{index}", {
+      routePath("/datasets/{dataset_id}/versions/{version}/items/{position}", {
         dataset_id: "fleet a",
         version: 2,
-        index: 7,
+        position: 7,
       })
     ).toBe("/datasets/fleet%20a/versions/2/items/7");
   });

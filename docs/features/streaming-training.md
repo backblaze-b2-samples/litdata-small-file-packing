@@ -19,7 +19,8 @@ Feed shuffled batches from the packed chunks on B2 into a small PyTorch model on
 - Pattern exemplar: `services/api/app/service/training.py`
 
 ## Inputs
-- `RunCreate`: dataset_id, version, batch_size (32, 64, 128), num_workers (0, 2, 4), max_steps (50, 200, 1,000), full_epoch
+- `RunCreate`: dataset_id, version, batch_size (32, 64, 128), num_workers (0, 2, 4), max_steps (50, 200, 1,000), full_epoch. The run panel shows and requires max_steps (unless Full epoch is on) only for a train run and does not send benchmark fields; the API defaults any omitted field
+- `GET /runs/device` returns `pick_device()`'s choice on the API host; the run panel shows it read-only
 
 ## Outputs
 - `reports/<run-id>/report.json` (device, steps, items/s, epoch time, GPU utilization on CUDA, first and last loss, exactly-once result)

@@ -17,22 +17,24 @@ User journeys inside the application.
 ## Chunk Explorer
 
 - On `/datasets/<id>`, the "Chunk explorer" card shows the selected version
-- Chunks tab: every `chunk-*.bin` with size, item count and global index range, then `index.json` and `version.json`; each row downloads through a presigned GET
+- Chunks tab: every `chunk-*.bin` with size, item count and position range (the "Positions" column), then `index.json` and `version.json`; each row downloads through a presigned GET
 - Raw files tab: pages through this dataset's own `raw/<robot>/<session>/` keys (Previous / Next); a PNG frame opens in a preview dialog
 - The version picker in the page header switches every card to another ready version
 - See: [Chunk Explorer](features/chunk-explorer.md)
 
-## Inspect Items by Index
+## Inspect Items by Position
 
-- On `/datasets/<id>`, the "Item inspector" card takes an index (0 to item count - 1) or "Random"
-- The API reads that one item through LitData `StreamingDataset` random access, downloading only the chunk that holds it
+- On `/datasets/<id>`, the "Item inspector" card takes a position (0 to item count - 1) or "Random"; a non-integer, negative or out-of-range value shows an inline error
+- The API reads that one item through LitData `StreamingDataset` random access: two ranged GETs fetch only that item's bytes from its chunk on B2, and nothing is cached
+- The card shows "Position N → item M": chunks store items in packing order, so the stored item's own index can differ from the position
 - The card shows the camera frame, a top-down lidar scatter, the telemetry values, the label, and a green "Checksum matches the raw manifest" badge (red if the bytes differ)
 - See: [Item Inspector](features/item-inspector.md)
 
 ## Train from Streamed Batches
 
 - On `/datasets/<id>`, the run panel defaults to "Train"
-- User picks batch size, DataLoader workers (0 is the safe macOS fallback) and max steps, or turns on "Full epoch" to train exactly one epoch and check exactly-once delivery
+- User picks batch size, DataLoader workers (0 is the safe macOS fallback) and max steps, or turns on "Full epoch" to train exactly one epoch and check exactly-once delivery; the benchmark-only fields are hidden
+- A read-only "Device" field shows what the API host detected (CUDA, MPS or CPU)
 - Values saved on the Settings page pre-select these controls; unsaved ones show guidance
 - "Start run" queues the run and opens `/runs/<run-id>`, which polls "step N/M, loss X" until the report is written
 - The report shows device (CUDA, MPS or CPU), throughput, epoch time, the loss chart and a "Download checkpoint.pt" button
@@ -40,7 +42,7 @@ User journeys inside the application.
 
 ## Compare Packed and Per-File Reads
 
-- In the run panel, user switches the kind to "Benchmark reads" and picks how many items (500, 2,000 or all) and the per-object GET concurrency
+- In the run panel, user switches the kind to "Benchmark reads" and picks how many items (500, 2,000 or all) and the per-object GET concurrency; the train-only fields (max steps, full epoch) are hidden
 - The run streams a cold packed epoch, then fetches the same items' raw files one GET each
 - The report shows a bar per method plus items, bytes, requests, read time and items/s, with how each request count was obtained; "all" items also yields an exactly-once result
 - See: [Read Comparison](features/read-comparison.md)

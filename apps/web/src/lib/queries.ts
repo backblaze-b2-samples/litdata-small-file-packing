@@ -21,6 +21,7 @@ import {
   getItem,
   getRawFiles,
   getRun,
+  getRunDevice,
   listDatasets,
   listRuns,
   updateDataset,
@@ -244,11 +245,11 @@ export function useRawFiles(datasetId: string, cursor: string | undefined) {
   });
 }
 
-export function useItem(datasetId: string, version: number | undefined, index: number | undefined) {
+export function useItem(datasetId: string, version: number | undefined, position: number | undefined) {
   return useQuery({
-    queryKey: qk.item(datasetId, version ?? 0, index ?? -1),
-    queryFn: () => getItem(datasetId, version as number, index as number),
-    enabled: !!datasetId && !!version && index !== undefined && index >= 0,
+    queryKey: qk.item(datasetId, version ?? 0, position ?? -1),
+    queryFn: () => getItem(datasetId, version as number, position as number),
+    enabled: !!datasetId && !!version && position !== undefined && position >= 0,
     staleTime: Infinity,
     retry: false,
   });
@@ -348,5 +349,15 @@ export function useKeyDownload() {
   return useMutation<FileUrlResponse, ApiError, string>({
     mutationFn: (key) => getDownloadUrl(key),
     onSuccess: () => qc.invalidateQueries({ queryKey: qk.stats() }),
+  });
+}
+
+/** The API host's device never changes while it runs, so it is read once per session. */
+export function useRunDevice() {
+  return useQuery({
+    queryKey: qk.runDevice(),
+    queryFn: getRunDevice,
+    staleTime: Infinity,
+    retry: false,
   });
 }

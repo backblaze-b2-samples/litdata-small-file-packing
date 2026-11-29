@@ -73,32 +73,36 @@ def list_raw(dataset_id: str, cursor: str | None, limit: int = 60) -> RawFileLis
     return RawFileList(items=items, next_cursor=nxt)
 
 
-def _chunk_for(dataset_id: str, version_no: int, index: int) -> str | None:
+def _chunk_for(dataset_id: str, version_no: int, position: int) -> str | None:
     first = 0
     for filename, count in _index_chunks(dataset_id, version_no):
-        if index < first + count:
+        if position < first + count:
             return filename
         first += count
     return None
 
 
-def get_item(dataset_id: str, version_no: int, index: int) -> ItemView:
-    """Random access `ds[index]` through StreamingDataset, checked against the raw manifest."""
+def get_item(dataset_id: str, version_no: int, position: int) -> ItemView:
+    """Random access `ds[position]` through StreamingDataset, checked against the raw manifest.
+
+    optimize's workers share one queue (keep_data_ordered=False), so the LitData
+    position and the item's own generated index can differ. Both are returned:
+    label, frame and checksum belong to the stored item (`index`), and the chunk
+    is the one holding `position`.
+    """
     _require_version(require_record(dataset_id), version_no)
     try:
-        item = streaming.read_item(dataset_id, version_no, index)
+        item = streaming.read_item(dataset_id, version_no, position)
     except IndexError as e:
         raise DatasetError(str(e)) from None
     item_index = int(item["index"])
-    if item_index != index:
-        # optimize's workers share one queue (keep_data_ordered=False), so LitData's
-        # position and the item's own generated index can differ. Label, frame and
-        # checksum belong to the stored item, so report its index, not the position.
-        logger.info("ds[%d] in %s v%d holds item index %d", index, dataset_id, version_no, item_index)
+    if item_index != position:
+        logger.info("ds[%d] in %s v%d holds item index %d", position, dataset_id, version_no, item_index)
     manifest = {int(e["index"]): e["sha256"] for e in records.read_manifest(dataset_id)}
     expected = manifest.get(item_index, "")
     lidar = item["lidar"]
     return ItemView(
+        position=position,
         index=item_index,
         label=LABELS[item["label"]],
         frame_png_base64=base64.b64encode(item["frame_png"]).decode(),
@@ -107,7 +111,7 @@ def get_item(dataset_id: str, version_no: int, index: int) -> ItemView:
         sha256=item["sha256"],
         manifest_sha256=expected,
         checksum_ok=bool(item["checksum_ok"]) and item["sha256"] == expected,
-        chunk_filename=_chunk_for(dataset_id, version_no, index),
+        chunk_filename=_chunk_for(dataset_id, version_no, position),
     )
 
 

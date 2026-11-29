@@ -7,7 +7,7 @@ in the web UI and vice versa.
 
     cd services/api
     .venv/bin/python scripts/litpack.py generate --dataset fleet-a --items 2000
-    .venv/bin/python scripts/litpack.py inspect --dataset fleet-a --version 1 --index 42
+    .venv/bin/python scripts/litpack.py inspect --dataset fleet-a --version 1 --position 42
     .venv/bin/python scripts/litpack.py train --dataset fleet-a --version 1 --max-steps 200
     .venv/bin/python scripts/litpack.py benchmark --dataset fleet-a --version 1 --items 2000
     .venv/bin/python scripts/litpack.py optimize --dataset fleet-a --chunk-bytes 64MB
@@ -70,7 +70,9 @@ def cmd_optimize(a: argparse.Namespace) -> int:
 def cmd_inspect(a: argparse.Namespace) -> int:
     from app.service import explorer
 
-    item = explorer.get_item(a.dataset, a.version, a.index).model_dump(mode="json")
+    item = explorer.get_item(a.dataset, a.version, a.position).model_dump(mode="json")
+    # Chunks store items in packing order, so the position can hold another item index.
+    sys.stderr.write(f"position {item['position']} -> item {item['index']}\n")
     item["frame_png_base64"] = f"<{len(item['frame_png_base64'])} base64 chars>"
     item["lidar_xy"] = f"<{len(item['lidar_xy'])} points>"
     emit(item)
@@ -122,8 +124,9 @@ def build_parser() -> argparse.ArgumentParser:
     gen.add_argument("--sessions", type=int, choices=[1, 2, 4], default=2)
     gen.add_argument("--seed", type=int, default=7)
     sub.add_parser("optimize", parents=[common], help="pack a new version from the raw files in B2")
-    ins = sub.add_parser("inspect", parents=[common], help="read one item by index through StreamingDataset")
-    ins.add_argument("--index", type=int, required=True)
+    ins = sub.add_parser("inspect", parents=[common], help="read the item at one position through StreamingDataset")
+    ins.add_argument("--position", "--index", dest="position", type=int, required=True,
+                     help="LitData position in packing order (0 to items - 1); the output reports the stored item index too")
     sub.add_parser("train", parents=[common], help="stream batches into the model (CUDA, MPS or CPU)")
     sub.add_parser("benchmark", parents=[common], help="packed epoch vs one GET per raw file")
     return p

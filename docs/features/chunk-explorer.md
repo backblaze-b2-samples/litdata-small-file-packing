@@ -19,7 +19,7 @@ Show what LitData actually wrote for one dataset version, and the raw small file
 - dataset_id, version (path); cursor, limit (raw files, query)
 
 ## Outputs
-- `ChunkList`: per chunk the key, size, item count and global index range (from `index.json` in order), plus the `index.json` and `version.json` keys
+- `ChunkList`: per chunk the key, size, item count and position range (from `index.json` in order; shown as "Positions"), plus the `index.json` and `version.json` keys
 - `RawFileList`: one page of raw keys with size and modified time; `next_cursor` is the S3 continuation token
 
 ## Flow
@@ -39,7 +39,7 @@ Show what LitData actually wrote for one dataset version, and the raw small file
 
 ## Verification
 - Test files: `services/api/tests/test_datasets_api.py::test_chunk_explorer_ranges`
-- Required cases: index ranges, sizes joined from the listing, version not ready
+- Required cases: position ranges, sizes joined from the listing, version not ready
 - Focused verify command: `cd services/api && .venv/bin/python -m pytest tests/test_datasets_api.py -k chunk`
 - Default pre-PR verify command: `pnpm verify`
 - Full local verify command: `pnpm verify:full` when E2E/live prerequisites apply

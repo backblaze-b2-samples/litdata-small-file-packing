@@ -13,6 +13,7 @@ import type {
   FileMetadataDetail,
   FileUrlResponse,
   HealthStatus,
+  DeviceInfo,
   ItemView,
   PresignedUrl,
   RawFileList,
@@ -331,10 +332,16 @@ export async function getRawFiles(datasetId: string, cursor?: string, limit = 60
   );
 }
 
-export async function getItem(datasetId: string, version: number, index: number) {
+/** `ds[position]`: the position is in packing order; the response carries the stored item's own `index` too. */
+export async function getItem(datasetId: string, version: number, position: number) {
   return apiFetch<ItemView>(
-    routePath(R.datasetItem.path, { dataset_id: datasetId, version, index })
+    routePath(R.datasetItem.path, { dataset_id: datasetId, version, position })
   );
+}
+
+/** The device (cuda, mps or cpu) a run started now would use on the API host. */
+export async function getRunDevice() {
+  return apiFetch<DeviceInfo>(R.runDevice.path);
 }
 
 export async function listRuns(datasetId?: string) {

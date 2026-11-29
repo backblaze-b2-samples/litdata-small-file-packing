@@ -18,7 +18,7 @@ Measure, on the same items, one cold packed epoch against one GET per raw file, 
 - Pattern exemplar: `services/api/app/service/benchmark.py`
 
 ## Inputs
-- `RunCreate`: benchmark_items (500, 2,000, all), per_object_concurrency (8, 32, 64), batch_size, num_workers
+- `RunCreate`: benchmark_items (500, 2,000, all), per_object_concurrency (8, 32, 64), batch_size, num_workers. The run panel shows and requires the two benchmark fields only for a benchmark and does not send max_steps or full_epoch
 
 ## Outputs
 - `report.json` `packed` and `per_object`: items, bytes, requests, request-count method, seconds, items/s; exactly-once result when all items were read

@@ -25,6 +25,12 @@ class RunCreate(BaseModel):
     benchmark_items: Literal["500", "2000", "all"] = "2000"
 
 
+class DeviceInfo(ResponseModel):
+    """The torch device a run started now would use on the API host (CUDA, then MPS, then CPU)."""
+
+    device: Literal["cuda", "mps", "cpu"]
+
+
 class LossPoint(ResponseModel):
     step: int
     loss: float

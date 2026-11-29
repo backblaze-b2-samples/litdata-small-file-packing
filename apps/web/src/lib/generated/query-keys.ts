@@ -26,7 +26,7 @@ export const qk = {
   dataset: (dataset_id: string) => [...qk.all, "datasets", "detail", dataset_id] as const,
   rawFiles: (dataset_id: string, cursor?: string, limit?: number) => [...qk.all, "datasets", "raw", dataset_id, cursor, limit ?? 60] as const,
   chunks: (dataset_id: string, version: number) => [...qk.all, "datasets", "chunks", dataset_id, version] as const,
-  item: (dataset_id: string, version: number, index: number) => [...qk.all, "datasets", "item", dataset_id, version, index] as const,
+  item: (dataset_id: string, version: number, position: number) => [...qk.all, "datasets", "item", dataset_id, version, position] as const,
   datasetStats: () => [...qk.all, "datasets", "stats"] as const,
   files: (prefix?: string, limit?: number) => [...qk.all, "files", prefix ?? "", limit ?? 100] as const,
   detail: (key: string) => [...qk.all, "detail", key] as const,
@@ -36,4 +36,5 @@ export const qk = {
   health: () => [...qk.all, "health"] as const,
   runs: (dataset_id?: string) => [...qk.all, "runs", dataset_id] as const,
   run: (run_id: string) => [...qk.all, "runs", "detail", run_id] as const,
+  runDevice: () => [...qk.all, "device"] as const,
 };

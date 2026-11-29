@@ -129,8 +129,16 @@ _inspect_lock = threading.Lock()
 _inspect_cache: "OrderedDict[tuple[str, int], SensorStreamingDataset]" = OrderedDict()
 
 
-def read_item(dataset_id: str, version_no: int, index: int) -> dict:
-    """`ds[index]` through StreamingDataset random access (downloads one chunk if not cached)."""
+def read_item(dataset_id: str, version_no: int, position: int) -> dict:
+    """`ds[position]` through StreamingDataset random access.
+
+    LitData 0.2.76 opens a StreamingDataset with on-demand bytes on, so indexing
+    it outside an iteration does not download the chunk: it issues two ranged
+    GETs against the chunk on B2 (the item's offset pair from the chunk header,
+    then that item's bytes) and caches nothing. Iterating the dataset (a
+    `StreamingDataLoader` epoch) switches this off and downloads whole chunks
+    into the cache instead.
+    """
     key = (dataset_id, version_no)
     with _inspect_lock:
         ds = _inspect_cache.get(key)
@@ -140,9 +148,9 @@ def read_item(dataset_id: str, version_no: int, index: int) -> dict:
             while len(_inspect_cache) > 4:
                 _inspect_cache.popitem(last=False)
         _inspect_cache.move_to_end(key)
-        if index < 0 or index >= len(ds):
-            raise IndexError(f"index {index} outside 0..{len(ds) - 1}")
-        item = ds[index]
+        if position < 0 or position >= len(ds):
+            raise IndexError(f"position {position} outside 0..{len(ds) - 1}")
+        item = ds[position]
     return item
 
 

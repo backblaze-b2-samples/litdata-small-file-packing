@@ -136,6 +136,14 @@ export interface DeleteResult {
   deleted_objects: number;
 }
 
+/**
+ * The torch device a run started now would use on the API host (CUDA, then
+ * MPS, then CPU).
+ */
+export interface DeviceInfo {
+  device: string;
+}
+
 /** Result of hashing every streamed item over one full epoch. */
 export interface ExactlyOnce {
   checked: boolean;
@@ -229,15 +237,27 @@ export interface HealthStatus {
   status: string;
 }
 
-/** One item read by index through StreamingDataset random access. */
+/**
+ * One item read by position through StreamingDataset random access
+ * (`ds[position]`).
+ */
 export interface ItemView {
   checksum_ok: boolean;
   chunk_filename: string | null;
   frame_png_base64: string;
+  /**
+   * The stored item's own generated index. Chunks store items in packing
+   * order, so it can differ from the position.
+   */
   index: number;
   label: string;
   lidar_xy: unknown[][];
   manifest_sha256: string;
+  /**
+   * The requested LitData position (0 to item_count - 1), in packing
+   * order.
+   */
+  position: number;
   /** sha256 recomputed over the streamed bytes of the three files. */
   sha256: string;
   telemetry: Record<string, number>;

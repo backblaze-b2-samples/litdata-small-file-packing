@@ -2,7 +2,7 @@
 <!-- gen:begin readme-header -->
 # LitData Small File Packing
 
-Turn a small-file sensor bucket into streamable LitData chunks and train from it anywhere. Pack millions of small robot camera, lidar and telemetry files into LitData chunks on Backblaze B2, then read items by index and stream shuffled batches into a small PyTorch model on any host.
+Turn a small-file sensor bucket into streamable LitData chunks and train from it anywhere. Pack millions of small robot camera, lidar and telemetry files into LitData chunks on Backblaze B2, then read any item by position and stream shuffled batches into a small PyTorch model on any host.
 
 Built for developers and AI coding agents: the scaffolding, the storage
 wiring and the agent-facing docs are already done, so you start on your
@@ -13,7 +13,7 @@ app's own features instead of rebuilding the same shell. Storage is
 - Full-stack dashboard UI (Next.js 16, React 19, Tailwind v4, shadcn/ui, TanStack Query, Recharts)
 - Datasets — generate labeled sensor files and pack them into versioned LitData chunks
 - Chunk Explorer — browse one dataset's chunks, index and raw files
-- Item Inspector — read any item by index through StreamingDataset
+- Item Inspector — read the item at any position through StreamingDataset
 - Streaming Training — stream batches into a small PyTorch model on CUDA, MPS or CPU
 - Read Comparison — time packed reads against one request per file
 - Run Reports — counts, timings, loss, checkpoint and exactly-once check per run
@@ -42,7 +42,8 @@ the raw files as they are and adds a packed copy next to them with
 2. **Pack** them with LitData `optimize` into `optimized/<dataset>/v<n>/chunk-*.bin`
    plus `index.json`. The chunks hold the original file bytes, so every read can
    re-hash an item and compare it with the raw manifest.
-3. **Read any item by index** with `StreamingDataset` (one chunk download).
+3. **Read the item at any position** with `StreamingDataset` random access: two
+   ranged GETs fetch only that item's bytes, not the whole chunk.
 4. **Stream shuffled batches** with `StreamingDataLoader` into a small fused
    PyTorch model on CUDA, Apple MPS or CPU.
 5. **Measure**: a cold packed epoch against one GET per raw file on the same
@@ -128,7 +129,7 @@ show up in the web UI:
 ```bash
 cd services/api
 .venv/bin/python scripts/litpack.py generate --dataset fleet-a --items 10000 --chunk-bytes 16MB
-.venv/bin/python scripts/litpack.py inspect --dataset fleet-a --version 1 --index 4242
+.venv/bin/python scripts/litpack.py inspect --dataset fleet-a --version 1 --position 4242
 .venv/bin/python scripts/litpack.py train --dataset fleet-a --version 1 --batch-size 128 --num-workers 4 --max-steps 1000
 .venv/bin/python scripts/litpack.py benchmark --dataset fleet-a --version 1 --items 2000 --concurrency 32
 .venv/bin/python scripts/litpack.py optimize --dataset fleet-a --chunk-bytes 64MB   # pack v2 from the raw files in B2
@@ -324,7 +325,7 @@ docs/
 <!-- gen:begin readme-core-features -->
 - [Datasets](docs/features/datasets.md) — generate labeled sensor files and pack them into versioned LitData chunks
 - [Chunk Explorer](docs/features/chunk-explorer.md) — browse one dataset's chunks, index and raw files
-- [Item Inspector](docs/features/item-inspector.md) — read any item by index through StreamingDataset
+- [Item Inspector](docs/features/item-inspector.md) — read the item at any position through StreamingDataset
 - [Streaming Training](docs/features/streaming-training.md) — stream batches into a small PyTorch model on CUDA, MPS or CPU
 - [Read Comparison](docs/features/read-comparison.md) — time packed reads against one request per file
 - [Run Reports](docs/features/run-reports.md) — counts, timings, loss, checkpoint and exactly-once check per run

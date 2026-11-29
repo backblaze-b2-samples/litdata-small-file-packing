@@ -1,7 +1,8 @@
-<!-- last_verified: 2026-07-27 -->
+<!-- last_verified: 2026-11-28 -->
 # Design System
 
-The starter uses a GitHub Primer-flavored token palette with shadcn/ui
+This sample's UI (datasets, chunk explorer, item inspector, run panel, run
+reports) uses a GitHub Primer-flavored token palette with shadcn/ui
 primitives. All tokens live in `apps/web/src/app/globals.css` and resolve via
 Tailwind v4's `@theme inline` block.
 

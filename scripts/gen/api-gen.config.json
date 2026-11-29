@@ -154,7 +154,7 @@
         ]
       }
     },
-    "get /datasets/{dataset_id}/versions/{version}/items/{index}": {
+    "get /datasets/{dataset_id}/versions/{version}/items/{position}": {
       "route": "datasetItem",
       "query": {
         "name": "item",
@@ -175,6 +175,15 @@
     },
     "post /runs": {
       "route": "runCreate"
+    },
+    "get /runs/device": {
+      "route": "runDevice",
+      "query": {
+        "name": "runDevice",
+        "segments": [
+          "device"
+        ]
+      }
     },
     "get /runs/{run_id}": {
       "route": "run",

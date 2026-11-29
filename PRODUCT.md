@@ -13,7 +13,7 @@ adapt, plus AI coding agents that extend it on their behalf.
 A reference app for the "too many small files" problem, built on LitData's own
 packing and streaming tools configured for Backblaze B2. It generates a labeled
 synthetic sensor corpus (or adopts an existing raw prefix), packs it into LitData
-chunks with `optimize`, reads any item by index, streams shuffled batches into a small
+chunks with `optimize`, reads any item by position, streams shuffled batches into a small
 PyTorch model on CUDA, MPS or CPU, and measures packed reads against one request per
 file. B2 holds the raw files, the chunks and the run reports in one bucket, so any
 host with credentials streams the same dataset version without a copy step.

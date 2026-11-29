@@ -54,13 +54,16 @@ Reliability expectations and practices for this project.
 
 ## LitData cache: cold and warm reads
 
-- LitData downloads whole chunks into a local cache before yielding items.
+- `StreamingDataLoader` epochs (training, benchmark) download whole chunks into
+  a local cache before yielding items. Random access outside an epoch (the item
+  inspector) does not: LitData 0.2.76 reads only that item's bytes with two
+  ranged GETs and caches nothing.
   The cache lives under `LITDATA_CACHE_DIR` (default `.local/litdata-cache/` in
   the repo, gitignored), in one subdirectory per purpose: `inspect/`, `train/`,
   `bench/`, plus `staging/` for raw files waiting to be packed.
 - Training and benchmark runs **clear their own subdirectory first**, so every
-  reported epoch time is a cold read from B2. The item inspector keeps its
-  cache, so a second read from the same chunk costs no request (warm read).
+  reported epoch time is a cold read from B2. Every item inspector read goes
+  to B2 (two ranged GETs), even for a chunk read before.
 - Give the cache room for one version's chunks (about the size shown on the
   versions table). `staging/` is removed after each dataset is packed.
 - A packed version is immutable: chunk tables and items are cached in process

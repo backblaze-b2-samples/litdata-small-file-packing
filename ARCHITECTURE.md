@@ -4,12 +4,12 @@
 ## Components
 
 <!-- gen:begin arch-components -->
-Pack millions of small robot camera, lidar and telemetry files into LitData chunks on Backblaze B2, then read items by index and stream shuffled batches into a small PyTorch model on any host.
+Pack millions of small robot camera, lidar and telemetry files into LitData chunks on Backblaze B2, then read any item by position and stream shuffled batches into a small PyTorch model on any host.
 
 - **apps/web/** — Next.js 16, React 19, Tailwind v4, shadcn/ui, TanStack Query, Recharts
   - Datasets (`/datasets`) — generate labeled sensor files and pack them into versioned LitData chunks
   - Chunk Explorer (`/datasets/[id]`) — browse one dataset's chunks, index and raw files
-  - Item Inspector (`/datasets/[id]`) — read any item by index through StreamingDataset
+  - Item Inspector (`/datasets/[id]`) — read the item at any position through StreamingDataset
   - Streaming Training (`/runs`) — stream batches into a small PyTorch model on CUDA, MPS or CPU
   - Read Comparison (`/runs`) — time packed reads against one request per file
   - Run Reports (`/runs/[id]`) — counts, timings, loss, checkpoint and exactly-once check per run
@@ -172,7 +172,7 @@ External provisioning and deployment remain explicit user-approved actions.
 - **Backblaze B2 (S3-compatible API)** — reached only through `services/api/app/repo/`, using:
   - `put_object` — store raw sensor files, dataset records, run reports and checkpoints
   - `LitData optimize upload` — LitData writes chunks and index.json through boto3 configured with the B2 endpoint and user agent
-  - `LitData streaming download` — StreamingDataset fetches chunks into its local cache through the same boto3 configuration
+  - `LitData streaming download` — StreamingDataLoader epochs fetch whole chunks into the local cache, and random access fetches one item's bytes with ranged GETs, both through the same boto3 configuration
   - `get_object` — one-request-per-file comparison and reading an existing raw prefix
   - `list_objects_v2` — datasets, chunk explorer, raw files and the full-bucket listing
   - `head_object` — file metadata and the /health connectivity probe
@@ -192,7 +192,7 @@ See [docs/SECURITY.md](docs/SECURITY.md) for full security documentation.
 
 - **Create dataset**: Browser -> `POST /datasets` (202) -> job: generate items to local staging -> 32 parallel `put_object` to `raw/` -> `raw-manifest.jsonl` -> LitData `optimize` (boto3 uploads) -> `v1/chunk-*.bin` + `index.json` -> `version.json` -> `status.json` succeeded
 - **New version**: `POST /datasets/{id}/versions` -> job: LitData `optimize` whose `fn` reads each item's three raw files from B2 -> `v<n>/`
-- **Inspect item**: `GET .../items/{index}` -> `StreamingDataset[index]` -> one chunk GET into the local cache (if not cached) -> re-hash against the manifest
+- **Inspect item**: `GET .../items/{position}` -> `StreamingDataset[position]` -> two ranged GETs on the chunk (the item's offset pair, then its bytes; nothing cached) -> re-hash against the manifest -> response carries the position and the stored item's own index
 - **Train**: `POST /runs` -> job: `StreamingDataLoader` (shuffled, N workers) streams chunks -> model on CUDA/MPS/CPU -> `metrics.jsonl`, `checkpoint.pt`, `report.json`
 - **Benchmark**: `POST /runs` -> job: cold packed epoch over N items, then one `get_object` per raw file of those items -> `report.json`
 - **Bucket explorer**: unchanged from the kit (`GET /files`, presigned download/preview, delete by key)
@@ -232,7 +232,7 @@ still in step.
 | `GET /datasets/{dataset_id}` | `Dataset` | `dataset` |
 | `GET /datasets/{dataset_id}/raw` | `RawFileList` | `datasetRaw` |
 | `GET /datasets/{dataset_id}/versions/{version}/chunks` | `ChunkList` | `versionChunks` |
-| `GET /datasets/{dataset_id}/versions/{version}/items/{index}` | `ItemView` | `datasetItem` |
+| `GET /datasets/{dataset_id}/versions/{version}/items/{position}` | `ItemView` | `datasetItem` |
 | `GET /datasets/stats` | `DatasetStats` | `datasetStats` |
 | `GET /files` | `FileMetadata[]` | `files` |
 | `GET /files-by-key/detail` | `FileMetadataDetail` | `fileByKeyDetail` |
@@ -249,6 +249,7 @@ still in step.
 | `GET /runs` | `RunList` | `runs` |
 | `GET /runs/{run_id}` | `RunReport` | `run` |
 | `GET /runs/{run_id}/checkpoint` | `PresignedUrl` | `runCheckpoint` |
+| `GET /runs/device` | `DeviceInfo` | `runDevice` |
 | `PATCH /datasets/{dataset_id}` | `Dataset` | `datasetUpdate` |
 | `POST /datasets` | — | `datasetCreate` |
 | `POST /datasets/{dataset_id}/versions` | — | `versionCreate` |
@@ -287,7 +288,7 @@ Generated — **never hand-edit**; change the source and re-run the command:
 <!-- gen:begin arch-core-features -->
 - [Datasets](docs/features/datasets.md) — generate labeled sensor files and pack them into versioned LitData chunks
 - [Chunk Explorer](docs/features/chunk-explorer.md) — browse one dataset's chunks, index and raw files
-- [Item Inspector](docs/features/item-inspector.md) — read any item by index through StreamingDataset
+- [Item Inspector](docs/features/item-inspector.md) — read the item at any position through StreamingDataset
 - [Streaming Training](docs/features/streaming-training.md) — stream batches into a small PyTorch model on CUDA, MPS or CPU
 - [Read Comparison](docs/features/read-comparison.md) — time packed reads against one request per file
 - [Run Reports](docs/features/run-reports.md) — counts, timings, loss, checkpoint and exactly-once check per run

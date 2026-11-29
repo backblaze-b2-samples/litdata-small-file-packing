@@ -77,28 +77,65 @@ export function toVersionCreate(v: z.infer<typeof versionCreateSchema>): Version
   return { chunk_bytes: v.chunk_bytes, optimize_workers: Number(v.optimize_workers) };
 }
 
-export const runCreateSchema = z.object({
-  kind: z.enum(["train", "benchmark"]),
-  batch_size: pick(["32", "64", "128"], "Pick a batch size"),
-  num_workers: pick(["0", "2", "4"], "Pick a worker count"),
-  max_steps: pick(["50", "200", "1000"], "Pick a step budget"),
-  full_epoch: z.boolean(),
-  per_object_concurrency: pick(["8", "32", "64"], "Pick a concurrency"),
-  benchmark_items: pick(["500", "2000", "all"], "Pick how many items"),
-});
+const RUN_CHOICES = {
+  max_steps: { values: ["50", "200", "1000"], message: "Pick a step budget" },
+  per_object_concurrency: { values: ["8", "32", "64"], message: "Pick a concurrency" },
+  benchmark_items: { values: ["500", "2000", "all"], message: "Pick how many items" },
+} as const;
+
+/** Which kind-specific fields a run kind shows and requires. Shared fields apply to both. */
+export const RUN_KIND_FIELDS = {
+  train: ["max_steps", "full_epoch"],
+  benchmark: ["per_object_concurrency", "benchmark_items"],
+} as const;
+
+/**
+ * One form for both kinds, with conditional refinement: a train run requires
+ * a step budget (unless Full epoch is on, which ignores it); a benchmark
+ * requires per-object concurrency and an item count. Fields of the other kind
+ * are neither validated nor sent, so the API applies its own defaults.
+ */
+export const runCreateSchema = z
+  .object({
+    kind: z.enum(["train", "benchmark"]),
+    batch_size: pick(["32", "64", "128"], "Pick a batch size"),
+    num_workers: pick(["0", "2", "4"], "Pick a worker count"),
+    max_steps: z.string(),
+    full_epoch: z.boolean(),
+    per_object_concurrency: z.string(),
+    benchmark_items: z.string(),
+  })
+  .superRefine((v, ctx) => {
+    const required: (keyof typeof RUN_CHOICES)[] =
+      v.kind === "train" ? (v.full_epoch ? [] : ["max_steps"]) : ["per_object_concurrency", "benchmark_items"];
+    for (const field of required) {
+      const { values, message } = RUN_CHOICES[field];
+      if (!(values as readonly string[]).includes(v[field])) {
+        ctx.addIssue({ code: "custom", message, path: [field] });
+      }
+    }
+  });
 
 export type RunCreateValues = z.infer<typeof runCreateSchema>;
 
 export function toRunCreate(datasetId: string, version: number, v: RunCreateValues): RunCreate {
-  return {
+  const shared = {
     dataset_id: datasetId,
     version,
     kind: v.kind,
     batch_size: Number(v.batch_size),
     num_workers: Number(v.num_workers),
-    max_steps: Number(v.max_steps),
+  };
+  if (v.kind === "benchmark") {
+    return {
+      ...shared,
+      per_object_concurrency: Number(v.per_object_concurrency),
+      benchmark_items: v.benchmark_items,
+    };
+  }
+  return {
+    ...shared,
     full_epoch: v.full_epoch,
-    per_object_concurrency: Number(v.per_object_concurrency),
-    benchmark_items: v.benchmark_items,
+    ...(v.max_steps ? { max_steps: Number(v.max_steps) } : {}),
   };
 }

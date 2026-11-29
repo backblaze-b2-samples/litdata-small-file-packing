@@ -52,7 +52,7 @@ function ChunksTab({ datasetId, version }: { datasetId: string; version: number 
           <TableHead>File</TableHead>
           <TableHead className="text-right">Size</TableHead>
           <TableHead className="text-right">Items</TableHead>
-          <TableHead className="text-right">Index range</TableHead>
+          <TableHead className="text-right">Positions</TableHead>
           <TableHead className="w-10"><span className="sr-only">Download</span></TableHead>
         </TableRow>
       </TableHeader>

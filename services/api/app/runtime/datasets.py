@@ -79,6 +79,7 @@ def list_raw_endpoint(dataset_id: str, cursor: str | None = None, limit: int = 6
     return _call(explorer.list_raw, dataset_id, cursor, limit)
 
 
-@router.get("/datasets/{dataset_id}/versions/{version}/items/{index}", response_model=ItemView)
-def get_item_endpoint(dataset_id: str, version: int, index: int):
-    return _call(explorer.get_item, dataset_id, version, index)
+@router.get("/datasets/{dataset_id}/versions/{version}/items/{position}", response_model=ItemView)
+def get_item_endpoint(dataset_id: str, version: int, position: int):
+    """`ds[position]`: the position is in packing order; the response carries both it and the item's own index."""
+    return _call(explorer.get_item, dataset_id, version, position)

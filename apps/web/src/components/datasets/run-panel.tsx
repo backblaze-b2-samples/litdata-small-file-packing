@@ -9,6 +9,8 @@ import { toast } from "sonner";
 import type { Dataset } from "@litdata-small-file-packing/shared";
 
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Form, FormControl, FormDescription, FormField, FormItem, FormLabel } from "@/components/ui/form";
 import { Switch } from "@/components/ui/switch";
@@ -17,7 +19,7 @@ import { ChoiceField } from "@/components/datasets/choice-field";
 import { BATCH_SIZES, BENCHMARK_ITEMS, CONCURRENCY, GUIDANCE, MAX_STEPS, NUM_WORKERS, labelOf } from "@/lib/form-options";
 import { runCreateSchema, toRunCreate, type RunCreateValues } from "@/lib/dataset-schema";
 import { loadRunDefaults } from "@/lib/run-defaults";
-import { useCreateRun } from "@/lib/queries";
+import { useCreateRun, useRunDevice } from "@/lib/queries";
 
 const EMPTY: RunCreateValues = {
   kind: "train",
@@ -34,6 +36,8 @@ export function RunPanel({ dataset, version, lastDevice }: { dataset: Dataset; v
   const create = useCreateRun();
   const form = useForm<RunCreateValues>({ resolver: zodResolver(runCreateSchema), defaultValues: EMPTY });
   const kind = useWatch({ control: form.control, name: "kind" });
+  const fullEpoch = useWatch({ control: form.control, name: "full_epoch" });
+  const device = useRunDevice();
 
   // Pre-select only what the user saved on the Settings page; everything else shows guidance.
   useEffect(() => {
@@ -88,26 +92,39 @@ export function RunPanel({ dataset, version, lastDevice }: { dataset: Dataset; v
               <ChoiceField control={form.control} name="batch_size" label="Batch size" choices={BATCH_SIZES} guidance={String(GUIDANCE.batch_size)} />
               <ChoiceField control={form.control} name="num_workers" label="DataLoader workers" choices={NUM_WORKERS} guidance={String(GUIDANCE.num_workers)}
                 description="0 is the safe macOS fallback." />
-              <ChoiceField control={form.control} name="max_steps" label="Max steps" choices={MAX_STEPS} guidance={labelOf(MAX_STEPS, GUIDANCE.max_steps)}
-                description={kind === "train" ? "Ignored when Full epoch is on." : "Used by training runs only."} />
-              <ChoiceField control={form.control} name="per_object_concurrency" label="Per-object concurrency" choices={CONCURRENCY}
-                guidance={String(GUIDANCE.per_object_concurrency)} description="Benchmark only: parallel GETs." />
-              <ChoiceField control={form.control} name="benchmark_items" label="Benchmark items" choices={BENCHMARK_ITEMS}
-                guidance={labelOf(BENCHMARK_ITEMS, GUIDANCE.benchmark_items)} description="Benchmark only. All also checks exactly-once." />
-              <FormField control={form.control} name="full_epoch" render={({ field }) => (
-                <FormItem className="flex flex-row items-center justify-between rounded-md border border-border p-3">
-                  <div className="space-y-0.5">
-                    <FormLabel>Full epoch</FormLabel>
-                    <FormDescription>Train exactly one epoch and check every item was read once.</FormDescription>
-                  </div>
-                  <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} /></FormControl>
-                </FormItem>
-              )} />
+              {kind === "train" && (
+                <>
+                  <ChoiceField control={form.control} name="max_steps" label="Max steps" choices={MAX_STEPS} guidance={labelOf(MAX_STEPS, GUIDANCE.max_steps)}
+                    description={fullEpoch ? "Ignored while Full epoch is on." : "Optimizer steps before the run stops."} />
+                  <FormField control={form.control} name="full_epoch" render={({ field }) => (
+                    <FormItem className="flex flex-row items-center justify-between rounded-md border border-border p-3">
+                      <div className="space-y-0.5">
+                        <FormLabel>Full epoch</FormLabel>
+                        <FormDescription>Train exactly one epoch and check every item was read once.</FormDescription>
+                      </div>
+                      <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} /></FormControl>
+                    </FormItem>
+                  )} />
+                </>
+              )}
+              {kind === "benchmark" && (
+                <>
+                  <ChoiceField control={form.control} name="per_object_concurrency" label="Per-object concurrency" choices={CONCURRENCY}
+                    guidance={String(GUIDANCE.per_object_concurrency)} description="Parallel GETs for the one-GET-per-file side." />
+                  <ChoiceField control={form.control} name="benchmark_items" label="Benchmark items" choices={BENCHMARK_ITEMS}
+                    guidance={labelOf(BENCHMARK_ITEMS, GUIDANCE.benchmark_items)} description="All also checks exactly-once." />
+                </>
+              )}
             </div>
-            <p className="text-xs text-muted-foreground">
-              Device: picked when the run starts (CUDA, then Apple MPS, then CPU).
-              {lastDevice ? ` The last run on this dataset used ${lastDevice.toUpperCase()}.` : ""}
-            </p>
+            <div className="space-y-1.5">
+              <Label htmlFor="run-device">Device (detected on the API host)</Label>
+              <Input id="run-device" readOnly aria-readonly className="w-36 font-mono"
+                value={device.data ? device.data.device.toUpperCase() : device.isError ? "Unavailable" : "Detecting..."} />
+              <p className="text-xs text-muted-foreground">
+                Picked automatically: CUDA, then Apple MPS, then CPU.
+                {lastDevice ? ` The last run on this dataset used ${lastDevice.toUpperCase()}.` : ""}
+              </p>
+            </div>
             <Button type="submit" disabled={!version || create.isPending}>
               <Play aria-hidden className="h-3.5 w-3.5" />
               {create.isPending ? "Queuing..." : "Start run"}

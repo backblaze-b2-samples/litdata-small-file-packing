@@ -133,9 +133,13 @@ class RawFileList(ResponseModel):
 
 
 class ItemView(ResponseModel):
-    """One item read by index through StreamingDataset random access."""
+    """One item read by position through StreamingDataset random access (`ds[position]`)."""
 
-    index: int
+    position: int = Field(description="The requested LitData position (0 to item_count - 1), in packing order.")
+    index: int = Field(
+        description="The stored item's own generated index. Chunks store items in packing order, "
+        "so it can differ from the position."
+    )
     label: str
     frame_png_base64: str
     lidar_xy: list[tuple[float, float]]

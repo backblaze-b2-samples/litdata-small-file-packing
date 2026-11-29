@@ -12,21 +12,32 @@ import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
+import { parsePosition } from "@/lib/item-position";
 import { useItem } from "@/lib/queries";
 
 const lidarConfig = { points: { label: "Lidar points", color: "var(--chart-1)" } } satisfies ChartConfig;
 
-/** Reads any item by index through StreamingDataset random access and checks it against the raw manifest. */
+/**
+ * Reads the item at any position through StreamingDataset random access and
+ * checks it against the raw manifest. Shows both numbers: the position asked
+ * for and the stored item's own index, which can differ.
+ */
 export function ItemInspector({ datasetId, version, itemCount }: { datasetId: string; version: number | undefined; itemCount: number }) {
   const [draft, setDraft] = useState("0");
-  const [index, setIndex] = useState<number | undefined>(undefined);
+  const [position, setPosition] = useState<number | undefined>(undefined);
+  const [inputError, setInputError] = useState<string | null>(null);
   const max = Math.max(itemCount - 1, 0);
-  const { data, isFetching, error, refetch } = useItem(datasetId, version, index);
+  const { data, isFetching, error, refetch } = useItem(datasetId, version, position);
 
-  const go = (value: number) => {
-    const clamped = Math.min(Math.max(Math.trunc(value), 0), max);
-    setDraft(String(clamped));
-    setIndex(clamped);
+  const submit = (text: string) => {
+    const parsed = parsePosition(text, max);
+    if (!parsed.ok) {
+      setInputError(parsed.error);
+      return;
+    }
+    setInputError(null);
+    setDraft(String(parsed.position));
+    setPosition(parsed.position);
   };
 
   return (
@@ -39,27 +50,38 @@ export function ItemInspector({ datasetId, version, itemCount }: { datasetId: st
           className="flex flex-wrap items-end gap-2"
           onSubmit={(e) => {
             e.preventDefault();
-            go(Number(draft));
+            submit(draft);
           }}
         >
           <div className="space-y-1.5">
-            <Label htmlFor="item-index">Index (0 to {max.toLocaleString("en-US")})</Label>
-            <Input id="item-index" inputMode="numeric" value={draft} onChange={(e) => setDraft(e.target.value)} className="w-36 font-mono tabular-nums" />
+            <Label htmlFor="item-position">Position (0 to {max.toLocaleString("en-US")})</Label>
+            <Input id="item-position" inputMode="numeric" value={draft}
+              onChange={(e) => { setDraft(e.target.value); setInputError(null); }}
+              aria-invalid={inputError ? true : undefined}
+              aria-describedby={inputError ? "item-position-help item-position-error" : "item-position-help"}
+              className="w-36 font-mono tabular-nums" />
           </div>
           <Button type="submit" size="sm" disabled={!version || isFetching}>Read item</Button>
-          <Button type="button" size="sm" variant="outline" disabled={!version || isFetching} onClick={() => go(Math.floor(Math.random() * (max + 1)))}>
+          <Button type="button" size="sm" variant="outline" disabled={!version || isFetching} onClick={() => submit(String(Math.floor(Math.random() * (max + 1))))}>
             <Shuffle aria-hidden className="h-3.5 w-3.5" />
             Random
           </Button>
         </form>
+        <p id="item-position-help" className="text-xs text-muted-foreground">
+          Chunks store items in packing order, which can differ from item index.
+        </p>
+        {inputError && <p id="item-position-error" role="alert" className="text-sm text-destructive">{inputError}</p>}
         {!version && <p className="text-sm text-muted-foreground">Available once a version is packed.</p>}
         {error && <ErrorState error={error} onRetry={() => refetch()} />}
         {isFetching && <Skeleton className="h-48 w-full" />}
         {data && !isFetching && (
           <div className="grid gap-4 sm:grid-cols-[160px_1fr]">
+            <p className="sm:col-span-2 font-mono text-sm tabular-nums" data-testid="item-position-line">
+              Position {data.position.toLocaleString("en-US")} → item {data.index.toLocaleString("en-US")}
+            </p>
             <div className="space-y-2">
               {/* eslint-disable-next-line @next/next/no-img-element -- inline PNG bytes read from the chunk */}
-              <img src={`data:image/png;base64,${data.frame_png_base64}`} alt={`Camera frame of item ${data.index}, label ${data.label}`}
+              <img src={`data:image/png;base64,${data.frame_png_base64}`} alt={`Camera frame of item ${data.index} at position ${data.position}, label ${data.label}`}
                 className="h-40 w-40 rounded-md border border-border [image-rendering:pixelated]" />
               <Badge variant="secondary">{data.label}</Badge>
             </div>
