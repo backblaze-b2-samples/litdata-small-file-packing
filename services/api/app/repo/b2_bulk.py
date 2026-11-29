@@ -11,14 +11,14 @@ import json
 import threading
 import time
 from collections.abc import Callable, Iterable
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from itertools import batched
 
 from botocore.exceptions import BotoCoreError, ClientError
 
 from app.config import settings
-from app.repo.b2_client import _fetch_all_objects, get_s3_client
+from app.repo.b2_client import _fetch_all_objects, _scoped_prefix, get_s3_client
 from app.repo.list_cache import cached_listing
 from app.repo.list_cache import invalidate as invalidate_listing
 
@@ -108,26 +108,33 @@ def put_many(
 ) -> int:
     """Upload (key, body, content_type) triples concurrently. Returns the count.
 
+    `on_done(n)` is called after each finished upload (n = files so far); callers throttle it.
+
     Consumes `items` in batches so a 50,000-item corpus never sits in memory at once.
     """
     done = 0
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
         for batch in batched(items, 512):
-            for _ in pool.map(lambda t: put_bytes(*t), batch):
+            # Count in completion order: one slow PUT must not hold back the count of finished ones.
+            for future in as_completed([pool.submit(put_bytes, *t) for t in batch]):
+                future.result()
                 done += 1
-            if on_done:
-                on_done(done)
+                if on_done:
+                    on_done(done)
     invalidate_listing()
     return done
 
 
 def get_many(
-    keys: list[str], concurrency: int = 32, counter: RequestCounter | None = None
+    keys: list[str],
+    concurrency: int = 32,
+    counter: RequestCounter | None = None,
+    on_done: Callable[[int], None] | None = None,
 ) -> list[bytes]:
     """Download keys concurrently, one GET each, in input order.
 
     With a `counter`, every HTTP request those GETs send (retries included) is
-    counted exactly.
+    counted exactly. `on_done(n)` is called as results arrive, n = bodies so far.
     """
     if counter is not None:
         _ensure_hook()
@@ -138,8 +145,13 @@ def get_many(
             raise RuntimeError(f"B2 object missing: '{key}'")
         return body
 
+    bodies: list[bytes] = []
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
-        return list(pool.map(fetch, keys))
+        for body in pool.map(fetch, keys):
+            bodies.append(body)
+            if on_done is not None:
+                on_done(len(bodies))
+    return bodies
 
 
 def list_prefix(prefix: str) -> list[dict]:
@@ -166,6 +178,18 @@ def list_child_prefixes(prefix: str) -> list[str]:
             kwargs["ContinuationToken"] = resp["NextContinuationToken"]
     except (ClientError, BotoCoreError) as e:
         raise RuntimeError(f"B2 list failed for '{prefix}': {e}") from e
+
+
+def list_folders(prefix: str) -> tuple[str, list[str]]:
+    """Child folder prefixes one level under `prefix`, confined to ALLOWED_KEY_PREFIX.
+
+    Returns (effective prefix, full child prefixes). A root or parent-of-root
+    prefix is narrowed to the allowed prefix; one outside it lists nothing.
+    """
+    scoped = _scoped_prefix(prefix)
+    if scoped is None:
+        return prefix, []
+    return scoped, [f"{scoped}{name}/" for name in list_child_prefixes(scoped)]
 
 
 def list_page(prefix: str, cursor: str | None, limit: int) -> tuple[list[dict], str | None]:

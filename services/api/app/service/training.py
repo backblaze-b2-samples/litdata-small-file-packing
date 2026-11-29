@@ -49,9 +49,13 @@ def train(
     full_epoch: bool = False,
     lr: float = 3e-3,
     seed: int = 0,
-    on_step: Callable[[int, int, float], None] | None = None,
+    on_step: Callable[[dict], None] | None = None,
 ) -> dict:
-    """Train for `max_steps` steps (or exactly one epoch) and save `checkpoint.pt`."""
+    """Train for `max_steps` steps (or exactly one epoch) and save `checkpoint.pt`.
+
+    Every 10 steps `on_step` gets a snapshot (step, total, losses so far,
+    items_per_second, device) so the run page can draw the run while it trains.
+    """
     torch.manual_seed(seed)
     device = pick_device()
     clear_cache(cache_dir)
@@ -83,7 +87,14 @@ def train(
             items += int(batch["label"].shape[0])
             losses.append((step, float(loss.detach().cpu())))
             if on_step and step % 10 == 0:
-                on_step(step, max_steps if not full_epoch else len(loader), losses[-1][1])
+                running = time.perf_counter() - started
+                on_step({
+                    "step": step,
+                    "total": max_steps if not full_epoch else len(loader),
+                    "losses": losses,
+                    "items_per_second": items / running if running > 0 else 0.0,
+                    "device": device.type,
+                })
             if step >= target:
                 break
         if epoch == 0 and len(epoch_pairs) >= len(ds):

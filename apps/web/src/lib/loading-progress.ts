@@ -36,9 +36,17 @@ export function loadingPhase(elapsedMs: number): LoadingPhase {
  *
  * @param elapsedMs how long the wait has been running
  * @param subject   what is being loaded, lowercase, used mid-sentence
+ * @param options.bucketListing false when the wait is not a full bucket listing (no listing hint)
  */
-export function loadingCopy(elapsedMs: number, subject: string): LoadingCopy {
-  switch (loadingPhase(elapsedMs)) {
+export function loadingCopy(
+  elapsedMs: number,
+  subject: string,
+  { bucketListing = true }: { bucketListing?: boolean } = {},
+): LoadingCopy {
+  const phase = loadingPhase(elapsedMs);
+  // The hints explain a full bucket listing; other waits only say they are still loading.
+  if (!bucketListing && phase !== "starting") return { message: `Still loading ${subject}…`, hint: null };
+  switch (phase) {
     case "very-slow":
       return {
         message: `Still loading ${subject}…`,

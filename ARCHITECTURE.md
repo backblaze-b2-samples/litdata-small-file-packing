@@ -244,6 +244,7 @@ still in step.
 | `GET /files/{key}/preview` | `FileUrlResponse` | `legacyFilePreview` |
 | `GET /files/stats` | `UploadStats` | `fileStats` |
 | `GET /files/stats/activity` | `DailyUploadCount[]` | `uploadActivity` |
+| `GET /folders` | `FolderList` | `folders` |
 | `GET /health` | `HealthStatus` | `health` |
 | `GET /metrics` | — | _server-only_ |
 | `GET /runs` | `RunList` | `runs` |

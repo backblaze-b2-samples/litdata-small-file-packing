@@ -15,6 +15,7 @@ from app.types.datasets import (
     DatasetUpdate,
     DatasetVersion,
     DeleteResult,
+    JobRef,
     VersionCreate,
 )
 
@@ -87,8 +88,10 @@ def create_dataset(req: DatasetCreate) -> Dataset:
         "versions": [jobs.queued_version(dataset_id, 1, req.chunk_bytes)],
     }
     records.write_dataset(record)
-    records.set_status(records.dataset_prefix(dataset_id), "queued", "waiting for the job worker", 0.0)
-    jobs.submit(jobs.create_dataset_job, record, req.chunk_bytes, req.optimize_workers)
+    prefix = records.dataset_prefix(dataset_id)
+    records.set_status(prefix, "queued", "waiting for the job worker", 0.0)
+    ref = JobRef(kind="dataset", id=dataset_id, label=f"pack {dataset_id} v1")
+    jobs.submit(jobs.create_dataset_job, record, req.chunk_bytes, req.optimize_workers, prefix=prefix, ref=ref)
     logger.info("Dataset queued: %s (%s, %d items)", dataset_id, req.source, record["item_count"])
     return to_model(record)
 
@@ -98,9 +101,14 @@ def list_datasets(cursor: str | None = None, limit: int = 50) -> DatasetList:
     if cursor:
         ids = [i for i in ids if i > cursor]
     page, more = ids[:limit], len(ids) > limit
+    def load(dataset_id: str) -> Dataset | None:
+        # Record and status.json together, so a page of N datasets is N overlapping reads, not N serial status GETs.
+        record = records.read_dataset(dataset_id)
+        return to_model(record) if record else None
+
     with ThreadPoolExecutor(max_workers=16) as pool:
-        found = [r for r in pool.map(records.read_dataset, page) if r]
-    return DatasetList(items=[to_model(r) for r in found], next_cursor=page[-1] if more and page else None)
+        found = [d for d in pool.map(load, page) if d]
+    return DatasetList(items=found, next_cursor=page[-1] if more and page else None)
 
 
 def get_dataset(dataset_id: str) -> Dataset:
@@ -130,8 +138,10 @@ def create_version(dataset_id: str, req: VersionCreate) -> DatasetVersion:
     version_no = max((v["version"] for v in record["versions"]), default=0) + 1
     queued = jobs.queued_version(dataset_id, version_no, req.chunk_bytes)
     records.update_dataset(dataset_id, lambda r: r["versions"].append(queued))
-    records.set_status(records.dataset_prefix(dataset_id), "queued", f"v{version_no} waiting for the job worker", 0.0)
-    jobs.submit(jobs.new_version_job, dataset_id, version_no, req.chunk_bytes, req.optimize_workers)
+    prefix = records.dataset_prefix(dataset_id)
+    records.set_status(prefix, "queued", f"v{version_no} waiting for the job worker", 0.0)
+    ref = JobRef(kind="dataset", id=dataset_id, label=f"pack {dataset_id} v{version_no}")
+    jobs.submit(jobs.new_version_job, dataset_id, version_no, req.chunk_bytes, req.optimize_workers, prefix=prefix, ref=ref)
     return DatasetVersion.model_validate(queued)
 
 

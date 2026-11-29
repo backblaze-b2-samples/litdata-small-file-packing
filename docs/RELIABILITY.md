@@ -38,7 +38,9 @@ Reliability expectations and practices for this project.
   benchmarks run on **one in-process worker thread** (`service/jobs.py`), in
   the order they were queued. Two heavy jobs never overlap: two LitData or
   PyTorch jobs at once would compete for CPU, memory and the network and make
-  every timing meaningless.
+  every timing meaningless. A queued status reports its queue position and
+  the running job (in memory only, never persisted), and a job's status turns
+  `running` as soon as the worker picks it up.
 - LitData `optimize` and `StreamingDataLoader` start their own processes with
   the `spawn` start method from that worker. A crash inside them fails the job
   (status `failed` with the message); the API keeps serving.

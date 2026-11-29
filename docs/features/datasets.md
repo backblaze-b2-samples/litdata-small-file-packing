@@ -35,7 +35,9 @@ Turn a small-file sensor corpus (synthetic, or an existing raw prefix in B2) int
 - The job worker generates each item (one PNG, one NPY, one JSON) into local staging and uploads them with 32 parallel `put_object` calls, or scans an existing prefix for complete triplets.
 - It writes the raw manifest (index, keys, label, sha256 over the three files).
 - LitData `optimize` packs the original bytes into chunks under `v1/` and uploads them through boto3 with the sample's user agent (obstore stays off in every LitData process, see [ARCHITECTURE.md](../../ARCHITECTURE.md#litdata-storage-boundary)), then `version.json` records chunk and item counts.
-- A new version re-reads the raw files from B2 (the real "convert a small-file bucket" path).
+- Progress text carries counts: "generating raw files: N of M items", "uploading raw files to B2: N of M files", "downloading raw files from B2: N of M items" and, while `optimize` runs, "packing vN with LitData optimize: N of M items" (each optimize worker writes its own item count to a temporary file after every item, which the job thread sums once a second; LitData's quiet mode has no progress hook). Once every item is packed the step reads "all M items packed, writing the last chunk and index" while optimize finishes. Generation reports every item and uploads and downloads report every finished file; the polled in-memory status takes each update, and `status.json` in B2 is rewritten at most every 5 seconds (`jobs._Throttle`), so no B2 round trip lands on each item.
+- The version row turns `running` as soon as the worker picks the job up, so it never says `queued` while the Overview says `running`.
+- A new version re-reads the raw files from B2 (the real "convert a small-file bucket" path): it downloads them to local staging with 32 concurrent GETs per 500-item batch, then packs from staging like v1. Packing straight from B2 fetched one item per optimize-worker call, serially, which took minutes per thousand items with 1 worker.
 
 ## Edge Cases
 - Duplicate name: 409. Names slugify to the dataset ID used in every key.
@@ -48,10 +50,12 @@ Turn a small-file sensor corpus (synthetic, or an existing raw prefix in B2) int
 ## UX States (if applicable)
 - Empty: "No datasets yet" with the create dialog.
 - Loading: skeleton rows; the detail page polls every 2 s while a job is queued or running.
+- Queued: the Overview names how many jobs are ahead in the single job worker and links the one running now.
+- Succeeded: the Overview shows "Train on vN" and "Benchmark vN", which select that tab in the Run panel and scroll to it. With no runs yet, the "Runs on this dataset" card points at that panel.
 - Error: inline `ErrorState` with retry; job failures show the message on the overview card.
 
 ## Verification
-- Test files: `services/api/tests/test_datasets_api.py`, `test_sensors.py`, `test_litdata_roundtrip.py`, `apps/web/src/lib/dataset-schema.test.ts`, live `services/api/live_tests/test_litdata_b2.py`
+- Test files: `services/api/tests/test_datasets_api.py`, `test_sensors.py`, `test_litdata_roundtrip.py`, `test_repack_staging.py`, `test_job_queue.py`, `apps/web/src/lib/dataset-schema.test.ts`, `apps/web/src/lib/job-queue.test.ts`, live `services/api/live_tests/test_litdata_b2.py`
 - Required cases: create, list, patch, duplicate, finite-field rejection, raw-prefix validation, prefix-scoped delete
 - Focused verify command: `cd services/api && .venv/bin/python -m pytest tests/test_datasets_api.py tests/test_litdata_roundtrip.py`
 - Default pre-PR verify command: `pnpm verify`

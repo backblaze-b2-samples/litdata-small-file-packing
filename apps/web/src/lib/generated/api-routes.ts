@@ -42,6 +42,7 @@ export const API_CLIENT_ROUTES = {
   legacyFilePreview: { method: "get", path: "/files/{key}/preview" },
   fileStats: { method: "get", path: "/files/stats" },
   uploadActivity: { method: "get", path: "/files/stats/activity" },
+  folders: { method: "get", path: "/folders" },
   health: { method: "get", path: "/health" },
   runs: { method: "get", path: "/runs" },
   run: { method: "get", path: "/runs/{run_id}" },

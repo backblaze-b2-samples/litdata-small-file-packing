@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Database, FolderOpen, RefreshCw } from "lucide-react";
+import { Database, Folder, FolderOpen, RefreshCw } from "lucide-react";
 import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -29,23 +29,69 @@ import {
   useDownloadUrl,
   useFileStats,
   useFiles,
+  useFolders,
 } from "@/lib/queries";
 import { buildFileTree, initialExpandedPaths } from "@/lib/file-tree";
 import {
   FILE_LIST_LIMIT,
   fileListTruncationNotice,
+  folderCrumbs,
+  folderLabel,
 } from "@/lib/file-list-limit";
 import { ancestorPaths, takePreviewKeyFromUrl } from "@/lib/preview-deep-link";
 import type { FileMetadata } from "@litdata-small-file-packing/shared";
 
+/**
+ * Folder navigation above the file list: breadcrumbs back up, one button per
+ * child folder (`GET /folders`). The list below shows the newest objects under
+ * the open folder, so any prefix is reachable however old its objects are.
+ */
+function FolderBar({ folder, onOpen }: { folder: string; onOpen: (prefix: string) => void }) {
+  const { data, isLoading, error } = useFolders(folder);
+  const listed = data?.prefix ?? folder;
+  const btn = "touch-target h-7 px-2 text-xs";
+  return (
+    <nav aria-label="Folders" className="mb-3 space-y-2 border-b border-border px-1 pb-3">
+      <div className="flex flex-wrap items-center gap-1 text-xs">
+        <Button type="button" variant="ghost" size="sm" className={btn} onClick={() => onOpen("")} aria-current={folder === "" ? "page" : undefined}>
+          Bucket
+        </Button>
+        {folderCrumbs(listed).map((crumb) => (
+          <span key={crumb.prefix} className="flex items-center gap-1">
+            <span aria-hidden="true" className="text-muted-foreground">/</span>
+            <Button type="button" variant="ghost" size="sm" className={`${btn} font-mono`} onClick={() => onOpen(crumb.prefix)} aria-current={crumb.prefix === listed ? "page" : undefined}>
+              {crumb.label}
+            </Button>
+          </span>
+        ))}
+      </div>
+      {isLoading ? (
+        <LoadingNotice className="px-2" subject="folders" bucketListing={false} />
+      ) : error ? (
+        <p className="px-2 text-xs text-muted-foreground">Couldn&apos;t list subfolders here.</p>
+      ) : data && data.folders.length > 0 ? (
+        <div className="flex flex-wrap gap-1.5" aria-label={`Subfolders of ${listed || "the bucket"}`}>
+          {data.folders.map((child) => (
+            <Button key={child} type="button" variant="outline" size="sm" className={`${btn} font-mono`} onClick={() => onOpen(child)} title={child}>
+              <Folder aria-hidden="true" className="h-3.5 w-3.5 text-[var(--attention)]" />
+              {folderLabel(child)}
+            </Button>
+          ))}
+        </div>
+      ) : null}
+    </nav>
+  );
+}
+
 export function FileBrowser() {
+  const [folder, setFolder] = useState("");
   const {
     data: files = [],
     isLoading,
     isFetching,
     error,
     refetch,
-  } = useFiles("", FILE_LIST_LIMIT);
+  } = useFiles(folder, FILE_LIST_LIMIT);
   // Only used to say how much of the bucket this page is *not* showing.
   const { data: stats } = useFileStats();
   const deleteMutation = useDeleteFile();
@@ -55,6 +101,10 @@ export function FileBrowser() {
     : null;
 
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
+  const openFolder = useCallback((prefix: string) => {
+    setFolder(prefix);
+    setExpanded(new Set()); // let the new folder's rows auto-expand
+  }, []);
   const [previewFile, setPreviewFile] = useState<FileMetadata | null>(null);
   const [previewOpen, setPreviewOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<FileMetadata | null>(null);
@@ -154,6 +204,7 @@ export function FileBrowser() {
     files.length,
     stats?.total_files,
     FILE_LIST_LIMIT,
+    folder,
   );
 
   return (
@@ -178,6 +229,7 @@ export function FileBrowser() {
           </Button>
         </CardHeader>
         <CardContent className="p-3" aria-busy={isLoading || isFetching}>
+          <FolderBar folder={folder} onOpen={openFolder} />
           {isLoading ? (
             <div className="space-y-2 px-1 py-1">
               {/* Visible language, not `sr-only`: this list needs a full bucket
@@ -196,6 +248,8 @@ export function FileBrowser() {
               onRetry={() => refetch()}
               className="px-4"
             />
+          ) : files.length === 0 && folder ? (
+            <EmptyState icon={FolderOpen} title="No objects in this folder" description={folder} className="px-4" />
           ) : files.length === 0 ? (
             <EmptyState
               icon={FolderOpen}

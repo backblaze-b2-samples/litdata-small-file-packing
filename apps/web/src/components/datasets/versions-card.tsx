@@ -16,7 +16,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { JobStatusBadge, formatSeconds } from "@/components/common/job-status-badge";
 import { ChoiceField } from "@/components/datasets/choice-field";
 import { CHUNK_BYTES, GUIDANCE, OPTIMIZE_WORKERS } from "@/lib/form-options";
-import { toVersionCreate, versionCreateSchema } from "@/lib/dataset-schema";
+import { DEFAULT_VERSION_FORM, toVersionCreate, versionCreateSchema } from "@/lib/dataset-schema";
 import { isActive, useCreateVersion } from "@/lib/queries";
 import { humanizeBytes } from "@/lib/utils";
 
@@ -27,7 +27,7 @@ function NewVersionDialog({ dataset }: { dataset: Dataset }) {
   const create = useCreateVersion(dataset.dataset_id);
   const form = useForm<VersionValues>({
     resolver: zodResolver(versionCreateSchema),
-    defaultValues: { chunk_bytes: "", optimize_workers: "" },
+    defaultValues: DEFAULT_VERSION_FORM,
   });
   const onSubmit = (v: VersionValues) =>
     create.mutate(toVersionCreate(v), {
@@ -94,7 +94,7 @@ export function VersionsCard({ dataset }: { dataset: Dataset }) {
                   <div className="font-medium">v{v.version}</div>
                   <div className="font-mono text-[11px] text-muted-foreground break-all">{v.uri}</div>
                 </TableCell>
-                <TableCell><JobStatusBadge status={{ state: v.status, step: "", progress: 0, message: null, updated_at: v.created_at }} /></TableCell>
+                <TableCell><JobStatusBadge status={{ state: v.status, step: "", progress: 0, message: null, updated_at: v.created_at, queue_position: null, waiting_behind: null }} /></TableCell>
                 <TableCell>{v.chunk_bytes}</TableCell>
                 <TableCell className="text-right tabular-nums">{v.chunk_count ?? "n/a"}</TableCell>
                 <TableCell className="text-right tabular-nums">{v.item_count?.toLocaleString("en-US") ?? "n/a"}</TableCell>

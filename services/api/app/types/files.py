@@ -25,6 +25,13 @@ class FileMetadata(ResponseModel):
     )
 
 
+class FolderList(ResponseModel):
+    """One level of the bucket's folder tree (S3 common prefixes) for the File Browser."""
+
+    prefix: str = Field(description="The prefix actually listed, after ALLOWED_KEY_PREFIX scoping.")
+    folders: list[str] = Field(description="Full child prefixes, each ending in '/'.")
+
+
 class FileMetadataDetail(ResponseModel):
     """Rich metadata recomputed on demand by re-reading the stored object."""
 

@@ -12,9 +12,13 @@ import { JobStatusBadge } from "@/components/common/job-status-badge";
 import { ChunkExplorer } from "@/components/datasets/chunk-explorer";
 import { DatasetDangerZone, EditDatasetForm } from "@/components/datasets/edit-and-delete";
 import { ItemInspector } from "@/components/datasets/item-inspector";
-import { RunPanel } from "@/components/datasets/run-panel";
+import { Activity, Gauge } from "lucide-react";
+
+import { Button } from "@/components/ui/button";
+import { RunPanel, type RunKindRequest } from "@/components/datasets/run-panel";
 import { VersionsCard } from "@/components/datasets/versions-card";
 import { RunsTable } from "@/components/runs/runs-table";
+import { nextRunVersion } from "@/lib/job-queue";
 import { useDataset, useRuns } from "@/lib/queries";
 import { formatDate } from "@/lib/utils";
 
@@ -23,6 +27,7 @@ export default function DatasetPage() {
   const { data: dataset, isLoading, error, refetch } = useDataset(id);
   const runs = useRuns(id);
   const [picked, setPicked] = useState<number | undefined>(undefined);
+  const [runRequest, setRunRequest] = useState<RunKindRequest | null>(null);
 
   if (error) return <ErrorState error={error} onRetry={() => refetch()} />;
   if (isLoading || !dataset) return <Skeleton className="h-96 w-full" />;
@@ -31,6 +36,15 @@ export default function DatasetPage() {
   const version = picked !== undefined && ready.includes(picked) ? picked : ready[ready.length - 1];
   const readyItems = dataset.versions.find((v) => v.version === version)?.item_count ?? dataset.item_count;
   const lastDevice = runs.data?.items.find((r) => r.device)?.device ?? null;
+  const nextVersion = nextRunVersion(dataset.status, ready);
+
+  const startRun = (kind: RunKindRequest["kind"]) => {
+    if (nextVersion !== null) setPicked(nextVersion);
+    setRunRequest({ kind, at: Date.now() });
+    const panel = document.getElementById("run-panel");
+    panel?.scrollIntoView({ behavior: "smooth", block: "start" });
+    panel?.focus({ preventScroll: true });
+  };
 
   return (
     <div className="space-y-6">
@@ -59,6 +73,19 @@ export default function DatasetPage() {
         </CardHeader>
         <CardContent className="p-5 space-y-4">
           <JobStatusBadge status={dataset.status} detailed />
+          {nextVersion !== null && (
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-sm text-muted-foreground">Next step:</span>
+              <Button size="sm" onClick={() => startRun("train")}>
+                <Activity aria-hidden className="h-3.5 w-3.5" />
+                Train on v{nextVersion}
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => startRun("benchmark")}>
+                <Gauge aria-hidden className="h-3.5 w-3.5" />
+                Benchmark v{nextVersion}
+              </Button>
+            </div>
+          )}
           <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
             <div><dt className="text-muted-foreground">Source</dt><dd className="capitalize">{dataset.source}</dd></div>
             <div><dt className="text-muted-foreground">Items</dt><dd className="tabular-nums">{dataset.item_count.toLocaleString("en-US")} ({(dataset.item_count * 3).toLocaleString("en-US")} files)</dd></div>
@@ -79,7 +106,7 @@ export default function DatasetPage() {
       </div>
 
       <div className="grid gap-6 xl:grid-cols-2">
-        <RunPanel dataset={dataset} version={version} lastDevice={lastDevice} />
+        <RunPanel dataset={dataset} version={version} lastDevice={lastDevice} request={runRequest} />
         <Card>
           <CardHeader className="border-b border-border py-4 px-5">
             <CardTitle className="card-title">Runs on this dataset</CardTitle>

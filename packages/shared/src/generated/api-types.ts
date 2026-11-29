@@ -221,6 +221,17 @@ export interface FileUrlResponse {
   url: string;
 }
 
+/**
+ * One level of the bucket's folder tree (S3 common prefixes) for the File
+ * Browser.
+ */
+export interface FolderList {
+  /** Full child prefixes, each ending in '/'. */
+  folders: string[];
+  /** The prefix actually listed, after ALLOWED_KEY_PREFIX scoping. */
+  prefix: string;
+}
+
 export interface HTTPValidationError {
   detail?: ValidationError[];
 }
@@ -263,15 +274,33 @@ export interface ItemView {
   telemetry: Record<string, number>;
 }
 
+/**
+ * A job in the single worker's queue, named for the UI (links to
+ * /datasets/<id> or /runs/<id>).
+ */
+export interface JobRef {
+  id: string;
+  kind: string;
+  /** e.g. 'train run on fleet v1' or 'pack fleet v2'. */
+  label: string;
+}
+
 /** Progress of the background job that last touched a dataset or run. */
 export interface JobStatus {
   message: string | null;
   /** 0..1 fraction of the current job. */
   progress: number;
+  /**
+   * Queued jobs only: jobs ahead of this one in the single worker (running
+   * one included).
+   */
+  queue_position: number | null;
   state: string;
   /** Human-readable current step, e.g. 'uploading raw files'. */
   step: string;
   updated_at: string;
+  /** Queued jobs only: the job the worker is running now. */
+  waiting_behind: JobRef | null;
 }
 
 export interface LossPoint {

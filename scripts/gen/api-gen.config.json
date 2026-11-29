@@ -35,6 +35,15 @@
         ]
       }
     },
+    "get /folders": {
+      "route": "folders",
+      "query": {
+        "name": "folders",
+        "segments": [
+          "folders"
+        ]
+      }
+    },
     "get /files/stats": {
       "route": "fileStats",
       "query": {

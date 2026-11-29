@@ -7,7 +7,11 @@ re-applies the boto3-only transport in each worker).
 
 import functools
 import logging
+import os
+import tempfile
+import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from litdata import optimize
@@ -25,6 +29,39 @@ from app.service.sensors import item_sha256
 logger = logging.getLogger(__name__)
 
 CHUNK_BYTES = {"4MB": "4MB", "16MB": "16MB", "64MB": "64MB"}
+_packed_count = 0  # items packed by this (worker) process
+
+
+def _report_packed(progress_dir: str) -> None:
+    """Each worker process writes its own running count to `<progress_dir>/<pid>`.
+
+    LitData's `optimize(verbose=False)` exposes no progress hook, and the
+    workers are spawned processes, so a file per worker is the boring way to
+    let the job thread count items while optimize runs.
+    """
+    global _packed_count
+    _packed_count += 1
+    # One tiny local write per item: cheap next to packing it, and the last
+    # items count at once instead of waiting for a round batch.
+    path = Path(progress_dir) / str(os.getpid())
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(str(_packed_count))
+    tmp.replace(path)
+
+
+def items_packed(progress_dir: str) -> int:
+    """Items the optimize workers have packed so far."""
+    root = Path(progress_dir)
+    if not root.is_dir():
+        return 0
+    total = 0
+    for path in root.iterdir():
+        if path.suffix != ".tmp":
+            try:
+                total += int(path.read_text() or 0)
+            except (OSError, ValueError):
+                continue
+    return total
 
 
 def read_raw_files(entry: dict, source: str, staging_dir: str | None) -> tuple[bytes, bytes, bytes]:
@@ -36,7 +73,7 @@ def read_raw_files(entry: dict, source: str, staging_dir: str | None) -> tuple[b
     return tuple(b2_bulk.get_many(keys, concurrency=3))  # type: ignore[return-value]
 
 
-def pack_item(entry: dict, source: str = "local", staging_dir: str | None = None) -> dict:
+def pack_item(entry: dict, source: str = "local", staging_dir: str | None = None, progress_dir: str | None = None) -> dict:
     """LitData `fn`: one manifest entry -> one chunk item (the original file bytes).
 
     Storing the bytes as-is (not decoded arrays) keeps the packed item
@@ -47,6 +84,8 @@ def pack_item(entry: dict, source: str = "local", staging_dir: str | None = None
     digest = item_sha256(frame_png, lidar_npy, telemetry_json)
     if entry.get("sha256") and digest != entry["sha256"]:
         raise ValueError(f"item {entry['index']}: raw files changed since the manifest was written")
+    if progress_dir:
+        _report_packed(progress_dir)
     return {
         "index": int(entry["index"]),
         "frame_png": frame_png,
@@ -66,20 +105,39 @@ def optimize_version(
     staging_dir: str | None,
     chunk_bytes: str,
     num_workers: int,
+    on_progress: Callable[[int], None] | None = None,
 ) -> dict:
-    """Run LitData `optimize` into `optimized/<id>/v<n>/` and write `version.json`."""
+    """Run LitData `optimize` into `optimized/<id>/v<n>/` and write `version.json`.
+
+    `on_progress(items_packed)` is called about once a second while optimize runs.
+    """
     started = time.perf_counter()
-    optimize(
-        fn=functools.partial(pack_item, source=source, staging_dir=staging_dir),
-        inputs=list(manifest),
-        output_dir=dataset_uri(dataset_id, version_no),
-        chunk_bytes=CHUNK_BYTES[chunk_bytes],
-        num_workers=num_workers,
-        storage_options=storage_options(),
-        reorder_files=False,
-        start_method="spawn",
-        verbose=False,
-    )
+    with tempfile.TemporaryDirectory(prefix="litpack-progress-") as progress_dir:
+        done = threading.Event()
+
+        def watch() -> None:
+            while not done.wait(1.0):
+                on_progress(items_packed(progress_dir))  # type: ignore[misc]
+
+        watcher = threading.Thread(target=watch, daemon=True) if on_progress else None
+        if watcher:
+            watcher.start()
+        try:
+            optimize(
+                fn=functools.partial(pack_item, source=source, staging_dir=staging_dir, progress_dir=progress_dir),
+                inputs=list(manifest),
+                output_dir=dataset_uri(dataset_id, version_no),
+                chunk_bytes=CHUNK_BYTES[chunk_bytes],
+                num_workers=num_workers,
+                storage_options=storage_options(),
+                reorder_files=False,
+                start_method="spawn",
+                verbose=False,
+            )
+        finally:
+            done.set()
+            if watcher:
+                watcher.join()
     seconds = round(time.perf_counter() - started, 3)
     return write_version_record(dataset_id, version_no, chunk_bytes, seconds)
 

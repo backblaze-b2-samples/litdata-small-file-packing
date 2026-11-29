@@ -2,9 +2,9 @@
  * Run-form defaults the user chose on the Settings page, kept in this
  * browser's localStorage (the app has no account system).
  *
- * Only values the user actually saved are returned. A field never saved
- * stays unset, so the run form shows the guidance hint instead of silently
- * pre-filling a value nobody picked.
+ * Only values the user actually saved are returned. A field never saved is
+ * left out, and the run form falls back to its guidance value
+ * (`defaultRunForm` in dataset-schema.ts).
  */
 
 import { APP_SLUG } from "@/lib/app-config";

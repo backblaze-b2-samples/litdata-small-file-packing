@@ -6,6 +6,7 @@ claims anything about B2 service limits.
 
 import math
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from app.repo import b2_bulk
@@ -63,14 +64,21 @@ def run_benchmark(
     batch_size: int = 64,
     num_workers: int = 2,
     concurrency: int = 32,
+    on_progress: Callable[[str, float], None] | None = None,
 ) -> dict:
-    """Packed side first (cold cache), then fetch exactly the items it yielded, one GET per file."""
+    """Packed side first (cold cache), then fetch exactly the items it yielded, one GET per file.
+
+    `on_progress(phase, fraction)` reports each phase ("packed", "per_object") from 0 to 1.
+    """
+    report = on_progress or (lambda _phase, _fraction: None)
     cache_dir = cache_dir_for("bench", dataset_id, version_no)
     clear_cache(cache_dir)
     limit = items if items is not None and items < len(manifest) else None
+    expected = limit if limit is not None else len(manifest)
     digest = epoch_digest(
         dataset_id, version_no, cache_dir,
         batch_size=batch_size, num_workers=num_workers, shuffle=False, limit=limit,
+        on_items=lambda n: report("packed", min(1.0, n / max(expected, 1))),
     )
     pairs = digest["pairs"]
     p_requests, p_bytes, chunk_files = packed_requests(cache_dir)
@@ -80,7 +88,10 @@ def run_benchmark(
     keys = [k for idx, _, _ in pairs for k in by_index[idx]["keys"]]
     counter = b2_bulk.RequestCounter()
     started = time.perf_counter()
-    bodies = b2_bulk.get_many(keys, concurrency=concurrency, counter=counter)
+    bodies = b2_bulk.get_many(
+        keys, concurrency=concurrency, counter=counter,
+        on_done=lambda n: report("per_object", n / max(len(keys), 1)),
+    )
     per_seconds = time.perf_counter() - started
     per_object = _side(
         "per_object", len(pairs), sum(len(b) for b in bodies), counter.requests,

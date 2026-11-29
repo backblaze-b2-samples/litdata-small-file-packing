@@ -37,6 +37,7 @@ import {
   type Choice,
 } from "@/lib/form-options";
 import { loadRunDefaults, saveRunDefaults, type RunDefaults } from "@/lib/run-defaults";
+import { ignoreEmptySelect, toSelectValue } from "@/lib/select-value";
 
 type RunField = Exclude<keyof SettingsValues, "theme">;
 
@@ -95,14 +96,15 @@ function RunDefaultField({ control, field: spec }: { control: Control<SettingsVa
       render={({ field }) => (
         <FormItem>
           <FormLabel>{spec.label}</FormLabel>
-          <Select onValueChange={field.onChange} value={field.value}>
+          {/* Same guard as ChoiceField: without it, form.reset after load blanked saved values. */}
+          <Select onValueChange={ignoreEmptySelect(field.onChange)} value={toSelectValue(field.value)}>
             <FormControl>
               <SelectTrigger className="w-72">
                 <SelectValue />
               </SelectTrigger>
             </FormControl>
             <SelectContent>
-              <SelectItem value="none">No default (show guidance)</SelectItem>
+              <SelectItem value="none">No default (use guidance)</SelectItem>
               {spec.choices.map((c) => (
                 <SelectItem key={String(c.value)} value={String(c.value)}>
                   {c.label}
@@ -186,7 +188,7 @@ export function SettingsForm() {
           <CardContent className="p-5 space-y-5">
             <p className="text-sm text-muted-foreground">
               Values you pick here pre-select the train and benchmark form on a dataset page.
-              Leave a field on &quot;No default&quot; to see the guidance hint instead.
+              A field left on &quot;No default&quot; pre-selects its guidance value instead.
             </p>
             {RUN_FIELDS.map((spec) => (
               <RunDefaultField key={spec.name} control={form.control} field={spec} />

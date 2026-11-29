@@ -5,6 +5,7 @@ from app.types.files import (
     FileMetadata,
     FileMetadataDetail,
     FileUrlResponse,
+    FolderList,
 )
 from app.types.health import HealthStatus
 from app.types.stats import DailyUploadCount, UploadStats
@@ -16,6 +17,7 @@ __all__ = [
     "FileMetadata",
     "FileMetadataDetail",
     "FileUrlResponse",
+    "FolderList",
     "HealthStatus",
     "ResponseModel",
     "UploadStats",

@@ -25,8 +25,9 @@ Keep every run's evidence (counts, timings, device, versions, loss, checkpoint, 
 
 ## Flow
 - `POST /runs` writes a skeleton `report.json` (config, host, item and chunk counts) and queues the run.
-- The job fills in device, LitData and PyTorch versions, timings and results, then uploads metrics and the checkpoint with the sample's UA-tagged client.
-- `GET /runs/{id}` merges the report, the live status and a down-sampled loss curve (at most ~500 points).
+- The job writes LitData and PyTorch versions as soon as it starts. A training run then rewrites `report.json` (device, steps, items/s, first and last loss) and `metrics.jsonl` at most once a second while it trains, on a background thread. Every 10 steps the job also mirrors those report fields and the losses in memory (`reports.set_live`), like the job status, so the Steps tile and the loss chart on the run page move with the "step N/M" status line instead of trailing a slow B2 write. The background write never overwrites the newer in-memory status (`set_status(..., mirror=False)`). At the end it fills in timings and results and uploads the checkpoint with the sample's UA-tagged client.
+- `GET /runs/{id}` merges the report, the live status and a down-sampled loss curve (at most ~500 points); while this process runs the training, report and loss come from the in-memory mirror.
+- `GET /runs` reads each run's report and `status.json` concurrently (`reports.read_summaries`); `GET /datasets` does the same per dataset. Reading the statuses one after another took about 6 seconds with 14 datasets or 25 runs.
 
 ## Edge Cases
 - `host` is a hardware description (OS, architecture, CPU count), never the machine's hostname.
@@ -34,12 +35,13 @@ Keep every run's evidence (counts, timings, device, versions, loss, checkpoint, 
 - Delete while running: 409. Delete is scoped to `reports/<run-id>/`.
 
 ## UX States (if applicable)
-- Empty: "No runs yet".
+- Empty: "No runs yet" (on `/runs` it links to the datasets; on a dataset page it points at that page's Run panel).
+- Queued: the run page names how many jobs are ahead in the single job worker and links the running job; the run turns `running` the moment the worker picks it up.
 - Loading: skeleton; active runs poll every 2 s.
 - Error: inline `ErrorState`.
 
 ## Verification
-- Test files: `services/api/tests/test_datasets_api.py::test_runs_need_a_ready_version_and_report_lifecycle`; live steps 5 to 7
+- Test files: `services/api/tests/test_datasets_api.py::test_runs_need_a_ready_version_and_report_lifecycle`, `services/api/tests/test_run_progress.py`, `services/api/tests/test_job_queue.py`; live steps 5 to 7
 - Required cases: run refused on a version that is not ready, report readable before it finishes, delete refused while running
 - Focused verify command: `cd services/api && .venv/bin/python -m pytest tests/test_datasets_api.py -k runs`
 - Default pre-PR verify command: `pnpm verify`

@@ -18,7 +18,7 @@ from functools import lru_cache
 from app.config import settings
 from app.repo import b2_bulk
 from app.repo.litdata_storage import key_prefix, version_prefix
-from app.types.datasets import JobState, JobStatus
+from app.types.datasets import JobRef, JobState, JobStatus
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,48}[a-z0-9]$")
@@ -130,22 +130,73 @@ _live_status: dict[str, JobStatus] = {}
 
 
 def set_status(
-    prefix: str, state: JobState, step: str, progress: float = 0.0, message: str | None = None
+    prefix: str, state: JobState, step: str, progress: float = 0.0, message: str | None = None,
+    *, persist: bool = True, mirror: bool = True,
 ) -> JobStatus:
+    """Record a job's status in memory (what the polling UI reads) and, by default, in B2.
+
+    `persist=False` skips the B2 write, for progress ticks inside a timed loop.
+    `mirror=False` skips the memory copy, for a background write of an older
+    snapshot that must not rewind the newer status already in memory.
+    """
     status = JobStatus(
         state=state, step=step, progress=max(0.0, min(progress, 1.0)), message=message, updated_at=now()
     )
-    with _status_lock:
-        _live_status[prefix] = status
-    b2_bulk.put_json(prefix + "status.json", status.model_dump(mode="json"))
+    if mirror:
+        with _status_lock:
+            _live_status[prefix] = status
+    if persist:
+        b2_bulk.put_json(prefix + "status.json", status.model_dump(mode="json"))
     return status
+
+
+# The single job worker's queue (jobs.submit fills it): prefixes waiting, in
+# order, and the job running now. Read-time only; never persisted.
+_pending: list[tuple[str, JobRef]] = []
+_running: JobRef | None = None
+
+
+def job_queued(prefix: str, ref: JobRef) -> None:
+    with _status_lock:
+        _pending.append((prefix, ref))
+
+
+def job_started(prefix: str | None) -> None:
+    """The worker picked up `prefix`'s job: it leaves the queue and shows as running at once."""
+    global _running
+    with _status_lock:
+        entry = next((e for e in _pending if e[0] == prefix), None)
+        if entry is not None:
+            _pending.remove(entry)
+        _running = entry[1] if entry else None
+    if entry is not None:
+        set_status(prefix, "running", "starting", 0.0)
+
+
+def job_finished() -> None:
+    global _running
+    with _status_lock:
+        _running = None
+
+
+def _with_queue(prefix: str, status: JobStatus) -> JobStatus:
+    if status.state != "queued":
+        return status
+    with _status_lock:
+        ahead = next((i for i, (p, _) in enumerate(_pending) if p == prefix), None)
+        if ahead is None:
+            return status
+        running = _running
+        return status.model_copy(
+            update={"queue_position": ahead + (1 if running else 0), "waiting_behind": running}
+        )
 
 
 def get_status(prefix: str) -> JobStatus:
     with _status_lock:
         live = _live_status.get(prefix)
     if live is not None:
-        return live
+        return _with_queue(prefix, live)
     data = b2_bulk.get_json(prefix + "status.json")
     if isinstance(data, dict):
         return JobStatus.model_validate(data)

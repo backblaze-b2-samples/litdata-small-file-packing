@@ -28,10 +28,10 @@ Let a user pick the theme and save run-form defaults (batch size, workers, steps
 - Run defaults in `localStorage`; nothing is sent to the API
 
 ## Flow
-- The form hydrates from `next-themes` and `loadRunDefaults()` after mount
+- The form hydrates from `next-themes` and `loadRunDefaults()` after mount. Its selects ignore the empty `onValueChange("")` Radix fires while `form.reset` changes their value (`lib/select-value.ts`, shared with `ChoiceField`); passing it through blanked the saved values after a reload
 - Saving applies the theme and writes the run defaults; a toast confirms, or warns when the browser blocked storage
 - "Clear run defaults" resets every run field to "No default" (theme unchanged)
-- On a dataset page, the run panel pre-selects saved fields and leaves the rest empty with their "Guidance: ..." hint
+- On a dataset page, the run panel pre-selects saved fields and the guidance value for the rest, so "Start run" works untouched
 
 ## Edge Cases
 - Storage blocked (private mode, quota): warning toast, theme still applied
@@ -41,7 +41,7 @@ Let a user pick the theme and save run-form defaults (batch size, workers, steps
 - Loaded: two cards (Appearance, Run-form defaults) and the action bar
 
 ## Verification
-- Test files: `apps/web/src/lib/run-defaults.test.ts`, `apps/web/src/lib/settings-schema.test.ts`, `apps/web/src/lib/theme-preference.test.ts`
+- Test files: `apps/web/src/lib/run-defaults.test.ts`, `apps/web/src/lib/select-value.test.ts`, `apps/web/src/lib/dataset-schema.test.ts`, `apps/web/src/lib/settings-schema.test.ts`, `apps/web/src/lib/theme-preference.test.ts`
 - Required cases: nothing saved, round trip, invalid stored values, schema rejects values the API refuses
 - Focused verify command: `pnpm test:web`
 - Default pre-PR verify command: `pnpm verify`

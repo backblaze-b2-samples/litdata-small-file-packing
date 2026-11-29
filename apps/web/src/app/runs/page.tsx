@@ -3,6 +3,7 @@
 import { Card, CardContent } from "@/components/ui/card";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
+import { LoadingNotice } from "@/components/common/loading-notice";
 import { RunsTable } from "@/components/runs/runs-table";
 import { useRuns } from "@/lib/queries";
 
@@ -22,7 +23,8 @@ export default function RunsPage() {
           {error ? (
             <ErrorState error={error} onRetry={() => refetch()} />
           ) : isLoading ? (
-            <div className="p-5 space-y-2">
+            <div className="p-5 space-y-2" aria-busy="true">
+              <LoadingNotice subject="runs" bucketListing={false} />
               {[0, 1, 2].map((i) => (
                 <Skeleton key={i} className="h-8 w-full" />
               ))}

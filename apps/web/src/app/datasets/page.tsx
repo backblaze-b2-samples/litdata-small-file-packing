@@ -7,6 +7,7 @@ import { Card, CardContent } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
+import { LoadingNotice } from "@/components/common/loading-notice";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { JobStatusBadge } from "@/components/common/job-status-badge";
 import { CreateDatasetDialog } from "@/components/datasets/create-dataset-dialog";
@@ -33,7 +34,8 @@ export default function DatasetsPage() {
           {error ? (
             <ErrorState error={error} onRetry={() => refetch()} />
           ) : isLoading ? (
-            <div className="p-5 space-y-2">
+            <div className="p-5 space-y-2" aria-busy="true">
+              <LoadingNotice subject="datasets" bucketListing={false} />
               {[0, 1, 2].map((i) => <Skeleton key={i} className="h-8 w-full" />)}
             </div>
           ) : items.length === 0 ? (

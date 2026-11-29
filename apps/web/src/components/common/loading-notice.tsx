@@ -12,6 +12,8 @@ interface LoadingNoticeProps {
   /** What is loading, lowercase, used mid-sentence ("files", "bucket stats"). */
   subject: string;
   className?: string;
+  /** False when the wait is not a full bucket listing, so the listing hint stays off. */
+  bucketListing?: boolean;
 }
 
 /**
@@ -21,7 +23,7 @@ interface LoadingNoticeProps {
  * Mount it only while the wait is actually happening: the elapsed clock starts
  * when the component mounts.
  */
-export function LoadingNotice({ subject, className }: LoadingNoticeProps) {
+export function LoadingNotice({ subject, className, bucketListing = true }: LoadingNoticeProps) {
   const [elapsedMs, setElapsedMs] = useState(0);
 
   useEffect(() => {
@@ -33,7 +35,7 @@ export function LoadingNotice({ subject, className }: LoadingNoticeProps) {
     return () => clearInterval(timer);
   }, []);
 
-  const { message, hint } = loadingCopy(elapsedMs, subject);
+  const { message, hint } = loadingCopy(elapsedMs, subject, { bucketListing });
 
   return (
     <div

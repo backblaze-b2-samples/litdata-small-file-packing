@@ -4,18 +4,29 @@ import Link from "next/link";
 import { Activity } from "lucide-react";
 import type { RunSummary } from "@litdata-small-file-packing/shared";
 
+import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { JobStatusBadge, formatRate } from "@/components/common/job-status-badge";
+import { runsEmptyCopy } from "@/lib/job-queue";
 import { formatDate } from "@/lib/utils";
 
 export function RunsTable({ runs, showDataset = true }: { runs: RunSummary[]; showDataset?: boolean }) {
   if (runs.length === 0) {
+    // Only the dataset page hides the dataset column, and its Run panel sits beside this table.
+    const empty = runsEmptyCopy(!showDataset);
     return (
       <EmptyState
         icon={Activity}
         title="No runs yet"
-        description="Start a train or benchmark run from a dataset page."
+        description={empty.description}
+        action={
+          empty.action && (
+            <Button asChild size="sm" variant="outline" className="h-8">
+              <Link href={empty.action.href}>{empty.action.label}</Link>
+            </Button>
+          )
+        }
       />
     );
   }

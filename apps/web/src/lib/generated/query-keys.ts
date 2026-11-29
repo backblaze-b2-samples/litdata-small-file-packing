@@ -33,6 +33,7 @@ export const qk = {
   preview: (key: string) => [...qk.all, "preview", key] as const,
   stats: () => [...qk.all, "stats"] as const,
   uploadActivity: (days?: number) => [...qk.all, "stats", "activity", days ?? 7] as const,
+  folders: (prefix?: string) => [...qk.all, "folders", prefix ?? ""] as const,
   health: () => [...qk.all, "health"] as const,
   runs: (dataset_id?: string) => [...qk.all, "runs", dataset_id] as const,
   run: (run_id: string) => [...qk.all, "runs", "detail", run_id] as const,

@@ -28,6 +28,7 @@ import {
   getDownloadUrl,
   getFileDetail,
   getFiles,
+  getFolders,
   getFileStats,
   getHealth,
   getPreviewUrl,
@@ -38,6 +39,7 @@ import type {
   DatasetCreate,
   DatasetUpdate,
   FileMetadata,
+  FolderList,
   FileMetadataDetail,
   FileUrlResponse,
   JobStatus,
@@ -77,6 +79,14 @@ export function useFiles(prefix = "", limit = 100, { enabled = true }: QueryGate
     queryKey: qk.files(prefix, limit),
     queryFn: () => getFiles(prefix, limit),
     enabled,
+  });
+}
+
+/** One folder level under `prefix` (File Browser navigation). */
+export function useFolders(prefix = "") {
+  return useQuery<FolderList, ApiError>({
+    queryKey: qk.folders(prefix),
+    queryFn: () => getFolders(prefix),
   });
 }
 

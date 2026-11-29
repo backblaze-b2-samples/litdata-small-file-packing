@@ -18,6 +18,14 @@ LABELS: tuple[str, ...] = ("clear", "obstacle_left", "obstacle_ahead", "obstacle
 JobState = Literal["queued", "running", "succeeded", "failed"]
 
 
+class JobRef(ResponseModel):
+    """A job in the single worker's queue, named for the UI (links to /datasets/<id> or /runs/<id>)."""
+
+    kind: Literal["dataset", "run"]
+    id: str
+    label: str = Field(description="e.g. 'train run on fleet v1' or 'pack fleet v2'.")
+
+
 class JobStatus(ResponseModel):
     """Progress of the background job that last touched a dataset or run."""
 
@@ -26,6 +34,10 @@ class JobStatus(ResponseModel):
     progress: float = Field(ge=0.0, le=1.0, description="0..1 fraction of the current job.")
     message: str | None = None
     updated_at: datetime
+    queue_position: int | None = Field(
+        default=None, description="Queued jobs only: jobs ahead of this one in the single worker (running one included)."
+    )
+    waiting_behind: JobRef | None = Field(default=None, description="Queued jobs only: the job the worker is running now.")
 
 
 class DatasetCreate(BaseModel):

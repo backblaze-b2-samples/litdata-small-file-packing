@@ -20,7 +20,7 @@ from app.repo.litdata_storage import cache_root, dataset_uri
 from app.service import records
 from app.service.packing import optimize_version
 from app.service.sensors import EXTENSIONS, generate_item, item_sha256, item_stem
-from app.types.datasets import LABELS
+from app.types.datasets import LABELS, JobRef
 
 logger = logging.getLogger(__name__)
 
@@ -28,8 +28,11 @@ _executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="litpack-job")
 _CONTENT_TYPES = {"png": "image/png", "npy": "application/octet-stream", "json": "application/json"}
 
 
-def submit(fn: Callable, *args) -> None:
-    _executor.submit(_guarded, fn, *args)
+def submit(fn: Callable, *args, prefix: str | None = None, ref: JobRef | None = None) -> None:
+    """Queue `fn(*args)`. With `prefix` and `ref`, a queued status reports what it waits behind."""
+    if prefix and ref:
+        records.job_queued(prefix, ref)
+    _executor.submit(_guarded, fn, prefix, *args)
 
 
 def drain() -> None:
@@ -37,23 +40,36 @@ def drain() -> None:
     _executor.submit(lambda: None).result()
 
 
-def _guarded(fn: Callable, *args) -> None:
+def _guarded(fn: Callable, prefix: str | None, *args) -> None:
     try:
+        records.job_started(prefix)
         fn(*args)
     except Exception:  # surfaced through status.json by each job's own handler
         logger.exception("Job %s failed", fn.__name__)
+    finally:
+        records.job_finished()
+
+
+PERSIST_SECONDS = 5.0
 
 
 class _Throttle:
-    """Write status at most once a second while a loop reports progress."""
+    """Progress from a loop: the in-memory status (what the UI polls) on every
+    call, the durable `status.json` in B2 at most every PERSIST_SECONDS, so a
+    B2 round trip never lands on each item of the loop."""
 
     def __init__(self, prefix: str, step: str):
         self.prefix, self.step, self.last = prefix, step, 0.0
 
-    def __call__(self, fraction: float) -> None:
-        if time.monotonic() - self.last >= 1.0:
+    def __call__(self, fraction: float, step: str | None = None) -> None:
+        persist = time.monotonic() - self.last >= PERSIST_SECONDS
+        if persist:
             self.last = time.monotonic()
-            records.set_status(self.prefix, "running", self.step, fraction)
+        records.set_status(self.prefix, "running", step or self.step, fraction, persist=persist)
+
+
+def _of(done: int, total: int, unit: str) -> str:
+    return f"{done:,} of {total:,} {unit}"
 
 
 # --- dataset creation ------------------------------------------------------
@@ -61,7 +77,7 @@ class _Throttle:
 def generate_synthetic(record: dict, staging: Path) -> list[dict]:
     """Write the raw files to local staging and upload them to `raw/`; return the manifest."""
     did, n = record["dataset_id"], record["item_count"]
-    status = _Throttle(records.dataset_prefix(did), "generating and uploading raw files")
+    status = _Throttle(records.dataset_prefix(did), "generating raw files")
     manifest: list[dict] = []
     for i in range(n):
         stem = item_stem(records.raw_root(), did, i, n, record["robots"], record["sessions_per_robot"])
@@ -72,15 +88,17 @@ def generate_synthetic(record: dict, staging: Path) -> list[dict]:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(body)
         manifest.append({"index": i, "keys": keys, "label": item.label, "sha256": item.sha256})
-        if i % 500 == 0:
-            status(0.15 * i / n)
+        status(0.15 * (i + 1) / n, f"generating raw files: {_of(i + 1, n, 'items')}")
 
     def uploads():
         for entry in manifest:
             for key in entry["keys"]:
                 yield key, (staging / key).read_bytes(), _CONTENT_TYPES[key.rsplit(".", 1)[1]]
 
-    b2_bulk.put_many(uploads(), concurrency=32, on_done=lambda done: status(0.15 + 0.45 * done / (3 * n)))
+    b2_bulk.put_many(
+        uploads(), concurrency=32,
+        on_done=lambda done: status(0.15 + 0.45 * done / (3 * n), f"uploading raw files to B2: {_of(done, 3 * n, 'files')}"),
+    )
     return manifest
 
 
@@ -121,6 +139,7 @@ def create_dataset_job(record: dict, chunk_bytes: str, workers: int) -> None:
     prefix = records.dataset_prefix(did)
     staging = cache_root() / "staging" / did
     try:
+        _set_version(did, {**queued_version(did, 1, chunk_bytes), "status": "running"})
         if record["source"] == "synthetic":
             manifest = generate_synthetic(record, staging)
         else:
@@ -136,15 +155,43 @@ def create_dataset_job(record: dict, chunk_bytes: str, workers: int) -> None:
         shutil.rmtree(staging, ignore_errors=True)
 
 
+def stage_raw_files(manifest: list[dict], staging: Path, status: Callable[[float], None]) -> None:
+    """Download every raw file to local staging with concurrent GETs, 500 items at a time.
+
+    Packing straight from B2 fetches one item per LitData worker call, serially;
+    with 1 optimize worker that took minutes per thousand items. Staging first
+    keeps a re-pack as fast as packing v1 from the generator's own staging.
+    """
+    files = sum(len(entry["keys"]) for entry in manifest)
+    fetched = 0
+    for start in range(0, len(manifest), 500):
+        keys = [k for entry in manifest[start : start + 500] for k in entry["keys"]]
+        base = fetched
+        bodies = b2_bulk.get_many(keys, concurrency=32, on_done=lambda n, b=base: status((b + n) / files))
+        for key, body in zip(keys, bodies, strict=True):
+            path = staging / key
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(body)
+        fetched += len(keys)
+
+
 def new_version_job(dataset_id: str, version_no: int, chunk_bytes: str, workers: int) -> None:
     prefix = records.dataset_prefix(dataset_id)
+    staging = cache_root() / "staging" / f"{dataset_id}-v{version_no}"
     try:
         manifest = list(records.read_manifest(dataset_id))
-        _pack(dataset_id, version_no, manifest, chunk_bytes, workers, source="b2", staging=None)
+        _set_version(dataset_id, {**queued_version(dataset_id, version_no, chunk_bytes), "status": "running"})
+        step = f"v{version_no}: downloading raw files from B2"
+        status = _Throttle(prefix, step)
+        status(0.0)
+        stage_raw_files(manifest, staging, lambda f: status(0.6 * f, f"{step}: {_of(round(f * len(manifest)), len(manifest), 'items')}"))
+        _pack(dataset_id, version_no, manifest, chunk_bytes, workers, source="local", staging=staging)
     except Exception as e:
         records.set_status(prefix, "failed", f"v{version_no} failed", 1.0, str(e)[:500])
         _set_version(dataset_id, {**queued_version(dataset_id, version_no, chunk_bytes), "status": "failed"})
         raise
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
 
 
 def queued_version(dataset_id: str, version_no: int, chunk_bytes: str) -> dict:
@@ -155,12 +202,18 @@ def queued_version(dataset_id: str, version_no: int, chunk_bytes: str) -> dict:
 
 
 def _pack(did: str, version_no: int, manifest: list[dict], chunk_bytes: str, workers: int, *, source: str, staging: Path | None) -> None:
-    prefix = records.dataset_prefix(did)
-    _set_version(did, {**queued_version(did, version_no, chunk_bytes), "status": "running"})
-    records.set_status(prefix, "running", f"packing v{version_no} with LitData optimize", 0.6)
+    prefix, step, total = records.dataset_prefix(did), f"packing v{version_no} with LitData optimize", len(manifest)
+    records.set_status(prefix, "running", step, 0.6)
+
+    def on_progress(done: int) -> None:
+        fraction = 0.6 + 0.35 * done / max(total, 1)
+        # Once every item is packed, optimize still uploads its last chunk and merges index.json.
+        text = f"all {total:,} items packed, writing the last chunk and index" if done >= total else _of(done, total, "items")
+        records.set_status(prefix, "running", f"{step}: {text}", fraction, persist=False)
+
     info = optimize_version(
-        did, version_no, manifest, source=source,
-        staging_dir=str(staging) if staging else None, chunk_bytes=chunk_bytes, num_workers=workers,
+        did, version_no, manifest, source=source, staging_dir=str(staging) if staging else None,
+        chunk_bytes=chunk_bytes, num_workers=workers, on_progress=on_progress,
     )
     _set_version(did, info)
     b2_bulk.invalidate_listing()

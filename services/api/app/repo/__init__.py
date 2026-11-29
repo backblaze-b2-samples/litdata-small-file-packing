@@ -1,3 +1,4 @@
+from app.repo.b2_bulk import list_folders
 from app.repo.b2_client import (
     check_connectivity,
     delete_file,
@@ -20,5 +21,6 @@ __all__ = [
     "get_upload_stats",
     "increment_download_count",
     "list_files",
+    "list_folders",
     "prewarm_listing",
 ]

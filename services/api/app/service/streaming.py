@@ -9,6 +9,7 @@ import shutil
 import threading
 import time
 from collections import OrderedDict
+from collections.abc import Callable
 from pathlib import Path
 
 from litdata import StreamingDataLoader, StreamingDataset
@@ -84,14 +85,20 @@ def epoch_digest(
     num_workers: int = 2,
     shuffle: bool = True,
     limit: int | None = None,
+    on_items: Callable[[int], None] | None = None,
 ) -> dict:
-    """Stream one epoch (or the first `limit` items) and return per-item (index, sha256, ok)."""
+    """Stream one epoch (or the first `limit` items) and return per-item (index, sha256, ok).
+
+    `on_items(n)` is called after each batch with the number of items read so far.
+    """
     ds = open_dataset(dataset_id, version_no, cache_dir, shuffle=shuffle)
     pairs: list[tuple[int, str, bool]] = []
     started = time.perf_counter()
     for batch in make_loader(ds, batch_size, num_workers):
         for idx, digest, ok in zip(batch["index"].tolist(), batch["sha256"], batch["checksum_ok"].tolist(), strict=True):
             pairs.append((int(idx), str(digest), bool(ok)))
+        if on_items is not None:
+            on_items(len(pairs))
         if limit is not None and len(pairs) >= limit:
             break
     seconds = time.perf_counter() - started

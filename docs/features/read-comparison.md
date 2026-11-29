@@ -33,11 +33,12 @@ Measure, on the same items, one cold packed epoch against one GET per raw file, 
 - The numbers are "measured on this run" on this host and network. Nothing in the UI or docs states B2 service limits.
 
 ## UX States (if applicable)
-- Loading: run page polls with "cold packed epoch, then one GET per raw file".
+- Loading: run page polls a status that advances through "cold packed epoch through LitData: N%" (progress 20% to 60%) and "one GET per raw file: N%" (60% to 95%).
+- Device: the benchmark runs no model, so it reads on the CPU; the run panel says so on the Benchmark tab and the report records `cpu`.
 - Error: failed status with the message.
 
 ## Verification
-- Test files: `services/api/tests/test_datasets_api.py::test_packed_request_accounting`; live step 7 (2,000 items)
+- Test files: `services/api/tests/test_datasets_api.py::test_packed_request_accounting`, `services/api/tests/test_run_progress.py`; live step 7 (2,000 items)
 - Required cases: request accounting for small and multipart chunks, both sides read the same item count
 - Focused verify command: `cd services/api && .venv/bin/python -m pytest tests/test_datasets_api.py -k accounting`
 - Default pre-PR verify command: `pnpm verify`

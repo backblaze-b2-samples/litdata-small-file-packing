@@ -2,6 +2,8 @@
 
 import logging
 import shutil
+import time
+from concurrent.futures import Future, ThreadPoolExecutor
 from importlib.metadata import version
 
 from app.repo import b2_bulk
@@ -14,7 +16,7 @@ from app.service.datasets import (
     DatasetNotFoundError,
     require_record,
 )
-from app.types.datasets import DeleteResult
+from app.types.datasets import DeleteResult, JobRef
 from app.types.runs import PresignedUrl, RunCreate, RunList, RunReport, RunSummary
 
 logger = logging.getLogger(__name__)
@@ -46,8 +48,10 @@ def create_run(req: RunCreate) -> RunSummary:
         "chunk_count": ver.get("chunk_count"),
     }
     reports.write_report(run_id, report)
-    records.set_status(records.report_prefix(run_id), "queued", "waiting for the job worker", 0.0)
-    jobs.submit(run_job, report)
+    prefix = records.report_prefix(run_id)
+    records.set_status(prefix, "queued", "waiting for the job worker", 0.0)
+    ref = JobRef(kind="run", id=run_id, label=f"{req.kind} run on {req.dataset_id} v{req.version}")
+    jobs.submit(run_job, report, prefix=prefix, ref=ref)
     return reports.to_summary(report)
 
 
@@ -60,6 +64,7 @@ def run_job(report: dict) -> None:
     try:
         records.set_status(prefix, "running", f"{report['kind']} on {did} v{ver}", 0.05)
         report.update(litdata_version=litdata_version(), torch_version=version("torch"))
+        reports.write_report(run_id, report)  # the run page shows versions while it runs
         if report["kind"] == "train":
             _train(report, manifest, prefix)
         else:
@@ -72,6 +77,7 @@ def run_job(report: dict) -> None:
         records.set_status(prefix, "failed", "run failed", 1.0, str(e)[:500])
         raise
     finally:
+        reports.clear_live(run_id)  # the final report and metrics are in B2 now
         b2_bulk.invalidate_listing()
 
 
@@ -80,16 +86,18 @@ def _train(report: dict, manifest, prefix: str) -> None:
 
     cfg = report["config"]
     workdir = cache_root() / "runs" / report["run_id"]
-    result = train(
-        report["dataset_id"], report["version"],
-        cache_dir=cache_root() / "train" / report["dataset_id"] / f"v{report['version']}",
-        workdir=workdir, manifest=manifest,
-        batch_size=cfg["batch_size"], num_workers=cfg["num_workers"],
-        max_steps=cfg["max_steps"], full_epoch=cfg["full_epoch"],
-        on_step=lambda step, total, loss: records.set_status(
-            prefix, "running", f"step {step}/{total}, loss {loss:.3f}", min(0.95, step / max(total, 1))
-        ),
-    )
+    live = _LiveTrainWriter(report, prefix)
+    try:
+        result = train(
+            report["dataset_id"], report["version"],
+            cache_dir=cache_root() / "train" / report["dataset_id"] / f"v{report['version']}",
+            workdir=workdir, manifest=manifest,
+            batch_size=cfg["batch_size"], num_workers=cfg["num_workers"],
+            max_steps=cfg["max_steps"], full_epoch=cfg["full_epoch"],
+            on_step=live,
+        )
+    finally:
+        live.close()
     losses = result["losses"]
     report.update(
         device=result["device"], steps=result["steps"],
@@ -106,16 +114,88 @@ def _train(report: dict, manifest, prefix: str) -> None:
     shutil.rmtree(workdir, ignore_errors=True)
 
 
+LIVE_WRITE_SECONDS = 1.0
+# Status bands per benchmark phase: (start, width, label).
+BENCH_PHASES = {
+    "packed": (0.2, 0.4, "cold packed epoch through LitData"),
+    "per_object": (0.6, 0.35, "one GET per raw file"),
+}
+
+
+class _LiveTrainWriter:
+    """on_step for training: the run page sees status, partial stats and the loss while it trains.
+
+    The in-memory status, report fields and losses (`reports.set_live`) update
+    on every call, so the Steps tile and loss chart match the status line. The B2 writes (report.json,
+    metrics.jsonl, status.json) run on one background thread, at most once a
+    second and only when the previous write finished, so B2 latency never
+    lands inside the measured training loop. `close()` waits for the last
+    write, so it can never overwrite the final report.
+    """
+
+    def __init__(self, report: dict, prefix: str):
+        self.report, self.prefix = report, prefix
+        self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="run-live")
+        self.pending: Future | None = None
+        self.last = 0.0
+
+    def __call__(self, snap: dict) -> None:
+        losses, step, total = snap["losses"], snap["step"], snap["total"]
+        args = (self.prefix, "running", f"step {step}/{total}, loss {losses[-1][1]:.3f}", min(0.95, step / max(total, 1)))
+        records.set_status(*args, persist=False)
+        self.report.update(
+            device=snap["device"], steps=step, items_per_second=round(snap["items_per_second"], 2),
+            loss_first=losses[0][1], loss_last=losses[-1][1],
+        )
+        reports.set_live(self.report["run_id"], self.report, losses)
+        busy = self.pending is not None and not self.pending.done()
+        if busy or time.monotonic() - self.last < LIVE_WRITE_SECONDS:
+            return
+        self.last = time.monotonic()
+        self.pending = self.pool.submit(self._write, dict(self.report), list(losses), args)
+
+    @staticmethod
+    def _write(report: dict, losses: list[tuple[int, float]], status_args: tuple) -> None:
+        try:
+            reports.write_metrics(report["run_id"], losses)
+            reports.write_report(report["run_id"], report)
+            records.set_status(*status_args, mirror=False)
+        except Exception:  # a missed live update is harmless; the final report still lands
+            logger.warning("Live update for run %s failed", report["run_id"], exc_info=True)
+
+    def close(self) -> None:
+        self.pool.shutdown(wait=True)
+
+
+def _bench_progress(prefix: str):
+    """on_progress for the benchmark: map each phase onto its status band, every 2 points.
+
+    These ticks fire inside the timed read loops, so they update only the
+    in-memory status the run page polls; a B2 write there would add its own
+    latency to the measured read time.
+    """
+    last = [0.0]
+
+    def write(phase: str, fraction: float) -> None:
+        start, width, label = BENCH_PHASES[phase]
+        value = start + width * fraction
+        if value - last[0] >= 0.02 or fraction >= 1.0:
+            last[0] = value
+            records.set_status(prefix, "running", f"{label}: {round(fraction * 100)}%", value, persist=False)
+
+    return write
+
+
 def _benchmark(report: dict, manifest, prefix: str) -> None:
     from app.service.benchmark import run_benchmark
 
     cfg = report["config"]
-    records.set_status(prefix, "running", "cold packed epoch, then one GET per raw file", 0.2)
+    records.set_status(prefix, "running", f"{BENCH_PHASES['packed'][2]}: 0%", 0.2)
     items = None if cfg["benchmark_items"] == "all" else int(cfg["benchmark_items"])
     result = run_benchmark(
         report["dataset_id"], report["version"], manifest, items=items,
         batch_size=cfg["batch_size"], num_workers=cfg["num_workers"],
-        concurrency=cfg["per_object_concurrency"],
+        concurrency=cfg["per_object_concurrency"], on_progress=_bench_progress(prefix),
     )
     packed, per_object = result["packed"], result["per_object"]
     report.update(
@@ -127,10 +207,10 @@ def _benchmark(report: dict, manifest, prefix: str) -> None:
 
 
 def list_runs(dataset_id: str | None = None) -> RunList:
-    found = reports.read_reports(reports.list_run_ids())
+    found = reports.read_summaries(reports.list_run_ids())
     if dataset_id:
-        found = [r for r in found if r.get("dataset_id") == dataset_id]
-    return RunList(items=[reports.to_summary(r) for r in found])
+        found = [r for r in found if r.dataset_id == dataset_id]
+    return RunList(items=found)
 
 
 def _require_report(run_id: str) -> dict:

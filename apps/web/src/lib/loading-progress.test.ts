@@ -46,4 +46,12 @@ describe("loadingCopy", () => {
     expect(hint).toMatch(/20 seconds/);
     expect(hint).toMatch(/cached/i);
   });
+
+  it("keeps the bucket-listing explanation off waits that are not a bucket listing", () => {
+    for (const elapsed of [SLOW_LOAD_MS, VERY_SLOW_LOAD_MS]) {
+      const { message, hint } = loadingCopy(elapsed, "datasets", { bucketListing: false });
+      expect(message).toBe("Still loading datasets…");
+      expect(hint).toBeNull();
+    }
+  });
 });

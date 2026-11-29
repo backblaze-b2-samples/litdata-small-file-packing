@@ -1,31 +1,32 @@
 import { describe, expect, it } from "vitest";
 
 import {
-  EMPTY_DATASET_FORM,
+  DEFAULT_DATASET_FORM,
+  DEFAULT_VERSION_FORM,
   datasetCreateSchema,
+  defaultRunForm,
   runCreateSchema,
+  versionCreateSchema,
   toDatasetCreate,
   toRunCreate,
   type DatasetCreateValues,
 } from "./dataset-schema";
 
-const filled: DatasetCreateValues = {
-  ...EMPTY_DATASET_FORM,
-  name: "Warehouse Fleet A",
-  item_count: "2000",
-  robots: "2",
-  sessions_per_robot: "2",
-  seed: "7",
-  chunk_bytes: "16MB",
-  optimize_workers: "2",
-};
+const filled: DatasetCreateValues = { ...DEFAULT_DATASET_FORM, name: "Warehouse Fleet A" };
 
 describe("datasetCreateSchema", () => {
-  it("does not accept the empty form: every finite field must be picked", () => {
-    const result = datasetCreateSchema.safeParse(EMPTY_DATASET_FORM);
+  it("pre-selects the guidance values, so only the name is left to fill", () => {
+    expect(DEFAULT_DATASET_FORM).toMatchObject({
+      name: "", item_count: "2000", robots: "2", sessions_per_robot: "2", seed: "7", chunk_bytes: "16MB", optimize_workers: "2",
+    });
+    const result = datasetCreateSchema.safeParse(DEFAULT_DATASET_FORM);
     expect(result.success).toBe(false);
-    const fields = result.error?.issues.map((i) => i.path[0]);
-    expect(fields).toEqual(expect.arrayContaining(["name", "item_count", "chunk_bytes", "seed"]));
+    expect(new Set(result.error?.issues.map((i) => i.path[0]))).toEqual(new Set(["name"]));
+  });
+
+  it("still rejects a finite field that was cleared", () => {
+    const result = datasetCreateSchema.safeParse({ ...filled, chunk_bytes: "" });
+    expect(result.error?.issues.map((i) => i.path[0])).toEqual(["chunk_bytes"]);
   });
 
   it("converts a filled form to the API body", () => {
@@ -38,6 +39,26 @@ describe("datasetCreateSchema", () => {
     expect(
       datasetCreateSchema.safeParse({ ...filled, source: "b2", raw_prefix: "litdata/raw/fleet-r01/" }).success
     ).toBe(true);
+  });
+});
+
+describe("default form values", () => {
+  it("the New version dialog starts on the guidance values and submits as-is", () => {
+    expect(DEFAULT_VERSION_FORM).toEqual({ chunk_bytes: "16MB", optimize_workers: "2" });
+    expect(versionCreateSchema.safeParse(DEFAULT_VERSION_FORM).success).toBe(true);
+  });
+
+  it("the run form uses guidance when nothing is saved and submits untouched for both kinds", () => {
+    const v = defaultRunForm({});
+    expect(v).toMatchObject({ kind: "train", batch_size: "64", num_workers: "2", max_steps: "200", per_object_concurrency: "32", benchmark_items: "2000" });
+    expect(runCreateSchema.safeParse(v).success).toBe(true);
+    expect(runCreateSchema.safeParse({ ...v, kind: "benchmark" }).success).toBe(true);
+  });
+
+  it("the run form prefers Settings defaults, including 0 workers", () => {
+    const v = defaultRunForm({ batch_size: 128, num_workers: 0, max_steps: 1000, per_object_concurrency: 8, benchmark_items: "all" });
+    expect(v).toMatchObject({ batch_size: "128", num_workers: "0", max_steps: "1000", per_object_concurrency: "8", benchmark_items: "all" });
+    expect(toRunCreate("fleet", 1, v)).toMatchObject({ batch_size: 128, num_workers: 0, max_steps: 1000 });
   });
 });
 

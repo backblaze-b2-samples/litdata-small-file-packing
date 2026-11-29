@@ -3,8 +3,8 @@
  * `Literal[...]` fields on the API's request models (DatasetCreate,
  * VersionCreate, RunCreate), which reject anything else with a 422.
  *
- * `guidance` is the safe starting value. Forms show it as a hint (placeholder
- * or description), never as an autofilled value.
+ * `guidance` is the safe starting value. Forms pre-select it (unless a
+ * Settings default overrides it) so the primary button works untouched.
  */
 
 export interface Choice<T extends string | number> {

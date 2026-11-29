@@ -17,41 +17,32 @@ import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ChoiceField } from "@/components/datasets/choice-field";
 import { BATCH_SIZES, BENCHMARK_ITEMS, CONCURRENCY, GUIDANCE, MAX_STEPS, NUM_WORKERS, labelOf } from "@/lib/form-options";
-import { runCreateSchema, toRunCreate, type RunCreateValues } from "@/lib/dataset-schema";
+import { defaultRunForm, runCreateSchema, toRunCreate, type RunCreateValues } from "@/lib/dataset-schema";
 import { loadRunDefaults } from "@/lib/run-defaults";
 import { useCreateRun, useRunDevice } from "@/lib/queries";
 
-const EMPTY: RunCreateValues = {
-  kind: "train",
-  batch_size: "",
-  num_workers: "",
-  max_steps: "",
-  full_epoch: false,
-  per_object_concurrency: "",
-  benchmark_items: "",
-};
+export type RunKindRequest = { kind: "train" | "benchmark"; at: number };
 
-export function RunPanel({ dataset, version, lastDevice }: { dataset: Dataset; version: number | undefined; lastDevice: string | null }) {
+export function RunPanel({ dataset, version, lastDevice, request }: {
+  dataset: Dataset; version: number | undefined; lastDevice: string | null; request?: RunKindRequest | null;
+}) {
   const router = useRouter();
   const create = useCreateRun();
-  const form = useForm<RunCreateValues>({ resolver: zodResolver(runCreateSchema), defaultValues: EMPTY });
+  const form = useForm<RunCreateValues>({ resolver: zodResolver(runCreateSchema), defaultValues: defaultRunForm({}) });
   const kind = useWatch({ control: form.control, name: "kind" });
   const fullEpoch = useWatch({ control: form.control, name: "full_epoch" });
   const device = useRunDevice();
 
-  // Pre-select only what the user saved on the Settings page; everything else shows guidance.
+  // Start on the guidance values (SSR-safe), then apply what the user saved on
+  // Settings once localStorage is readable in the browser.
   useEffect(() => {
-    const saved = loadRunDefaults();
-    const asText = (v: number | string | undefined) => (v === undefined ? "" : String(v));
-    form.reset({
-      ...EMPTY,
-      batch_size: asText(saved.batch_size),
-      num_workers: asText(saved.num_workers),
-      max_steps: asText(saved.max_steps),
-      per_object_concurrency: asText(saved.per_object_concurrency),
-      benchmark_items: asText(saved.benchmark_items),
-    });
+    form.reset(defaultRunForm(loadRunDefaults()));
   }, [form]);
+
+  // The Overview's "Train on vN" / "Benchmark vN" buttons pick the tab here.
+  useEffect(() => {
+    if (request) form.setValue("kind", request.kind);
+  }, [form, request]);
 
   const onSubmit = (v: RunCreateValues) => {
     if (!version) return;
@@ -65,7 +56,7 @@ export function RunPanel({ dataset, version, lastDevice }: { dataset: Dataset; v
   };
 
   return (
-    <Card>
+    <Card id="run-panel" tabIndex={-1} className="scroll-mt-6 focus-visible:outline-none">
       <CardHeader className="border-b border-border py-4 px-5">
         <CardTitle className="card-title">Run{version ? ` on v${version}` : ""}</CardTitle>
       </CardHeader>
@@ -116,15 +107,25 @@ export function RunPanel({ dataset, version, lastDevice }: { dataset: Dataset; v
                 </>
               )}
             </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="run-device">Device (detected on the API host)</Label>
-              <Input id="run-device" readOnly aria-readonly className="w-36 font-mono"
-                value={device.data ? device.data.device.toUpperCase() : device.isError ? "Unavailable" : "Detecting..."} />
-              <p className="text-xs text-muted-foreground">
-                Picked automatically: CUDA, then Apple MPS, then CPU.
-                {lastDevice ? ` The last run on this dataset used ${lastDevice.toUpperCase()}.` : ""}
-              </p>
-            </div>
+            {kind === "train" ? (
+              <div className="space-y-1.5">
+                <Label htmlFor="run-device">Device (detected on the API host)</Label>
+                <Input id="run-device" readOnly aria-readonly className="w-36 font-mono"
+                  value={device.data ? device.data.device.toUpperCase() : device.isError ? "Unavailable" : "Detecting..."} />
+                <p className="text-xs text-muted-foreground">
+                  Picked automatically: CUDA, then Apple MPS, then CPU.
+                  {lastDevice ? ` The last run on this dataset used ${lastDevice.toUpperCase()}.` : ""}
+                </p>
+              </div>
+            ) : (
+              <div className="space-y-1.5">
+                <Label htmlFor="run-device">Device</Label>
+                <Input id="run-device" readOnly aria-readonly className="w-36 font-mono" value="CPU" />
+                <p className="text-xs text-muted-foreground">
+                  A read benchmark runs no model, so it reads and checks items on the CPU whatever GPU the host has.
+                </p>
+              </div>
+            )}
             <Button type="submit" disabled={!version || create.isPending}>
               <Play aria-hidden className="h-3.5 w-3.5" />
               {create.isPending ? "Queuing..." : "Start run"}

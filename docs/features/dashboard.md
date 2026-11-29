@@ -37,8 +37,8 @@ Show at a glance how much sensor data is packed, how fast the last run streamed 
 - Bytes include raw files, chunks and reports, so they exceed the packed size shown per version
 
 ## UX States
-- Loading: skeletons on cards, chart and table
-- Empty: empty states pointing at the Datasets page
+- Loading: skeletons on cards, chart and table, each with visible loading text (`LoadingNotice`, `role="status"`) and `aria-busy` on the container, so the wait reads as loading. The stats endpoint runs its three B2 reads (dataset records with statuses, the sample-root listing, recent reports) concurrently. A cold sample-root listing (right after a job invalidates the listing cache) still takes about 20 seconds on a bucket with ~44,000 objects; the notice explains that wait
+- Empty: empty states pointing at the Datasets page ("Open datasets" in Recent runs); the header's primary "New dataset" button opens the create dialog directly
 - Loaded: populated cards, chart and table
 
 ## Verification

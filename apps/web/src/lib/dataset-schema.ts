@@ -1,11 +1,15 @@
 import { z } from "zod";
 import type { DatasetCreate, RunCreate, VersionCreate } from "@litdata-small-file-packing/shared";
 
+import { GUIDANCE } from "@/lib/form-options";
+import type { RunDefaults } from "@/lib/run-defaults";
+
 /**
  * Form schemas for the dataset and run forms. Selects bind strings, so every
  * finite field is a string enum here and converted to the API's number on
- * submit. Empty means "not picked yet": the forms show guidance, never a
- * prefilled value, so the user picks each one.
+ * submit. Every form starts on real values (Settings defaults, else the
+ * guidance values), so the primary button works untouched; the schema still
+ * rejects a field that is empty or outside the offered choices.
  */
 const pick = (values: string[], message: string) =>
   z.string().refine((v) => values.includes(v), { message });
@@ -35,17 +39,18 @@ export const datasetCreateSchema = z
 
 export type DatasetCreateValues = z.infer<typeof datasetCreateSchema>;
 
-export const EMPTY_DATASET_FORM: DatasetCreateValues = {
+/** The New dataset dialog's starting values: guidance everywhere, the name left for the user. */
+export const DEFAULT_DATASET_FORM: DatasetCreateValues = {
   name: "",
   description: "",
   source: "synthetic",
-  item_count: "",
-  robots: "",
-  sessions_per_robot: "",
-  seed: "",
+  item_count: String(GUIDANCE.item_count),
+  robots: String(GUIDANCE.robots),
+  sessions_per_robot: String(GUIDANCE.sessions_per_robot),
+  seed: String(GUIDANCE.seed),
   raw_prefix: "",
-  chunk_bytes: "",
-  optimize_workers: "",
+  chunk_bytes: GUIDANCE.chunk_bytes,
+  optimize_workers: String(GUIDANCE.optimize_workers),
 };
 
 export function toDatasetCreate(v: DatasetCreateValues): DatasetCreate {
@@ -72,6 +77,11 @@ export const versionCreateSchema = z.object({
   chunk_bytes: pick(["4MB", "16MB", "64MB"], "Pick a chunk size"),
   optimize_workers: pick(["1", "2", "4"], "Pick a worker count"),
 });
+
+export const DEFAULT_VERSION_FORM: z.infer<typeof versionCreateSchema> = {
+  chunk_bytes: GUIDANCE.chunk_bytes,
+  optimize_workers: String(GUIDANCE.optimize_workers),
+};
 
 export function toVersionCreate(v: z.infer<typeof versionCreateSchema>): VersionCreate {
   return { chunk_bytes: v.chunk_bytes, optimize_workers: Number(v.optimize_workers) };
@@ -117,6 +127,19 @@ export const runCreateSchema = z
   });
 
 export type RunCreateValues = z.infer<typeof runCreateSchema>;
+
+/** The run form's starting values: what the user saved on Settings, else the guidance value. */
+export function defaultRunForm(saved: RunDefaults): RunCreateValues {
+  return {
+    kind: "train",
+    batch_size: String(saved.batch_size ?? GUIDANCE.batch_size),
+    num_workers: String(saved.num_workers ?? GUIDANCE.num_workers),
+    max_steps: String(saved.max_steps ?? GUIDANCE.max_steps),
+    full_epoch: false,
+    per_object_concurrency: String(saved.per_object_concurrency ?? GUIDANCE.per_object_concurrency),
+    benchmark_items: saved.benchmark_items ?? GUIDANCE.benchmark_items,
+  };
+}
 
 export function toRunCreate(datasetId: string, version: number, v: RunCreateValues): RunCreate {
   const shared = {

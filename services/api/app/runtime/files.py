@@ -15,6 +15,7 @@ from app.service.files import (
     get_file,
     get_file_detail,
     get_files,
+    get_folders,
     get_preview_url,
     get_stats,
     get_upload_activity,
@@ -26,6 +27,7 @@ from app.types import (
     FileMetadata,
     FileMetadataDetail,
     FileUrlResponse,
+    FolderList,
     UploadStats,
 )
 
@@ -92,6 +94,14 @@ def list_files_endpoint(prefix: str = "", limit: int = 100):
         return get_files(prefix=prefix, limit=limit)
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e)) from None
+
+
+@router.get("/folders", response_model=FolderList)
+def list_folders_endpoint(prefix: str = ""):
+    try:
+        return get_folders(prefix)
+    except FileKeyError as e:
+        raise HTTPException(status_code=400, detail=e.detail) from None
 
 
 @router.get("/files/stats", response_model=UploadStats)

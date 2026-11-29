@@ -15,7 +15,6 @@ Known tech debt items. Agents update this when they discover or create tech debt
 | `GET /files-by-key/detail` re-downloads the whole object to recompute metadata | Rich metadata for stored files costs a full download + in-memory hash per preview; large objects are slow/expensive and buffer in API memory | Persist `FileMetadataDetail` at upload (S3 user-metadata, mind the ~2KB cap, or a sidecar/object store) and serve it without re-downloading; add a size ceiling above which detail is skipped | Medium |
 | Audio/Video metadata fields declared but never extracted | `duration_seconds`/`codec`/`bitrate` always null; real extraction needs a system dependency (ffmpeg/ffprobe or libmediainfo), not a pip-only lib | Add an audio/video extractor in `service/metadata.py`, or drop the fields from `FileMetadataDetail` | Low |
 | `get_upload_activity` re-materializes `FileMetadata` for every object just to bucket dates | Wasted O(n) CPU per `/files/stats/activity` (scan is cached; materialization is not) | Aggregate from raw listing dicts like `get_upload_stats` does | Low |
-| `GET /files` has no pagination — `/files` shows only the newest 100 objects | An older object is unreachable from the UI. The browser now *states* the truncation (`lib/file-list-limit.ts`) instead of claiming "everything in your bucket", but there is still no way to page or search to an older key | Add cursor pagination to `GET /files` (pass through S3's `ContinuationToken` rather than slicing a full scan) plus "Load more"/search in `FileBrowser` | Medium |
 | Frontend has no component/render tests; e2e only checks routing and the create dialog | UI states (loading/error/empty) and the create -> pack -> inspect journey are verified only by the live API test | Add jsdom + @testing-library/react render tests; a fixture-driven datasets e2e against a stubbed API | Medium |
 | No auth layer or placeholder | Every consumer designs auth from scratch; unclear where it plugs in | Add example middleware (API-key or JWT) + docs for the seam | Low |
 | No `docker-compose.yaml` | Manual venv + dual-process startup slows first run | Add compose with `web` + `api` services and Dockerfiles | Low |
@@ -32,6 +31,7 @@ Known tech debt items. Agents update this when they discover or create tech debt
 
 | Description | Resolution |
 |---|---|
+| `GET /files` showed only the newest 100 objects, so older keys were unreachable from `/files` | `GET /folders?prefix=` lists one folder level (S3 `Delimiter="/"`, scoped to `ALLOWED_KEY_PREFIX`); the File Browser's folder bar opens any prefix and re-runs the newest-100 list there |
 | `api-client.ts` hand-synced to FastAPI (route drift only) | Added deterministic OpenAPI workflow: `docs/api/openapi.json`, `pnpm contract:export`, `pnpm contract:check`, backend freshness coverage in `test_openapi_contract.py`, and frontend route drift coverage in `api-contract.test.ts`. Full codegen remains a future option only if this lightweight check proves insufficient. **Payload/type drift is not covered** — see the open row on `packages/shared/src/types.ts` |
 | Byte-exact OpenAPI comparison against floating Python dependencies | Added `services/api/requirements.lock`, a complete Python 3.12 resolution installed by setup and CI. Intentional dependency refreshes now update the lock and `docs/api/openapi.json` together, so routine verification does not absorb upstream schema churn. |
 | Rich metadata (checksums/EXIF/PDF) unavailable for already-stored files | `GET /files-by-key/detail` recomputes `FileMetadataDetail` on demand from the object bytes; `FileMetadataPanel` mounted in the Files preview dialog behind a lazy "Detailed metadata" disclosure |
@@ -60,3 +60,20 @@ Known tech debt items. Agents update this when they discover or create tech debt
 | Custom `FileNotFoundError` shadowed the built-in | Renamed to `FileNotFoundServiceError` |
 | Dropzone accepted any file type client-side | `accept` allow-list mirroring backend `ALLOWED_TYPES` (tested for drift) |
 | No test harness for feature specs | pytest suite across upload, files, activity, errors, validation, rate limit, pagination |
+
+## 2026-11-29: verify
+- friction (unresolved after 3 rounds): Dashboard / - stat cards, latest loss and recent runs sit on "Loading ..." for a long time (/ ~20 s fully loaded after a job clears the listing cache) → first screen looks half-empty (.local/verify/A-r3/01-dashboard-first-visit.png)
+- friction (unresolved after 3 rounds): /runs/[id] finished - header offers only "Delete run"; the "Dataset: ... v1" link is styled as plain text → no visible forward or back step after the last stage (.local/verify/A-r3/24-run-page-done-wayfinding.png)
+- friction (unresolved after 3 rounds): dataset page - pack, train and benchmark need manual hand-offs and the default 200-step train runs several minutes with no time estimate → long unexplained wait (.local/verify/A-r3/13-train-midwait-135s.png)
+- friction (unresolved after 3 rounds): Run form default - batch 64 / DataLoader workers 2 on macOS MPS ran ~45 items/s (299 s for 200 steps) vs ~28 s with workers 0, while the form says "0 is the safe macOS fallback" → default path is ~10x slower than needed (.local/verify/B-r3/19-train-done.png)
+- friction (unresolved after 3 rounds): "Pack a new version" dialog - only a disabled "Queuing..." button for 3-9+ s while the page still reads the previous "vN ready" → no spinner or stage text during the POST (.local/verify/B-r3/29-v3-after-click-3s.png)
+- friction (unresolved after 3 rounds): /files - "Still loading files..." >20 s on the default view and folder views still scan the bucket (litdata/raw/ lists ~43k objects) → slow browsing on a bucket with history (.local/verify/B-r3/28-files-nav-failed.png)
+- Run page (queued) - header "LitData ?, PyTorch ?" and Device "N/A" vs "n/a" on other tiles → placeholder text on a queued run (.local/verify/B-r3/15-bench-queued.png)
+- Run page loss chart - y-axis tick 0.35 renders as ").35" → clipped axis label (.local/verify/B-r3/14-train-midwait.png)
+- Benchmark report - "Packed vs per-object reads" bar axis has no unit (seconds) → unlabeled axis (.local/verify/C-r2/15-bench-report.png)
+- Finished train run - "Exactly-once not checked" keeps a dashed pending-style icon; "Training epoch" label reads like total run time → misleading report labels (.local/verify/A-r3/14-train-done.png)
+- Every job progress bar - role=progressbar without aria-valuenow (shadcn Progress wrapper does not pass value) → percentage not exposed to assistive tech (.local/verify/B-r2/21-long-train-midwait.png)
+- Dataset overview - "v1 ready: 1 chunks" → pluralization (.local/verify/C-r2/27-packB-done.png)
+- New dataset dialog - size helper reads "2,000 items = 6,000 small files..." while 500 items is selected → stale helper text (.local/verify/A-r1/05-dialog-filled.png)
+- Dataset page Danger zone - wrapped line starts with ", every run report of this dataset..." → stray leading comma (.local/verify/A-r1/12-run-start-no-picks.png)
+- Dataset page after pack - train and benchmark are one click away via "Next step" but not auto-chained → acceptable by design, noted (.local/verify/A-r2/08-dataset-packed.png)

@@ -2,6 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   FILE_LIST_LIMIT,
   fileListTruncationNotice,
+  folderCrumbs,
+  folderLabel,
 } from "@/lib/file-list-limit";
 
 describe("fileListTruncationNotice", () => {
@@ -36,5 +38,34 @@ describe("fileListTruncationNotice", () => {
 
   it("matches the limit the API defaults to", () => {
     expect(FILE_LIST_LIMIT).toBe(100);
+  });
+});
+
+describe("fileListTruncationNotice with a folder", () => {
+  it("names the folder and points at its subfolders instead of the bucket total", () => {
+    const notice = fileListTruncationNotice(100, 43704, 100, "litdata/raw/");
+    expect(notice).toContain("litdata/raw/");
+    expect(notice).not.toContain("43,704");
+    expect(notice).toMatch(/subfolder/i);
+  });
+
+  it("no longer tells the user older objects are unreachable", () => {
+    expect(fileListTruncationNotice(100, 43704)).not.toMatch(/aren't listed yet/);
+    expect(fileListTruncationNotice(100, 43704)).toMatch(/folder/i);
+  });
+});
+
+describe("folderCrumbs", () => {
+  it("splits a prefix into clickable ancestors, root first", () => {
+    expect(folderCrumbs("litdata/raw/fleet-r01/")).toEqual([
+      { label: "litdata", prefix: "litdata/" },
+      { label: "raw", prefix: "litdata/raw/" },
+      { label: "fleet-r01", prefix: "litdata/raw/fleet-r01/" },
+    ]);
+    expect(folderCrumbs("")).toEqual([]);
+  });
+
+  it("labels a child folder by its last segment", () => {
+    expect(folderLabel("litdata/raw/fleet-r01/")).toBe("fleet-r01");
   });
 });

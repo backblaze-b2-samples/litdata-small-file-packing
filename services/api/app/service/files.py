@@ -13,10 +13,11 @@ from app.repo import (
     get_upload_stats,
     increment_download_count,
     list_files,
+    list_folders,
     prewarm_listing,
 )
 from app.service.metadata import extract_metadata
-from app.types import FileMetadata, FileMetadataDetail, UploadStats
+from app.types import FileMetadata, FileMetadataDetail, FolderList, UploadStats
 from app.types.formatting import humanize_bytes
 from app.types.stats import DailyUploadCount
 
@@ -101,6 +102,15 @@ def get_files(prefix: str = "", limit: int = 100) -> list[FileMetadata]:
     files = list_files(prefix=prefix)
     files.sort(key=lambda f: f.uploaded_at, reverse=True)
     return files[:limit]
+
+
+def get_folders(prefix: str = "") -> FolderList:
+    """One folder level under `prefix`, so the File Browser can reach objects
+    older than the newest-N file list. Scoped like `get_files`."""
+    if _DANGEROUS_KEY_RE.search(prefix.lower()):
+        raise FileKeyError("Invalid prefix")
+    scoped, folders = list_folders(prefix)
+    return FolderList(prefix=scoped, folders=folders)
 
 
 def get_stats() -> UploadStats:

@@ -5,12 +5,12 @@ User journeys inside the application.
 
 ## Create and Pack a Dataset
 
-- User opens `/datasets` and clicks "New dataset"
+- User clicks "New dataset" on the dashboard or on `/datasets`
 - Fills in a name (2 to 50 characters, lowercased into the dataset ID) and an optional description
 - Picks the raw data source: "Synthetic generator" (needs no data) or "Existing raw prefix in B2" (then enters a prefix inside `<root>raw/`)
-- Picks items, robots, sessions per robot, chunk size and optimize workers from selectors, and types a seed. Each control shows its safe starting value as a "Guidance: ..." hint; nothing is pre-selected, so every choice is deliberate
+- Picks items, robots, sessions per robot, chunk size and optimize workers from selectors, and types a seed. Each control starts on its safe guidance value (2,000 items, 2 robots, 2 sessions, seed 7, 16MB chunks, 2 workers), so after typing a name "Create and pack" works untouched
 - Submits: the API answers 202 and the app opens `/datasets/<id>`, where the overview polls every 2 s through "generating and uploading raw files", "packing v1 with LitData optimize" and "v1 ready: N chunks"
-- To try another chunk size, "New version" packs `v2` from the raw files already in B2, leaving `v1` and its reports untouched
+- To try another chunk size, "New version" downloads the raw files already in B2 to local staging with concurrent GETs, then packs `v2` from there, leaving `v1` and its reports untouched
 - Name and description stay editable; delete (danger zone, confirm dialog) removes only this dataset's own prefixes
 - See: [Datasets](features/datasets.md)
 
@@ -35,8 +35,8 @@ User journeys inside the application.
 - On `/datasets/<id>`, the run panel defaults to "Train"
 - User picks batch size, DataLoader workers (0 is the safe macOS fallback) and max steps, or turns on "Full epoch" to train exactly one epoch and check exactly-once delivery; the benchmark-only fields are hidden
 - A read-only "Device" field shows what the API host detected (CUDA, MPS or CPU)
-- Values saved on the Settings page pre-select these controls; unsaved ones show guidance
-- "Start run" queues the run and opens `/runs/<run-id>`, which polls "step N/M, loss X" until the report is written
+- Values saved on the Settings page pre-select these controls; unsaved ones start on their guidance value, so "Start run" works untouched
+- "Start run" queues the run and opens `/runs/<run-id>`, which polls "step N/M, loss X" and draws the loss chart, steps, throughput, device and versions while the run trains
 - The report shows device (CUDA, MPS or CPU), throughput, epoch time, the loss chart and a "Download checkpoint.pt" button
 - See: [Streaming Training](features/streaming-training.md)
 
@@ -76,6 +76,6 @@ User journeys inside the application.
 
 - User navigates to `/settings`
 - **Theme**: Light, Dark or System; applied on save and persisted by `next-themes` (the header toggle drives the same state)
-- **Run-form defaults**: batch size, DataLoader workers, max steps, per-object concurrency and benchmark items. Each can stay on "No default (show guidance)". Saved values live in this browser's `localStorage` and pre-select the run panel on dataset pages
+- **Run-form defaults**: batch size, DataLoader workers, max steps, per-object concurrency and benchmark items. Each can stay on "No default (use guidance)". Saved values live in this browser's `localStorage` and pre-select the run panel on dataset pages
 - Saving reports honestly: a success toast, or a warning when the browser blocked storage
 - See: [Settings](features/settings.md)

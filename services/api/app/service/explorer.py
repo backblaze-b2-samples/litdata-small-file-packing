@@ -3,6 +3,7 @@
 import base64
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
 
 from app.config import settings
@@ -116,11 +117,14 @@ def get_item(dataset_id: str, version_no: int, position: int) -> ItemView:
 
 
 def get_stats() -> DatasetStats:
-    page = list_datasets(limit=1000)
+    # The three reads are independent B2 round trips: overlap them.
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        page_f = pool.submit(list_datasets, None, 1000)
+        stored_f = pool.submit(lambda: sum(o["Size"] for o in b2_bulk.cached_prefix_listing(settings.sample_root)))
+        recent_f = pool.submit(lambda: reports.read_reports(reports.list_run_ids()[:RECENT_REPORTS]))
+        page, stored, recent = page_f.result(), stored_f.result(), recent_f.result()
     items = sum(d.item_count for d in page.items)
     chunks = sum(v.chunk_count or 0 for d in page.items for v in d.versions if v.status == "succeeded")
-    stored = sum(o["Size"] for o in b2_bulk.cached_prefix_listing(settings.sample_root))
-    recent = reports.read_reports(reports.list_run_ids()[:RECENT_REPORTS])
     latest_run = reports.to_summary(recent[0]) if recent else None
     latest_benchmark = None
     for r in recent:

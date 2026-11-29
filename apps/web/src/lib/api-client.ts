@@ -12,6 +12,7 @@ import type {
   FileMetadata,
   FileMetadataDetail,
   FileUrlResponse,
+  FolderList,
   HealthStatus,
   DeviceInfo,
   ItemView,
@@ -185,6 +186,10 @@ export async function getFiles(prefix = "", limit = 100) {
   return apiFetch<FileMetadata[]>(
     `${API_CLIENT_ROUTES.files.path}?prefix=${encodeURIComponent(prefix)}&limit=${limit}`
   );
+}
+
+export async function getFolders(prefix = "") {
+  return apiFetch<FolderList>(`${API_CLIENT_ROUTES.folders.path}?prefix=${encodeURIComponent(prefix)}`);
 }
 
 export async function getFileStats() {

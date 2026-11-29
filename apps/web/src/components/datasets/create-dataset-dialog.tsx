@@ -15,14 +15,14 @@ import { RadioGroup, RadioGroupItem } from "@/components/ui/radio-group";
 import { Textarea } from "@/components/ui/textarea";
 import { ChoiceField } from "@/components/datasets/choice-field";
 import { CHUNK_BYTES, GUIDANCE, ITEM_COUNTS, OPTIMIZE_WORKERS, ROBOTS, SESSIONS } from "@/lib/form-options";
-import { EMPTY_DATASET_FORM, datasetCreateSchema, toDatasetCreate, type DatasetCreateValues } from "@/lib/dataset-schema";
+import { DEFAULT_DATASET_FORM, datasetCreateSchema, toDatasetCreate, type DatasetCreateValues } from "@/lib/dataset-schema";
 import { useCreateDataset } from "@/lib/queries";
 
 export function CreateDatasetDialog() {
   const [open, setOpen] = useState(false);
   const router = useRouter();
   const create = useCreateDataset();
-  const form = useForm<DatasetCreateValues>({ resolver: zodResolver(datasetCreateSchema), defaultValues: EMPTY_DATASET_FORM });
+  const form = useForm<DatasetCreateValues>({ resolver: zodResolver(datasetCreateSchema), defaultValues: DEFAULT_DATASET_FORM });
   const source = useWatch({ control: form.control, name: "source" });
 
   const onSubmit = (values: DatasetCreateValues) =>
@@ -30,7 +30,7 @@ export function CreateDatasetDialog() {
       onSuccess: (dataset) => {
         toast.success("Dataset queued", { description: "Generating raw files and packing v1 with LitData." });
         setOpen(false);
-        form.reset(EMPTY_DATASET_FORM);
+        form.reset(DEFAULT_DATASET_FORM);
         router.push(`/datasets/${dataset.dataset_id}`);
       },
       onError: (e) => toast.error("Couldn't create the dataset", { description: e.message }),

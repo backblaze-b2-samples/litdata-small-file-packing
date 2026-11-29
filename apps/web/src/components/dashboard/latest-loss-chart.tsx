@@ -5,6 +5,7 @@ import { LineChart as LineIcon } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { EmptyState } from "@/components/ui/empty-state";
 import { Skeleton } from "@/components/ui/skeleton";
+import { LoadingNotice } from "@/components/common/loading-notice";
 import { LossChart } from "@/components/runs/loss-chart";
 import { useRun, useRuns } from "@/lib/queries";
 
@@ -29,7 +30,10 @@ export function LatestLossChart() {
       </CardHeader>
       <CardContent className="p-5">
         {runs.isLoading || (latest && report.isLoading) ? (
-          <Skeleton className="h-[240px] w-full" />
+          <div className="space-y-2" aria-busy="true">
+            <LoadingNotice subject="the latest training loss" bucketListing={false} />
+            <Skeleton className="h-[240px] w-full" />
+          </div>
         ) : latest && report.data ? (
           <LossChart points={report.data.loss} />
         ) : (

@@ -6,7 +6,7 @@ import { THEME_OPTIONS } from "@/lib/theme-preference";
  * Validation for the Settings form (`components/settings/settings-form.tsx`).
  *
  * Run defaults are optional strings because each is a `<Select>` whose sentinel
- * value ("none") means "no saved default, show the guidance hint on the run form".
+ * value ("none") means "no saved default, pre-select the guidance value on the run form".
  */
 const optionalChoice = (values: readonly string[]) =>
   z.union([z.literal("none"), z.enum(values as [string, ...string[]])]);

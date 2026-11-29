@@ -18,7 +18,7 @@ function installStorage(): Record<string, string> {
 afterEach(() => vi.unstubAllGlobals());
 
 describe("run defaults", () => {
-  it("returns nothing when nothing was saved, so the form shows guidance", () => {
+  it("returns nothing when nothing was saved, so the form falls back to guidance", () => {
     installStorage();
     expect(loadRunDefaults()).toEqual({});
   });

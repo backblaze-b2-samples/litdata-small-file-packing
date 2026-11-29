@@ -1,11 +1,10 @@
 /**
  * How many objects `/files` asks for, and the copy that admits it.
  *
- * `GET /files` returns the newest `limit` objects (default 100) with no
- * pagination. A bucket with thousands of objects therefore shows a small recent
- * slice — the browser used to present that slice as "everything in your
- * bucket", so an older file was unreachable AND unacknowledged. Pagination is
- * still open tech debt; until then the UI states the truncation.
+ * `GET /files` returns the newest `limit` objects under a prefix. A bucket with
+ * thousands of objects therefore shows a recent slice; older objects are
+ * reached by opening folders (`GET /folders`, one level at a time), which
+ * narrows the prefix the newest-N list is taken from.
  */
 export const FILE_LIST_LIMIT = 100;
 
@@ -25,19 +24,40 @@ export function fileListTruncationNotice(
   shown: number,
   total: number | undefined,
   limit: number = FILE_LIST_LIMIT,
+  folder = "",
 ): string | null {
   // Fewer rows than the limit means the API had nothing more to give.
   if (shown < limit) return null;
 
+  const reach = "Open a folder above to reach older objects.";
+  // The bucket-wide total says nothing about one folder, so it is left out there.
+  if (folder) {
+    return `Showing the ${formatCount(shown)} most recent objects in ${folder}. Open a subfolder above to reach older objects.`;
+  }
+
   if (typeof total === "number" && Number.isFinite(total) && total > shown) {
     return `Showing the ${formatCount(shown)} most recent of ${formatCount(
       total,
-    )} objects in this bucket. Older objects aren't listed yet.`;
+    )} objects in this bucket. ${reach}`;
   }
 
   // Hit the limit but the bucket total is unknown (stats still loading, or it
   // disagrees with the list). Still admit the cap rather than implying "all".
-  return `Showing the ${formatCount(
-    shown,
-  )} most recent objects in this bucket. Older objects aren't listed yet.`;
+  return `Showing the ${formatCount(shown)} most recent objects in this bucket. ${reach}`;
+}
+
+export interface FolderCrumb {
+  label: string;
+  prefix: string;
+}
+
+/** Ancestors of a folder prefix, root first: "a/b/" -> [a/, a/b/]. */
+export function folderCrumbs(prefix: string): FolderCrumb[] {
+  const parts = prefix.split("/").filter(Boolean);
+  return parts.map((label, i) => ({ label, prefix: parts.slice(0, i + 1).join("/") + "/" }));
+}
+
+/** A folder prefix's own name: "litdata/raw/fleet-r01/" -> "fleet-r01". */
+export function folderLabel(prefix: string): string {
+  return prefix.split("/").filter(Boolean).pop() ?? prefix;
 }

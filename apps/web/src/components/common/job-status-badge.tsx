@@ -1,10 +1,12 @@
 "use client";
 
+import Link from "next/link";
 import { Loader2 } from "lucide-react";
 import type { JobStatus } from "@litdata-small-file-packing/shared";
 
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
+import { queueNote } from "@/lib/job-queue";
 
 const VARIANT = {
   queued: "secondary",
@@ -23,12 +25,27 @@ export function JobStatusBadge({ status, detailed = false }: { status: JobStatus
     </Badge>
   );
   if (!detailed) return badge;
+  const queue = queueNote(status);
   return (
     <div className="space-y-2" aria-live="polite">
       <div className="flex flex-wrap items-center gap-2 text-sm">
         {badge}
         <span className="text-muted-foreground">{status.step}</span>
       </div>
+      {queue && (
+        <p className="text-sm text-muted-foreground">
+          {queue.text}
+          {queue.behind && (
+            <>
+              ; running now:{" "}
+              <Link href={queue.behind.href} className="underline underline-offset-4 hover:text-foreground">
+                {queue.behind.label}
+              </Link>
+            </>
+          )}
+          .
+        </p>
+      )}
       {active && <Progress value={Math.round(status.progress * 100)} aria-label="Job progress" />}
       {status.state === "failed" && status.message && (
         <p className="text-sm text-destructive break-words">{status.message}</p>

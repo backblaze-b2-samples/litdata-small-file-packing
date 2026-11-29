@@ -336,7 +336,7 @@ docs/
 - [Settings](docs/features/settings.md) — theme and run-form defaults
 <!-- gen:end readme-core-features -->
 - Synthetic, deterministic sensor generator: same seed, same bytes, labels learnable from frame position and lidar bearing.
-- Every finite form field is a selector with a guidance hint, validated again by the API (`Literal` request fields).
+- Every finite form field is a selector that starts on its guidance value (or your Settings default), validated again by the API (`Literal` request fields).
 - In-process job worker with progress in `status.json`; pages poll only while a job runs.
 - Structured JSON logging, `/health` (B2 connectivity), Prometheus `/metrics`, interactive API docs at `/docs` (toggle with `ENABLE_DOCS=false`).
 

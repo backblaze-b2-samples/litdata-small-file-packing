@@ -896,6 +896,30 @@
         "title": "FileUrlResponse",
         "type": "object"
       },
+      "FolderList": {
+        "description": "One level of the bucket's folder tree (S3 common prefixes) for the File Browser.",
+        "properties": {
+          "folders": {
+            "description": "Full child prefixes, each ending in '/'.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Folders",
+            "type": "array"
+          },
+          "prefix": {
+            "description": "The prefix actually listed, after ALLOWED_KEY_PREFIX scoping.",
+            "title": "Prefix",
+            "type": "string"
+          }
+        },
+        "required": [
+          "prefix",
+          "folders"
+        ],
+        "title": "FolderList",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -1015,6 +1039,35 @@
         "title": "ItemView",
         "type": "object"
       },
+      "JobRef": {
+        "description": "A job in the single worker's queue, named for the UI (links to /datasets/<id> or /runs/<id>).",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "enum": [
+              "dataset",
+              "run"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "description": "e.g. 'train run on fleet v1' or 'pack fleet v2'.",
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "id",
+          "label"
+        ],
+        "title": "JobRef",
+        "type": "object"
+      },
       "JobStatus": {
         "description": "Progress of the background job that last touched a dataset or run.",
         "properties": {
@@ -1036,6 +1089,18 @@
             "title": "Progress",
             "type": "number"
           },
+          "queue_position": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Queued jobs only: jobs ahead of this one in the single worker (running one included).",
+            "title": "Queue Position"
+          },
           "state": {
             "enum": [
               "queued",
@@ -1055,6 +1120,17 @@
             "format": "date-time",
             "title": "Updated At",
             "type": "string"
+          },
+          "waiting_behind": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/JobRef"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Queued jobs only: the job the worker is running now."
           }
         },
         "required": [
@@ -1062,7 +1138,9 @@
           "step",
           "progress",
           "message",
-          "updated_at"
+          "updated_at",
+          "queue_position",
+          "waiting_behind"
         ],
         "title": "JobStatus",
         "type": "object"
@@ -2742,6 +2820,49 @@
           }
         },
         "summary": "Preview File Endpoint",
+        "tags": [
+          "files"
+        ]
+      }
+    },
+    "/folders": {
+      "get": {
+        "operationId": "list_folders_endpoint_folders_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "prefix",
+            "required": false,
+            "schema": {
+              "default": "",
+              "title": "Prefix",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FolderList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Folders Endpoint",
         "tags": [
           "files"
         ]
