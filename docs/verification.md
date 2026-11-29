@@ -292,7 +292,10 @@ connectivity check and `test_litdata_b2.py`, the end-to-end LitData flow
 (generate and upload 10,000 items = 30,000 small files, `optimize`, counts
 against `index.json`, 20 random-access reads, one full 2-worker epoch with the
 exactly-once check, a 200-step CPU training run, the report schema, a
-2,000-item read comparison, and the `User-Agent` on real LitData requests). Set
+2,000-item read comparison, and the `User-Agent` on LitData's random-access
+downloads and on every `optimize` upload). `test_optimize_uploads_carry_user_agent`
+is a short check of the upload path alone (200 items, both LitData upload
+modes, a throwaway `ua-probe/` prefix it deletes). Set
 `LIVE_ITEMS=2000` for a shorter run. It deletes only its own `live-<timestamp>`
 dataset and run prefixes and writes its numbers to `.local/live-evidence.json`.
 Do not run it alongside another heavy ML job on the same machine: the timings

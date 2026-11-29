@@ -91,7 +91,7 @@ future issue and PR body and could never be corrected retroactively.
 
 ### Review ownership
 
-This starter kit has no `CODEOWNERS` file, so GitHub assigns no reviewer
+This sample has no `CODEOWNERS` file, so GitHub assigns no reviewer
 automatically — request one manually. This is the canonical statement of that
 status: if `CODEOWNERS` is ever added, update this section, and the templates
 that point here stay correct without edits.
@@ -104,7 +104,7 @@ per-PR, and `main` between releases carries no compatibility promise.
 
 The versioned surface is what someone building on this repo actually depends on:
 the HTTP API, environment variables, `pnpm` commands, the runtime baseline, the
-required setup steps, and the starter contract in [AGENTS.md](../AGENTS.md) §2.
+required setup steps, and the shared scaffolding contract in [AGENTS.md](../AGENTS.md) §2.
 
 | Bump | The range since the last tag contains |
 |------|---------------------------------------|

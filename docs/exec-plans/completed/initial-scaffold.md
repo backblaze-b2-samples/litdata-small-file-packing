@@ -25,7 +25,7 @@ the B2 S3-compatible API, stateless over B2 (no database), Python 3.12.
 Out of scope: a custom packer or format, loaders other than LitData, training to
 convergence, hyperparameter tuning, model-quality claims, multi-node or
 distributed training, CUDA-only code, real customer data, migration from other
-storage, and any claim about B2 service limits. The Vultr GPU reference run and
+storage, and any claim about B2 service limits. The cloud GPU reference run and
 the large-volume cross-host comparison are human validation steps that use this
 sample's CLI; they are not automated here.
 
@@ -353,7 +353,7 @@ shown read-only.
   sections: Quick start, Run on another host (CLI), Correctness evidence table
   filled from the live test output, User-agent propagation finding, B2 key
   scoped to `litdata/`, Human validation checklist naming the cross-host and
-  Vultr reference run measurements to record, License table), `PRODUCT.md`,
+  cloud GPU reference run measurements to record, License table), `PRODUCT.md`,
   `ARCHITECTURE.md`, `docs/app-workflows.md`, `docs/RELIABILITY.md`
   (background jobs, single process, cache directory, cold vs warm reads),
   `docs/SECURITY.md` (scoped key, prefix-scoped deletes, raw-prefix validation),

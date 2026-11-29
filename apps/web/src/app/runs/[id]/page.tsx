@@ -4,7 +4,18 @@ import { useParams, useRouter } from "next/navigation";
 import { Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
-import { Button } from "@/components/ui/button";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+  AlertDialogTrigger,
+} from "@/components/ui/alert-dialog";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { ErrorState } from "@/components/ui/error-state";
 import { Skeleton } from "@/components/ui/skeleton";
 import { RunReportView } from "@/components/runs/run-report";
@@ -32,15 +43,29 @@ export default function RunPage() {
           <h1 className="page-title font-mono text-xl break-all">{id}</h1>
           <p className="text-sm text-muted-foreground mt-1.5 capitalize">{data ? `${data.kind} run` : "Run report"}</p>
         </div>
-        <Button
-          variant="outline"
-          size="sm"
-          onClick={onDelete}
-          disabled={!data || isActive(data.status) || remove.isPending}
-        >
-          <Trash2 aria-hidden className="h-3.5 w-3.5" />
-          Delete run
-        </Button>
+        <AlertDialog>
+          <AlertDialogTrigger asChild>
+            <Button variant="outline" size="sm" disabled={!data || isActive(data.status) || remove.isPending}>
+              <Trash2 aria-hidden className="h-3.5 w-3.5" />
+              Delete run
+            </Button>
+          </AlertDialogTrigger>
+          <AlertDialogContent>
+            <AlertDialogHeader>
+              <AlertDialogTitle>Delete this run?</AlertDialogTitle>
+              <AlertDialogDescription>
+                Every object under <span className="font-mono">reports/{id}/</span> (report, metrics, checkpoint) is
+                deleted from B2. The dataset it read and other runs are not touched.
+              </AlertDialogDescription>
+            </AlertDialogHeader>
+            <AlertDialogFooter>
+              <AlertDialogCancel>Cancel</AlertDialogCancel>
+              <AlertDialogAction className={buttonVariants({ variant: "destructive" })} onClick={onDelete}>
+                Delete
+              </AlertDialogAction>
+            </AlertDialogFooter>
+          </AlertDialogContent>
+        </AlertDialog>
       </div>
       {error ? (
         <ErrorState error={error} onRetry={() => refetch()} />

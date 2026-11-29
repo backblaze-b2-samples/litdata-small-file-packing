@@ -160,7 +160,7 @@ on 2026-11-28. All numbers are measured on this run, on this host and network.
 | `checkpoint.pt`, `metrics.jsonl`, `report.json` in `reports/<run-id>/` | yes | yes |
 | Read comparison on 2,000 items: packed epoch (cold cache) | 17.6 s, 18 requests, 70.0 MB | 13.8 s, 6 requests, 14.0 MB |
 | Read comparison on 2,000 items: one GET per file, 32 in parallel | 77.8 s, 6,000 requests, 13.8 MB | 59.1 s, 6,000 requests, 13.8 MB |
-| LitData requests carrying `b2ai-litdata-small-file-packing` | 44 / 44 | 44 / 44 |
+| LitData random-access download requests carrying `b2ai-litdata-small-file-packing` | 44 / 44 | 44 / 44 |
 
 How to read the comparison: the per-file request count is exact (botocore
 events). The packed count is derived from what LitData fetched into its cold
@@ -177,9 +177,9 @@ retry (`repo/b2_bulk.py::_with_backoff`).
 
 ## User-agent propagation (LitData 0.2.76)
 
-Every request this sample sends, including LitData's own, carries
+The sample's own S3 client and the boto3 client LitData builds both set
 `user_agent_extra="b2ai-litdata-small-file-packing"`. Findings from reading the
-installed LitData source, confirmed by tests:
+installed LitData source, with what was checked on real B2 requests at the end:
 
 - `storage_options` given to `optimize` and `StreamingDataset` goes straight
   into `boto3.Session().client("s3", **storage_options)`
@@ -192,14 +192,31 @@ installed LitData source, confirmed by tests:
   dependency), which copies the endpoint and credentials but **not** the user
   agent. There is no environment variable for it, so
   `repo/litdata_storage.py::force_boto3_transport()` sets
-  `litdata.streaming.downloader._OBSTORE_AVAILABLE = False`, and every LitData
-  request goes through boto3.
+  `litdata.streaming.downloader._OBSTORE_AVAILABLE = False`, so LitData
+  falls back to boto3.
+- That switch is a module global, and `optimize` can upload from a separate
+  spawned process (`_upload_fn`, started per worker when
+  `keep_data_ordered=True`) that never imports this sample's code on its own.
+  So the switch travels with `storage_options`: its `config` is
+  `repo/litdata_storage.py::B2Config`, a `botocore.config.Config` subclass,
+  and unpickling it in any child imports the module that turns obstore off.
+  With LitData's default (`keep_data_ordered=False`, what this sample uses),
+  uploads run on I/O threads in the calling process instead.
 - Also from these runs: LitData `optimize` registers a SIGINT handler, which
   fails off the main thread; the API runs it on a worker thread, so
   `allow_optimize_off_main_thread()` skips that registration there.
-- Evidence: `tests/test_litdata_storage.py` asserts LitData's client carries
-  our endpoint and `user_agent_extra` and that obstore is off; the live test
-  captured the `User-Agent` header on 44 real LitData requests to B2.
+- Evidence, hermetic: `tests/test_litdata_storage.py` asserts LitData's
+  client carries our endpoint and `user_agent_extra`, that obstore is off, and
+  that a spawn-mode child receiving only `storage_options()` and litdata sees
+  obstore off (a plain `Config` in the same child leaves it on).
+- Evidence, live on B2: the end-to-end run captured the `User-Agent` on 44 of
+  44 LitData random-access download requests.
+  `test_optimize_uploads_carry_user_agent` packs 200 items with `optimize`
+  (one worker) in both upload modes and finds every chunk and `index.json`
+  upload in the botocore request log with the user agent, the spawned-uploader
+  case from a child process. obstore requests never reach botocore, so a
+  missing upload would fail it. The end-to-end test now makes the same upload
+  assertion on the dataset it packs.
 
 Full write-up: [ARCHITECTURE.md](ARCHITECTURE.md#litdata-storage-boundary).
 
@@ -213,11 +230,12 @@ device, versions, timings and request counts).
       (`litpack.py generate --items 50000`), then on host B in another location
       run `benchmark --items all` and `train --full-epoch`. Record per host:
       packed epoch seconds, items/s, request counts, exactly-once result.
-- [ ] **Vultr GPU reference run.** On a Vultr GPU instance, `pnpm run setup`
+- [ ] **GPU reference run.** On a cloud GPU host (for example an NVIDIA A16
+      instance), `pnpm run setup`
       (or install the lock), then `train --batch-size 128 --num-workers 4 --max-steps 1000`
       and `benchmark --items all --concurrency 64`. Record: device (`cuda`),
-      `gpu_utilization`, items/s, training epoch seconds, packed vs per-object
-      read seconds and requests.
+      GPU type, region, LitData version, `gpu_utilization`, items/s, training
+      epoch seconds, packed vs per-object read seconds and requests.
 - [ ] **Chunk size.** Pack v2 with `--chunk-bytes 64MB` and repeat the
       benchmark; compare packed requests and epoch time with v1.
 

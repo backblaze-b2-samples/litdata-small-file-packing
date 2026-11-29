@@ -7,10 +7,15 @@ Generates and uploads raw files, packs them with LitData `optimize` into
 `<root>optimized/live-<run>/v1`, then checks counts against index.json, random
 access on 20 indices, one full 2-worker epoch (exactly once, every checksum),
 a short CPU training run, the report schema, a 2,000-item read comparison and
-the User-Agent on real requests. It deletes only its own dataset and run
-prefixes, and writes the numbers to `.local/live-evidence.json`.
+the User-Agent on real requests, including the chunk uploads that `optimize`
+sends from its spawned uploader process. It deletes only its own dataset and
+run prefixes, and writes the numbers to `.local/live-evidence.json`.
+
+`test_optimize_uploads_carry_user_agent` is the short check of the upload path
+alone (200 items, one worker, a throwaway `ua-probe/` prefix it deletes).
 """
 
+import functools
 import json
 import os
 import random
@@ -19,6 +24,7 @@ from pathlib import Path
 
 import pytest
 import torch
+from ua_probe import PROBE_ENV, probe_options, read_log
 
 ITEMS = int(os.environ.get("LIVE_ITEMS", "10000"))
 UA = "b2ai-litdata-small-file-packing"
@@ -29,25 +35,105 @@ def _window_mean(values: list[float], n: int = 10) -> tuple[float, float]:
     return sum(values[:n]) / n, sum(values[-n:]) / n
 
 
+def _assert_uploads_carry_ua(log: list[dict], prefix: str, expected_files: set[str]) -> list[dict]:
+    """Every chunk and index.json upload under `prefix` went through boto3 with the UA.
+
+    An upload sent by obstore never reaches botocore, so its file would be
+    missing from the log and the `expected_files` check fails."""
+    uploads = [r for r in log if r["method"] in ("PUT", "POST") and f"/{prefix}" in r["url"]]
+    assert uploads, "no boto3 upload recorded: optimize uploaded through another transport"
+    assert all(UA in r["user_agent"] for r in uploads), uploads[:3]
+    assert all(r["boto3_transport_forced"] for r in log)
+    assert expected_files <= {r["url"].rsplit("/", 1)[1] for r in uploads}
+    return uploads
+
+
 def _user_agent(request) -> str:
     value = request.headers.get("User-Agent", b"")
     return value.decode() if isinstance(value, bytes) else str(value)
 
 
-@pytest.mark.live
-def test_litdata_end_to_end_on_b2(monkeypatch):
+def _require_live() -> None:
     if os.environ.get("RUN_LIVE_B2_TESTS") != "1":
         pytest.skip("set RUN_LIVE_B2_TESTS=1 to allow real B2 requests")
+
+
+@pytest.mark.live
+@pytest.mark.parametrize("keep_data_ordered", [False, True], ids=["node-io-threads", "spawned-uploader"])
+def test_optimize_uploads_carry_user_agent(monkeypatch, tmp_path, keep_data_ordered):
+    """200 items through LitData `optimize` (1 worker, spawn) into a throwaway prefix.
+
+    LitData 0.2.76 uploads chunks from I/O threads in the calling process by
+    default (`keep_data_ordered=False`, what this sample uses), and from a
+    separate spawned `_upload_fn` process when `keep_data_ordered=True`. That
+    child imports nothing from `app` on its own; the case proves the obstore
+    switch reaches it through the pickled `storage_options`."""
+    _require_live()
+    from litdata import optimize
+
+    from app.config import settings
+    from app.repo import b2_bulk, litdata_storage
+    from app.service import packing
+
+    log_path = tmp_path / "requests.jsonl"
+    monkeypatch.setenv(PROBE_ENV, str(log_path))
+    staging = tmp_path / "staging"
+    staging.mkdir()
+    manifest = []
+    for i in range(200):
+        keys = [f"item-{i:04d}.{ext}" for ext in ("png", "npy", "json")]
+        for key in keys:
+            (staging / key).write_bytes(os.urandom(2048))
+        manifest.append({"index": i, "keys": keys, "label": i % 4})
+    prefix = litdata_storage.key_prefix("ua-probe", time.strftime("%Y%m%d-%H%M%S"))
+    try:
+        optimize(
+            fn=functools.partial(packing.pack_item, source="local", staging_dir=str(staging)),
+            inputs=manifest,
+            output_dir=f"s3://{settings.b2_bucket_name}/{prefix.rstrip('/')}",
+            chunk_bytes="256KB",
+            num_workers=1,
+            storage_options=probe_options(litdata_storage.storage_options()),
+            reorder_files=False,
+            keep_data_ordered=keep_data_ordered,
+            start_method="spawn",
+            verbose=False,
+        )
+        index = b2_bulk.get_json(prefix + "index.json")
+        assert sum(c["chunk_size"] for c in index["chunks"]) == 200
+        chunks = {c["filename"] for c in index["chunks"]}
+        uploads = _assert_uploads_carry_ua(read_log(str(log_path)), prefix, chunks | {"index.json"})
+        chunk_pids = {r["pid"] for r in uploads if r["url"].endswith(".bin")}
+        if keep_data_ordered:
+            assert os.getpid() not in chunk_pids
+        summary = {
+            "keep_data_ordered": keep_data_ordered,
+            "items": 200, "chunks": len(chunks), "upload_requests": len(uploads),
+            "chunk_upload_pids": sorted(chunk_pids),
+            "uploader_pids": sorted({r["pid"] for r in uploads}), "test_pid": os.getpid(),
+            "sample_user_agent": uploads[0]["user_agent"],
+        }
+        print(json.dumps(summary, indent=2))  # noqa: T201
+    finally:
+        b2_bulk.delete_prefix(prefix)
+
+
+@pytest.mark.live
+def test_litdata_end_to_end_on_b2(monkeypatch, tmp_path):
+    _require_live()
 
     from litdata.streaming.client import S3Client
 
     from app.repo import b2_bulk, litdata_storage
     from app.repo.b2_client import get_s3_client
-    from app.service import datasets, explorer, jobs, records, runs, streaming, training
+    from app.service import datasets, explorer, jobs, packing, records, runs, streaming, training
     from app.types.datasets import DatasetCreate
     from app.types.runs import RunCreate, RunReport
 
     monkeypatch.setattr(training, "pick_device", lambda: torch.device("cpu"))
+    log_path = tmp_path / "requests.jsonl"
+    monkeypatch.setenv(PROBE_ENV, str(log_path))
+    monkeypatch.setattr(packing, "storage_options", lambda: probe_options(litdata_storage.storage_options()))
     name = f"live-{time.strftime('%Y%m%d-%H%M%S')}"
     evidence: dict = {"dataset": name, "items": ITEMS, "litdata": litdata_storage.litdata_version()}
     started = time.perf_counter()
@@ -68,6 +154,12 @@ def test_litdata_end_to_end_on_b2(monkeypatch):
         assert sum(c["chunk_size"] for c in index["chunks"]) == ITEMS == v1.item_count
         assert len(index["chunks"]) == v1.chunk_count
         evidence.update(chunks=v1.chunk_count, packed_bytes=v1.bytes)
+        monkeypatch.delenv(PROBE_ENV)
+        uploads = _assert_uploads_carry_ua(
+            read_log(str(log_path)), litdata_storage.version_prefix(name, 1),
+            {c["filename"] for c in index["chunks"]} | {"index.json"},
+        )
+        evidence["optimize_upload_requests_with_ua"] = len(uploads)
 
         # 3. random access, capturing the User-Agent on LitData's own boto3 client
         agents: list[str] = []

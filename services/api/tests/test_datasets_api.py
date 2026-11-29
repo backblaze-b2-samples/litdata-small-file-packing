@@ -145,3 +145,19 @@ def test_bulk_delete_retries_throttling(monkeypatch):
 
     with pytest.raises(ClientError):
         b2_bulk._with_backoff(denied)
+
+
+async def test_failed_create_marks_v1_failed_too(client, bucket, monkeypatch):
+    """A create job that fails before packing must not leave v1 'queued' forever."""
+    await _create(client)
+    record = records.read_dataset("warehouse-fleet-a")
+
+    def boom(*_a, **_k):
+        raise RuntimeError("generator crashed")
+
+    monkeypatch.setattr(jobs, "generate_synthetic", boom)
+    with pytest.raises(RuntimeError):
+        jobs.create_dataset_job(record, "16MB", 1)
+    data = (await client.get("/datasets/warehouse-fleet-a")).json()
+    assert data["status"]["state"] == "failed"
+    assert [(v["version"], v["status"]) for v in data["versions"]] == [(1, "failed")]

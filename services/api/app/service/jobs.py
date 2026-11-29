@@ -130,6 +130,7 @@ def create_dataset_job(record: dict, chunk_bytes: str, workers: int) -> None:
         _pack(did, 1, manifest, chunk_bytes, workers, source="local" if staging.exists() else "b2", staging=staging)
     except Exception as e:
         records.set_status(prefix, "failed", "create failed", 1.0, str(e)[:500])
+        _set_version(did, {**queued_version(did, 1, chunk_bytes), "status": "failed"})
         raise
     finally:
         shutil.rmtree(staging, ignore_errors=True)

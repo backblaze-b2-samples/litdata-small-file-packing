@@ -5,7 +5,7 @@
 Keep every run's evidence (counts, timings, device, versions, loss, checkpoint, exactly-once result) in the bucket next to the data, so runs from different hosts compare side by side.
 
 ## Used By
-- UI: `/runs` (all runs), `/runs/[id]` (report, loss chart, comparison bars, exactly-once badge, checkpoint download, delete)
+- UI: `/runs` (all runs), `/runs/[id]` (report, loss chart, comparison bars, exactly-once badge, checkpoint download, delete behind a confirmation dialog)
 - API: `GET /runs`, `GET /runs/{run_id}`, `GET /runs/{run_id}/checkpoint`, `DELETE /runs/{run_id}`
 - CLI: every `litpack.py train | benchmark` writes one (`--no-report` deletes it after printing)
 

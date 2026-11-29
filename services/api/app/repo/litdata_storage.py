@@ -19,9 +19,15 @@ true. obstore copies endpoint and credentials from the boto3 client but not
 its `user_agent_extra`, so `force_boto3_transport()` turns it off. Every
 LitData request then goes through boto3 with the config below.
 
-Every module that hands work to LitData imports this module, so the switch is
-re-applied inside spawned optimize workers and DataLoader workers too (they
-re-import the module that defines the function or dataset class they run).
+The switch is a module global, so it must also be applied inside every child
+process LitData spawns. Some children re-import this module on their own (a
+DataLoader worker unpickles our dataset class), but others do not: in 0.2.76
+`DataProcessor._start_uploaders` starts `_upload_fn` in its own process with
+only a `Dir` and `storage_options` as arguments, and that child never imports
+`app.*` by itself. So the switch travels with `storage_options`: its `config`
+is a `B2Config`, a `botocore.config.Config` subclass defined here, and
+unpickling it in any spawned child imports this module, which runs
+`force_boto3_transport()` before LitData builds a downloader.
 """
 
 import signal as _signal
@@ -82,6 +88,16 @@ def boto3_transport_forced() -> bool:
     return not downloader.obstore_usable()
 
 
+class B2Config(Config):
+    """botocore `Config` whose unpickling imports this module (and so disables obstore).
+
+    pickle stores the class by reference (`app.repo.litdata_storage.B2Config`), so
+    a spawned process that receives `storage_options()` imports this module first,
+    which runs `force_boto3_transport()` at import time. Behaviour is otherwise
+    identical to `Config`.
+    """
+
+
 def storage_options() -> dict:
     """Options passed to `optimize`, `StreamingDataset` and LitData's S3 client."""
     return {
@@ -89,7 +105,7 @@ def storage_options() -> dict:
         "region_name": settings.b2_region,
         "aws_access_key_id": settings.b2_application_key_id,
         "aws_secret_access_key": settings.b2_application_key,
-        "config": Config(
+        "config": B2Config(
             signature_version="s3v4",
             retries={"mode": "standard", "total_max_attempts": 5},
             user_agent_extra=USER_AGENT_EXTRA,

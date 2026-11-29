@@ -34,7 +34,7 @@ Turn a small-file sensor corpus (synthetic, or an existing raw prefix in B2) int
 - The API validates the form, writes `dataset.json` with v1 `queued`, and returns 202.
 - The job worker generates each item (one PNG, one NPY, one JSON) into local staging and uploads them with 32 parallel `put_object` calls, or scans an existing prefix for complete triplets.
 - It writes the raw manifest (index, keys, label, sha256 over the three files).
-- LitData `optimize` packs the original bytes into chunks under `v1/` through boto3 with the sample's user agent, then `version.json` records chunk and item counts.
+- LitData `optimize` packs the original bytes into chunks under `v1/` and uploads them through boto3 with the sample's user agent (obstore stays off in every LitData process, see [ARCHITECTURE.md](../../ARCHITECTURE.md#litdata-storage-boundary)), then `version.json` records chunk and item counts.
 - A new version re-reads the raw files from B2 (the real "convert a small-file bucket" path).
 
 ## Edge Cases

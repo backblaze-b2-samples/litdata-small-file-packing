@@ -82,7 +82,7 @@ services/api/
 ## Boundary Invariants
 
 - **No external SDK leakage**: `boto3` is only imported in `app/repo/`. LitData builds its own boto3 client, but only from `repo/litdata_storage.py::storage_options()`, so endpoint, credentials and user agent are declared once.
-- **One user agent on every request**: the sample's client (`repo/b2_client.py`) and LitData's client both send `b2ai-litdata-small-file-packing`. See [LitData storage boundary](#litdata-storage-boundary).
+- **One user agent on both S3 clients**: the sample's client (`repo/b2_client.py`) and the boto3 client LitData builds both send `b2ai-litdata-small-file-packing`; LitData's obstore transport, which would drop it, is off in every process. See [LitData storage boundary](#litdata-storage-boundary) for what was verified on real requests.
 - **No raw dicts at boundaries**: data crossing layer boundaries uses typed Pydantic models; B2 records are validated into them on read.
 - **No cross-layer mutable state**: configuration is read-only after init. Intra-layer state is module-local and lock-guarded: the listing cache, connectivity cache and download counter in `repo/`, the job status mirror in `service/records.py`, the open `StreamingDataset` cache in `service/streaming.py`, rate-limit and metrics state in `runtime/`.
 - **Background work**: the kit's listing cache refresh thread, plus the single job worker in `service/jobs.py`. LitData `optimize` and `StreamingDataLoader` start their own spawned processes from that worker.
@@ -109,13 +109,26 @@ by the tests named below:
   not `user_agent_extra`, so `force_boto3_transport()` sets
   `litdata.streaming.downloader._OBSTORE_AVAILABLE = False`. That global gates
   every obstore path (`obstore_usable()`); there is no environment variable for
-  it. The module re-applies it on import, and every LitData worker re-imports it
-  (spawned optimize workers import `service/packing.py`, DataLoader workers
-  import `service/streaming.py`).
-- Evidence: `tests/test_litdata_storage.py` asserts the client LitData builds
-  carries our endpoint and `user_agent_extra`, and that async (obstore) upload
-  is disabled; `live_tests/test_litdata_b2.py` captures the `User-Agent` header
-  on real LitData download requests against B2.
+  it. The module applies it on import. Spawned children need it too, and not
+  all of them import this sample's code: with `keep_data_ordered=True`,
+  `DataProcessor._start_uploaders` runs `_upload_fn` in its own process whose
+  only arguments are a `Dir` and `storage_options`. So `storage_options()`
+  carries `config=B2Config(...)`, a `botocore.config.Config` subclass defined in
+  `repo/litdata_storage.py`; pickle stores it by reference, so unpickling it in
+  any child imports that module and turns obstore off before LitData builds a
+  downloader. With the default `keep_data_ordered=False` (this sample's
+  setting), uploads run on I/O threads in the calling process.
+- Evidence, hermetic: `tests/test_litdata_storage.py` asserts the client
+  LitData builds carries our endpoint and `user_agent_extra`, that async
+  (obstore) upload is disabled, and that a spawn-mode child given only
+  `storage_options()` and litdata sees obstore off, with a plain `Config`
+  control that leaves it on.
+- Evidence, live: `live_tests/test_litdata_b2.py` captures the `User-Agent`
+  header on LitData random-access downloads, and records every boto3 request in
+  every process (`live_tests/ua_probe.py`) to assert that each chunk and
+  `index.json` upload from `optimize` went through boto3 with the user agent,
+  in both upload modes (`test_optimize_uploads_carry_user_agent`, 200 items)
+  and in the end-to-end run.
 
 ## Deployment
 
@@ -167,7 +180,7 @@ External provisioning and deployment remain explicit user-approved actions.
 See [docs/SECURITY.md](docs/SECURITY.md) for full security documentation.
 
 - **Frontend -> API**: CORS-restricted to configured origins. `CORSMiddleware` is registered LAST in `main.py` (outermost) so it wraps every response, including uncaught-exception 500s. See [docs/RELIABILITY.md](docs/RELIABILITY.md#error-handling). A per-IP rate-limit middleware sits inner to CORS; POST, PATCH and DELETE use the tighter tier. See [docs/SECURITY.md](docs/SECURITY.md#rate-limiting).
-- **API (and LitData workers) -> B2**: application key, signature v4, the sample's user agent on every request.
+- **API (and LitData workers) -> B2**: application key, signature v4, the sample's user agent on every boto3 client (obstore, which would drop it, is off).
 - **Client -> B2**: presigned GETs only (frame previews, chunk and checkpoint downloads, bucket explorer). No browser writes.
 
 ## Data Flows
