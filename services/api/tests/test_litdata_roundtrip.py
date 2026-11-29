@@ -61,6 +61,9 @@ def test_random_access_returns_item_with_matching_checksum(packed):
         assert item["checksum_ok"]
         assert item["sha256"] == by_index[item["index"]]["sha256"]
         assert item["frame_png"].startswith(b"\x89PNG")
+    # Positions are LitData's; each one holds exactly one generated item. With
+    # optimize's shared work queue the two numberings need not match.
+    assert sorted(ds[i]["index"] for i in range(ITEMS)) == list(range(ITEMS))
 
 
 def test_two_worker_epoch_reads_every_item_exactly_once(packed):

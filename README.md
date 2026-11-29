@@ -147,6 +147,10 @@ root, and run any command against a dataset created elsewhere.
 From `RUN_LIVE_B2_TESTS=1 pnpm test:live:b2` against a real B2 bucket on a
 macOS arm64 laptop (14 CPU cores, CPU only), LitData 0.2.76, PyTorch 2.15.0,
 on 2026-11-28. All numbers are measured on this run, on this host and network.
+These end-to-end runs used the code at the "Scaffold litdata-small-file-packing"
+commit, before the `B2Config` change described below; they were not repeated
+afterwards. The shorter upload user-agent test
+(`test_optimize_uploads_carry_user_agent`) ran on the current code.
 
 | Check | 10,000 items (30,000 files) | 2,000 items (6,000 files) |
 | --- | --- | --- |
@@ -175,8 +179,8 @@ One fix came out of these runs: deleting a dataset right after a run of about
 70,000 requests met B2 `SlowDown` responses, so bulk deletes now back off and
 retry (`repo/b2_bulk.py::_with_backoff`). The 10,000-item run's own cleanup
 was one of those failures; its prefixes (`optimized/live-20261128-205401/` and
-`raw/live-20261128-205401-r*`) were removed afterwards, and a listing on
-2026-11-28 shows 0 objects left under either.
+`raw/live-20261128-205401-r*`) were removed afterwards. A point-in-time listing
+taken on 2026-11-28 showed 0 objects under either.
 
 ## User-agent propagation (LitData 0.2.76)
 
@@ -220,12 +224,14 @@ installed LitData source, with what was checked on real B2 requests at the end:
   (one worker) in both upload modes and finds every chunk and `index.json`
   upload in the botocore request log with the user agent. obstore requests
   never reach botocore, so a missing upload would fail it. The run on
-  2026-11-28 (LitData 0.2.76), saved by the test to
-  `.local/live-evidence-ua-upload.json`: in-process I/O threads, 6 of 6 upload
+  2026-11-28 (LitData 0.2.76) on the current code; the test writes its counts
+  locally to `.local/live-evidence-ua-upload.json` each time it runs (that file
+  is not committed): in-process I/O threads, 6 of 6 upload
   requests carried the user agent, all from the test process; spawned uploader,
   6 of 6, with the 5 chunk uploads sent from a separate child process and
-  `index.json` from the test process. The end-to-end test now makes the same upload
-  assertion on the dataset it packs.
+  `index.json` from the test process. The end-to-end test also contains the same
+  upload assertion on the dataset it packs; that assertion was added after the
+  end-to-end runs above and has not run live yet.
 
 Full write-up: [ARCHITECTURE.md](ARCHITECTURE.md#litdata-storage-boundary).
 
@@ -239,8 +245,7 @@ device, versions, timings and request counts).
       (`litpack.py generate --items 50000`), then on host B in another location
       run `benchmark --items all` and `train --full-epoch`. Record per host:
       packed epoch seconds, items/s, request counts, exactly-once result.
-- [ ] **GPU reference run.** On a cloud GPU host (for example an NVIDIA A16
-      instance), `pnpm run setup`
+- [ ] **GPU reference run.** On a CUDA GPU host, `pnpm run setup`
       (or install the lock), then `train --batch-size 128 --num-workers 4 --max-steps 1000`
       and `benchmark --items all --concurrency 64`. Record: device (`cuda`),
       GPU type, region, LitData version, `gpu_utilization`, items/s, training

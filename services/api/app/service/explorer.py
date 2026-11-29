@@ -1,6 +1,7 @@
 """Read-side views of one dataset (chunk explorer, raw files, item inspector) and dashboard totals."""
 
 import base64
+import logging
 import re
 from functools import lru_cache
 
@@ -11,6 +12,8 @@ from app.service import records, reports, streaming
 from app.service.datasets import DatasetError, DatasetNotFoundError, list_datasets, require_record
 from app.types.datasets import LABELS, ChunkInfo, ChunkList, ItemView, RawFile, RawFileList
 from app.types.runs import BenchmarkSummary, DatasetStats
+
+logger = logging.getLogger(__name__)
 
 RECENT_REPORTS = 25
 
@@ -86,11 +89,17 @@ def get_item(dataset_id: str, version_no: int, index: int) -> ItemView:
         item = streaming.read_item(dataset_id, version_no, index)
     except IndexError as e:
         raise DatasetError(str(e)) from None
+    item_index = int(item["index"])
+    if item_index != index:
+        # optimize's workers share one queue (keep_data_ordered=False), so LitData's
+        # position and the item's own generated index can differ. Label, frame and
+        # checksum belong to the stored item, so report its index, not the position.
+        logger.info("ds[%d] in %s v%d holds item index %d", index, dataset_id, version_no, item_index)
     manifest = {int(e["index"]): e["sha256"] for e in records.read_manifest(dataset_id)}
-    expected = manifest.get(item["index"], "")
+    expected = manifest.get(item_index, "")
     lidar = item["lidar"]
     return ItemView(
-        index=index,
+        index=item_index,
         label=LABELS[item["label"]],
         frame_png_base64=base64.b64encode(item["frame_png"]).decode(),
         lidar_xy=[(round(float(x), 3), round(float(y), 3)) for x, y in lidar[:, :2]],

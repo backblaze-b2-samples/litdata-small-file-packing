@@ -18,7 +18,7 @@ Read any single item by index straight from the packed chunks on B2 (LitData ran
 - Pattern exemplar: `services/api/app/service/streaming.py`
 
 ## Inputs
-- dataset_id, version, index (path). `index` is LitData's global index (0 to item_count - 1).
+- dataset_id, version, index (path). `index` is LitData's global index (0 to item_count - 1). The response's `index` is the stored item's own generated index, which can differ from the position because `optimize` workers share one work queue and do not preserve input order; label, frame and checksum always belong to that stored item.
 
 ## Outputs
 - `ItemView`: label, frame PNG (base64), 256 lidar (x, y) points, named telemetry, recomputed sha256, manifest sha256, `checksum_ok`, chunk filename

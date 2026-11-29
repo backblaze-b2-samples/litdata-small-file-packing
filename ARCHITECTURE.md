@@ -131,8 +131,9 @@ by the tests named below:
   every process (`live_tests/ua_probe.py`) to assert that each chunk and
   `index.json` upload from `optimize` went through boto3 with the user agent,
   in both upload modes (`test_optimize_uploads_carry_user_agent`, 200 items)
-  and in the end-to-end run. The upload check saves its per-mode counts and
-  uploading pids to `.local/live-evidence-ua-upload.json`.
+  and in the end-to-end run. When you run it, the upload check writes its per-mode
+  counts and uploading pids locally to `.local/live-evidence-ua-upload.json`;
+  that file is not committed.
 
 ## Deployment
 

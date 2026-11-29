@@ -32,7 +32,7 @@ sample's CLI; they are not automated here.
 Audience note: a working reference for the "too many small files" problem, built
 on LitData's own packing and streaming tools configured for B2. Everything runs
 on local open source software (LitData, PyTorch, boto3); B2 credentials are the
-only secret. No external AI provider and no Genblaze.
+only secret. No external AI provider.
 
 ---
 
