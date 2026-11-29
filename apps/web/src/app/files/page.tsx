@@ -11,8 +11,8 @@ export default function FilesPage() {
         <div className="min-w-0">
           <h1 className="page-title">Files</h1>
           <p className="mt-1.5 max-w-prose text-sm text-muted-foreground">
-            Every object in the bucket: raw sensor files, LitData chunks and
-            run reports included. Click a file to preview it.
+            Every object this app&apos;s key can list: raw sensor files,
+            LitData chunks and run reports included. Click a file to preview it.
           </p>
         </div>
         <Button asChild size="sm" className="h-8 shrink-0">

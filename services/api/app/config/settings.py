@@ -1,6 +1,7 @@
 import json
 from pathlib import Path
 
+from pydantic import field_validator
 from pydantic_settings import BaseSettings
 
 # The B2 configuration contract, declared once as data. `scripts/doctor.mjs`
@@ -68,11 +69,18 @@ class Settings(BaseSettings):
     # subdirectory before each timed epoch so the read is cold.
     litdata_cache_dir: str = ""
 
-    # Optional confinement for key-addressed reads/deletes. Empty by default so
-    # the by-key routes accept any key shape (they deliberately support nested
-    # folders and reserved-word segments). Point a fork at a bucket shared with
-    # other data? Set to e.g. "uploads/" to restrict all key ops to app uploads.
+    # Optional confinement for key-addressed reads/deletes AND the bucket
+    # explorer's listings (/files, /files/stats). Empty by default so the by-key
+    # routes accept any key shape. Set it to "litdata/" when the B2 key is
+    # restricted to that prefix: such a key cannot list the bucket root.
+    # Normalized to end with "/" so "litdata" cannot match "litdata-other/".
     allowed_key_prefix: str = ""
+
+    @field_validator("allowed_key_prefix")
+    @classmethod
+    def _slash_terminated(cls, value: str) -> str:
+        value = value.strip().strip("/")
+        return f"{value}/" if value else ""
 
     # Full-bucket listing cache (repo/list_cache.py). Both /files and
     # /files/stats need every object, and paginating a 16k-object bucket takes

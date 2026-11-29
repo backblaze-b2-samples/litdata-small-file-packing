@@ -62,7 +62,7 @@ and deletes. Without it those two routes fail.
 
 - Empty keys rejected
 - Path traversal patterns rejected (`../`, `%2e%2e`, backslashes, null bytes)
-- Optional prefix confinement: set `ALLOWED_KEY_PREFIX` (e.g. `litdata/`) to restrict key-addressed reads/deletes when the bucket is shared with other workloads. Empty by default: the by-key routes otherwise accept arbitrary folder and reserved-word keys by design.
+- Optional prefix confinement: set `ALLOWED_KEY_PREFIX` (e.g. `litdata/`) to restrict key-addressed reads/deletes and the explorer's listings when the bucket is shared with other workloads or the key is prefix-restricted. A missing trailing slash is added. Empty by default: the by-key routes otherwise accept arbitrary folder and reserved-word keys by design.
 
 ## Download Safety
 

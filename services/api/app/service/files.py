@@ -90,8 +90,8 @@ def warm_listing_cache() -> None:
 
 
 def get_files(prefix: str = "", limit: int = 100) -> list[FileMetadata]:
-    # SECURITY: this lists the whole bucket (or `prefix`) with no per-user
-    # filter — see docs/SECURITY.md. A multi-tenant clone must scope this to
+    # SECURITY: this lists the whole bucket (or `prefix`; confined to
+    # ALLOWED_KEY_PREFIX when set) with no per-user filter — see docs/SECURITY.md. A multi-tenant clone must scope this to
     # the caller's own prefixes, or users see each other's files.
     if limit < 1 or limit > 1000:
         raise ValueError("Limit must be between 1 and 1000")

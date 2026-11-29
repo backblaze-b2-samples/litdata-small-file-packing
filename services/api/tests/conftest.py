@@ -81,6 +81,16 @@ def reset_shared_module_state():
 
 
 @pytest.fixture(autouse=True)
+def default_key_prefix(monkeypatch):
+    """Run every test with ALLOWED_KEY_PREFIX unset, whatever the developer's
+    env file holds (the README recommends setting it with a scoped key). Tests
+    about the prefix set it themselves."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "allowed_key_prefix", "")
+
+
+@pytest.fixture(autouse=True)
 def isolate_download_counter(tmp_path, monkeypatch):
     """Redirect the persisted download counter to a temp file per test and
     reset the in-memory counter to 0. Keeps tests hermetic and prevents

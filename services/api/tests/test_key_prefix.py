@@ -48,6 +48,7 @@ async def test_key_inside_allowed_prefix_allowed(client, monkeypatch):
 @pytest.mark.asyncio
 async def test_arbitrary_key_allowed_by_default(client, monkeypatch):
     # Default (empty prefix) preserves the by-key routes' arbitrary-key support.
+    monkeypatch.setattr(settings, "allowed_key_prefix", "")
     monkeypatch.setattr(files_service, "get_file_metadata", _fake_metadata)
 
     resp = await client.get(
@@ -82,9 +83,34 @@ def test_listing_unchanged_without_allowed_prefix(monkeypatch):
     from app.repo import b2_client
 
     seen: list[str] = []
+    monkeypatch.setattr(settings, "allowed_key_prefix", "")
     monkeypatch.setattr(
         b2_client, "_fetch_all_objects", lambda p: seen.append(p) or []
     )
     b2_client.list_files("")
     b2_client.list_files("other/")
     assert seen == ["", "other/"]
+
+
+def test_allowed_prefix_normalized_to_trailing_slash():
+    from app.config.settings import Settings
+
+    assert Settings(allowed_key_prefix="litdata").allowed_key_prefix == "litdata/"
+    assert Settings(allowed_key_prefix="/litdata/").allowed_key_prefix == "litdata/"
+    assert Settings(allowed_key_prefix="").allowed_key_prefix == ""
+
+
+def test_stats_and_prewarm_use_allowed_prefix(monkeypatch):
+    from app.repo import b2_client
+
+    seen: list[str] = []
+
+    def fake_fetch(prefix: str) -> list[dict]:
+        seen.append(prefix)
+        return []
+
+    monkeypatch.setattr(settings, "allowed_key_prefix", "litdata/")
+    monkeypatch.setattr(b2_client, "_fetch_all_objects", fake_fetch)
+    b2_client.get_upload_stats()
+    b2_client.list_files("")  # served from the cache populated just above
+    assert seen == ["litdata/"]

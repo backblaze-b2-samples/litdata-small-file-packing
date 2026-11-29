@@ -514,18 +514,18 @@ The README "Correctness evidence" table records the numbers from that run.
 
 ---
 
-## 9. Deliverable checklist for the builder
+## 9. Build order
 
-1. Copy the kit tree, strip `.git`, write `docs/exec-plans/sample.json` from
-   section 5, apply the rename table (section 6).
+1. Start from the starter-kit tree, write `docs/exec-plans/sample.json` from
+   section 5 and apply the rename table (section 6).
 2. Confirm LitData endpoint and user-agent propagation for `optimize` and
-   streaming in the pinned version (section 3); record the finding.
-3. Trim upload; keep the bucket explorer and spine (section 2).
-4. Add repo/service/runtime modules, CLI and background jobs (sections 2 and 3).
-5. Build the web pages: datasets list/create, detail with chunk explorer, item
-   inspector, edit, delete, run panel; runs list and report; dashboard (all five
-   verbs, form UX from section 4).
-6. Dependencies and lock (section 7); docs and stubs (section 5); regenerate the
-   OpenAPI contract, web seam and doc regions.
-7. `pnpm verify` green; run `/b2-doctor`; commit inside the sample repo. Do not
-   push, take screenshots or touch sibling samples.
+   streaming in the pinned version (section 3) and record the finding.
+3. Remove upload; keep the bucket explorer and the app shell (section 2).
+4. Add the repo, service and runtime modules, the CLI and background jobs
+   (sections 2 and 3).
+5. Build the web pages: datasets list and create, dataset detail with chunk
+   explorer, item inspector, edit, delete and run panel; runs list and report;
+   dashboard (form UX from section 4).
+6. Pin dependencies (section 7), write the docs, and regenerate the OpenAPI
+   contract, the web seam and the doc regions.
+7. `pnpm verify` passes and the three B2 standards hold.
