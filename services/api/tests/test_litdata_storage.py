@@ -5,20 +5,20 @@ from app.repo import litdata_storage
 
 
 def test_storage_options_derive_endpoint_from_region(monkeypatch):
-    monkeypatch.setattr(settings, "b2_region", "eu-central-003")
+    monkeypatch.setattr(settings, "b2_region", "region-under-test")
     opts = litdata_storage.storage_options()
-    assert opts["endpoint_url"] == "https://s3.eu-central-003.backblazeb2.com"
-    assert opts["region_name"] == "eu-central-003"
+    assert opts["endpoint_url"] == "https://s3.region-under-test.backblazeb2.com"
+    assert opts["region_name"] == "region-under-test"
     assert opts["config"].user_agent_extra == "b2ai-litdata-small-file-packing"
 
 
 def test_litdata_builds_its_client_with_our_endpoint_and_user_agent(monkeypatch):
     """Constructs litdata.streaming.client.S3Client exactly as optimize/StreamingDataset do."""
-    monkeypatch.setattr(settings, "b2_region", "us-west-004")
+    monkeypatch.setattr(settings, "b2_region", "other-test-region")
     monkeypatch.setattr(settings, "b2_application_key_id", "test-key-id")
     monkeypatch.setattr(settings, "b2_application_key", "test-key")
     client = litdata_storage.litdata_client()
-    assert client.meta.endpoint_url == "https://s3.us-west-004.backblazeb2.com"
+    assert client.meta.endpoint_url == "https://s3.other-test-region.backblazeb2.com"
     assert client.meta.config.user_agent_extra == "b2ai-litdata-small-file-packing"
     assert "b2ai-litdata-small-file-packing" in client.meta.config.user_agent_extra
 
