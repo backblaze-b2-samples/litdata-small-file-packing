@@ -122,13 +122,17 @@ by the tests named below:
   LitData builds carries our endpoint and `user_agent_extra`, that async
   (obstore) upload is disabled, and that a spawn-mode child given only
   `storage_options()` and litdata sees obstore off, with a plain `Config`
-  control that leaves it on.
+  control that leaves it on. `tests/test_litdata_roundtrip.py::
+  test_obstore_is_off_inside_spawned_dataloader_workers` iterates a real
+  `StreamingDataLoader` (2 workers, spawn context) and every item reports
+  obstore off from inside its worker.
 - Evidence, live: `live_tests/test_litdata_b2.py` captures the `User-Agent`
   header on LitData random-access downloads, and records every boto3 request in
   every process (`live_tests/ua_probe.py`) to assert that each chunk and
   `index.json` upload from `optimize` went through boto3 with the user agent,
   in both upload modes (`test_optimize_uploads_carry_user_agent`, 200 items)
-  and in the end-to-end run.
+  and in the end-to-end run. The upload check saves its per-mode counts and
+  uploading pids to `.local/live-evidence-ua-upload.json`.
 
 ## Deployment
 

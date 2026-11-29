@@ -6,14 +6,16 @@ suite stays hermetic. The B2 version of this flow is live_tests/test_litdata_b2.
 """
 
 import functools
+import os
 
 import pytest
 import torch
-from litdata import optimize
+from litdata import StreamingDataLoader, optimize
 
 from app.service import packing, streaming, training
 from app.service.model import load_checkpoint, parameter_count
 from app.service.sensors import generate_item
+from tests.litdata_worker_probe import TransportProbeDataset
 
 ITEMS = 240
 
@@ -69,6 +71,23 @@ def test_two_worker_epoch_reads_every_item_exactly_once(packed):
     result = streaming.check_exactly_once(pairs, packed["manifest"])
     assert result.passed, result
     assert result.yielded == result.unique == ITEMS
+
+
+def test_obstore_is_off_inside_spawned_dataloader_workers(packed):
+    """Each `StreamingDataLoader` worker (spawn context) reads with obstore off.
+
+    A fresh spawn interpreter starts with obstore usable (see the control in
+    test_litdata_storage); the worker turns it off only because unpickling the
+    dataset imports the module that forces the boto3 transport."""
+    ds = TransportProbeDataset(input_dir=str(packed["out"]), cache_dir=str(packed["root"] / "workers"))
+    loader = StreamingDataLoader(ds, batch_size=40, num_workers=2, multiprocessing_context="spawn")
+    flags, pids = [], set()
+    for batch in loader:
+        flags += batch["obstore_usable"].tolist()
+        pids |= set(batch["worker_pid"].tolist())
+    assert len(flags) == ITEMS
+    assert not any(flags)
+    assert len(pids) == 2 and os.getpid() not in pids
 
 
 def test_exactly_once_detects_duplicates_and_bad_checksums(packed):

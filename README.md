@@ -173,7 +173,10 @@ cost seen from the write side: 30,000 PUTs.
 
 One fix came out of these runs: deleting a dataset right after a run of about
 70,000 requests met B2 `SlowDown` responses, so bulk deletes now back off and
-retry (`repo/b2_bulk.py::_with_backoff`).
+retry (`repo/b2_bulk.py::_with_backoff`). The 10,000-item run's own cleanup
+was one of those failures; its prefixes (`optimized/live-20261128-205401/` and
+`raw/live-20261128-205401-r*`) were removed afterwards, and a listing on
+2026-11-28 shows 0 objects left under either.
 
 ## User-agent propagation (LitData 0.2.76)
 
@@ -209,13 +212,19 @@ installed LitData source, with what was checked on real B2 requests at the end:
   client carries our endpoint and `user_agent_extra`, that obstore is off, and
   that a spawn-mode child receiving only `storage_options()` and litdata sees
   obstore off (a plain `Config` in the same child leaves it on).
+  `tests/test_litdata_roundtrip.py` iterates a `StreamingDataLoader` with two
+  spawned workers and asserts obstore is off inside each one.
 - Evidence, live on B2: the end-to-end run captured the `User-Agent` on 44 of
   44 LitData random-access download requests.
   `test_optimize_uploads_carry_user_agent` packs 200 items with `optimize`
   (one worker) in both upload modes and finds every chunk and `index.json`
-  upload in the botocore request log with the user agent, the spawned-uploader
-  case from a child process. obstore requests never reach botocore, so a
-  missing upload would fail it. The end-to-end test now makes the same upload
+  upload in the botocore request log with the user agent. obstore requests
+  never reach botocore, so a missing upload would fail it. The run on
+  2026-11-28 (LitData 0.2.76), saved by the test to
+  `.local/live-evidence-ua-upload.json`: in-process I/O threads, 6 of 6 upload
+  requests carried the user agent, all from the test process; spawned uploader,
+  6 of 6, with the 5 chunk uploads sent from a separate child process and
+  `index.json` from the test process. The end-to-end test now makes the same upload
   assertion on the dataset it packs.
 
 Full write-up: [ARCHITECTURE.md](ARCHITECTURE.md#litdata-storage-boundary).

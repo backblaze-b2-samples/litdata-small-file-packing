@@ -32,8 +32,7 @@ sample's CLI; they are not automated here.
 Audience note: a working reference for the "too many small files" problem, built
 on LitData's own packing and streaming tools configured for B2. Everything runs
 on local open source software (LitData, PyTorch, boto3); B2 credentials are the
-only secret. No external AI provider and no Genblaze (the description names
-neither).
+only secret. No external AI provider and no Genblaze.
 
 ---
 
@@ -211,7 +210,7 @@ the latest benchmark, recent runs table, loss chart of the latest training run.
 ```
 
 Each dataset owns distinct robot ids (`<dataset_id>-r01`, `<dataset_id>-r02`), keeping
-`raw/<robot>/<session>/` exactly as the card states and still prefix-deletable
+`raw/<robot>/<session>/` as the workflow defines it and still prefix-deletable
 per dataset (`<root>raw/<dataset_id>-r`). `SAMPLE_ROOT_PREFIX` (optional,
 default `litdata/`) must sit inside `ALLOWED_KEY_PREFIX` when that is set; the
 README documents a B2 application key restricted to the bucket with

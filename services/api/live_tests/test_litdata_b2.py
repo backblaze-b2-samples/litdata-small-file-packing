@@ -12,7 +12,8 @@ sends from its spawned uploader process. It deletes only its own dataset and
 run prefixes, and writes the numbers to `.local/live-evidence.json`.
 
 `test_optimize_uploads_carry_user_agent` is the short check of the upload path
-alone (200 items, one worker, a throwaway `ua-probe/` prefix it deletes).
+alone (200 items, one worker, a throwaway `ua-probe/` prefix it deletes); it
+writes one entry per upload mode to `.local/live-evidence-ua-upload.json`.
 """
 
 import functools
@@ -29,6 +30,7 @@ from ua_probe import PROBE_ENV, probe_options, read_log
 ITEMS = int(os.environ.get("LIVE_ITEMS", "10000"))
 UA = "b2ai-litdata-small-file-packing"
 EVIDENCE = Path(__file__).resolve().parents[3] / ".local" / "live-evidence.json"
+UA_EVIDENCE = EVIDENCE.with_name("live-evidence-ua-upload.json")
 
 
 def _window_mean(values: list[float], n: int = 10) -> tuple[float, float]:
@@ -109,11 +111,18 @@ def test_optimize_uploads_carry_user_agent(monkeypatch, tmp_path, keep_data_orde
         summary = {
             "keep_data_ordered": keep_data_ordered,
             "items": 200, "chunks": len(chunks), "upload_requests": len(uploads),
+            "upload_requests_with_user_agent": sum(UA in r["user_agent"] for r in uploads),
             "chunk_upload_pids": sorted(chunk_pids),
             "uploader_pids": sorted({r["pid"] for r in uploads}), "test_pid": os.getpid(),
             "sample_user_agent": uploads[0]["user_agent"],
+            "litdata": litdata_storage.litdata_version(),
+            "recorded_at": time.strftime("%Y-%m-%dT%H:%M:%S%z"),
         }
         print(json.dumps(summary, indent=2))  # noqa: T201
+        saved = json.loads(UA_EVIDENCE.read_text()) if UA_EVIDENCE.exists() else {}
+        saved["spawned-uploader" if keep_data_ordered else "node-io-threads"] = summary
+        UA_EVIDENCE.parent.mkdir(parents=True, exist_ok=True)
+        UA_EVIDENCE.write_text(json.dumps(saved, indent=2) + "\n")
     finally:
         b2_bulk.delete_prefix(prefix)
 
