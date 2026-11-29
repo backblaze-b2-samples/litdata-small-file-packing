@@ -54,3 +54,37 @@ async def test_arbitrary_key_allowed_by_default(client, monkeypatch):
         "/files-by-key/metadata", params={"key": "tenant-a/reports/q1.txt"}
     )
     assert resp.status_code == 200
+
+
+def test_listing_narrowed_to_allowed_prefix(monkeypatch):
+    # A B2 key restricted to a prefix cannot list the bucket root, so the
+    # explorer's root listing must ask B2 for the allowed prefix instead.
+    from app.repo import b2_client
+
+    seen: list[str] = []
+
+    def fake_fetch(prefix: str) -> list[dict]:
+        seen.append(prefix)
+        return [
+            {"Key": "litdata/raw/a.bin", "Size": 1, "LastModified": datetime.now(UTC)}
+        ]
+
+    monkeypatch.setattr(settings, "allowed_key_prefix", "litdata/")
+    monkeypatch.setattr(b2_client, "_fetch_all_objects", fake_fetch)
+
+    assert [f.key for f in b2_client.list_files("")] == ["litdata/raw/a.bin"]
+    assert b2_client.list_files("litdata/raw/")[0].key == "litdata/raw/a.bin"
+    assert b2_client.list_files("other/") == []
+    assert seen == ["litdata/", "litdata/raw/"]
+
+
+def test_listing_unchanged_without_allowed_prefix(monkeypatch):
+    from app.repo import b2_client
+
+    seen: list[str] = []
+    monkeypatch.setattr(
+        b2_client, "_fetch_all_objects", lambda p: seen.append(p) or []
+    )
+    b2_client.list_files("")
+    b2_client.list_files("other/")
+    assert seen == ["", "other/"]

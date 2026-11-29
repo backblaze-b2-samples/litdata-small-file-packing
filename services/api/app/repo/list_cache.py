@@ -19,8 +19,9 @@ So the cache has three states, and only the first can make a caller wait:
    uploads and deletes call `invalidate()`, which drops the entry so the next
    read blocks on a genuinely fresh scan.
 
-Only the empty prefix is cached — caching client-supplied `?prefix=` values
-would grow unbounded. Thread-safe: the B2 handlers run in Starlette's
+Only the listing root is cached: the empty prefix, or `allowed_key_prefix` when
+that confines listings (a prefix-restricted B2 key cannot list the bucket root).
+Caching client-supplied `?prefix=` values would grow unbounded. Thread-safe: the B2 handlers run in Starlette's
 threadpool.
 """
 
@@ -84,10 +85,10 @@ def cached_listing(prefix: str, fetch: Fetch) -> list[dict]:
     (never sort/mutate in place). Propagates whatever `fetch` raises, except
     from a background refresh (logged, and the stale snapshot keeps serving).
     """
-    # Non-empty prefixes are neither cached nor deduplicated, so routing them
+    # Prefixes below the listing root are neither cached nor deduplicated, so routing them
     # through the single-flight lock would serialize unrelated scans for no
     # benefit. Scan them directly (bounded by rate limiting).
-    if prefix != "":
+    if prefix != settings.allowed_key_prefix:
         return fetch(prefix)
 
     entry = _entry(prefix)

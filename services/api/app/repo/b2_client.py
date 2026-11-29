@@ -88,7 +88,25 @@ def _list_all_objects(prefix: str = "") -> list[dict]:
     The returned list is shared and cached — callers must treat it as read-only
     (never sort/mutate in place). Raises RuntimeError on S3 failure.
     """
-    return cached_listing(prefix, _fetch_all_objects)
+    scoped = _scoped_prefix(prefix)
+    if scoped is None:
+        return []
+    return cached_listing(scoped, _fetch_all_objects)
+
+
+def _scoped_prefix(prefix: str) -> str | None:
+    """Confine a listing to `settings.allowed_key_prefix` when it is set.
+
+    A B2 key restricted to a prefix cannot list the bucket root (B2 answers
+    AccessDenied), so a root or parent-of-root listing is narrowed to the
+    allowed prefix. A prefix outside it returns None: nothing to list.
+    """
+    allowed = settings.allowed_key_prefix
+    if not allowed or prefix.startswith(allowed):
+        return prefix
+    if allowed.startswith(prefix):
+        return allowed
+    return None
 
 
 def prewarm_listing() -> None:
@@ -97,7 +115,7 @@ def prewarm_listing() -> None:
     Returns immediately. Without it the first user to open the dashboard or the
     file browser waits out the cold scan (8-20s on a 16k-object bucket).
     """
-    _prewarm_list_cache("", _fetch_all_objects)
+    _prewarm_list_cache(settings.allowed_key_prefix, _fetch_all_objects)
 
 
 def _fetch_all_objects(prefix: str) -> list[dict]:

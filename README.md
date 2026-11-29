@@ -109,8 +109,9 @@ Everything the sample writes sits under one prefix (`SAMPLE_ROOT_PREFIX`,
 default `litdata/`): `litdata/raw/`, `litdata/optimized/` and `litdata/reports/`.
 When you create the application key, restrict it to your bucket **and** to the
 file name prefix `litdata/` (read and write). A leaked key then cannot touch
-anything else in the bucket, and the full-bucket explorer at `/files` shows only
-what that key can list. Details: [docs/SECURITY.md](docs/SECURITY.md#scoped-b2-application-key).
+anything else in the bucket. Also set `ALLOWED_KEY_PREFIX=litdata/` in `.env`:
+such a key cannot list the bucket root, so the explorer at `/files` then lists
+only under that prefix. Details: [docs/SECURITY.md](docs/SECURITY.md#scoped-b2-application-key).
 
 ### Supported local environments
 

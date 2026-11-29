@@ -23,8 +23,10 @@ application key restricted to the bucket **and** to the name prefix
 anything else in the bucket. If you set `ALLOWED_KEY_PREFIX` for the bucket
 explorer, the API refuses to start unless `SAMPLE_ROOT_PREFIX` sits inside it.
 
-The kit's full-bucket explorer (`/files`) can only show what that key can list,
-so a prefix-scoped key also scopes the explorer.
+A prefix-scoped key cannot list the bucket root: B2 answers `AccessDenied`. Set
+`ALLOWED_KEY_PREFIX=litdata/` with such a key, so the explorer (`/files`,
+`/files/stats`) lists only under that prefix, in addition to confining key reads
+and deletes. Without it those two routes fail.
 
 ## Prefix-scoped deletes
 
