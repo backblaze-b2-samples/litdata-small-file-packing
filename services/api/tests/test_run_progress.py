@@ -195,3 +195,37 @@ def test_a_slow_background_write_never_rewinds_the_live_status(bucket, monkeypat
         live({"step": step, "total": 50, "losses": losses, "items_per_second": 1.0, "device": "cpu"})
     live.close()
     assert records.get_status(prefix).step.startswith("step 20/50")
+
+
+def test_succeeded_status_is_never_served_beside_the_live_report(bucket, monkeypatch, tmp_path):
+    # Regression: the run page stops polling once the status says succeeded, so
+    # the poll that first sees "succeeded" must already get the final report,
+    # not the in-memory live snapshot (in-progress throughput, no epoch time).
+    seen: dict = {}
+    real_set_status = records.set_status
+
+    def spy(prefix, state, *a, **k):
+        real_set_status(prefix, state, *a, **k)
+        if state == "succeeded":
+            seen["at_success"] = reports.to_report(reports.read_report(RUN_ID))
+
+    def fake_train(*_a, on_step, **_k):
+        losses = [(s, 1.0 / s) for s in range(1, 41)]
+        on_step({"step": 40, "total": 40, "losses": losses, "items_per_second": 172.0, "device": "cpu"})
+        ckpt = tmp_path / "checkpoint.pt"
+        ckpt.write_bytes(b"x")
+        return {
+            "device": "cpu", "steps": 40, "items": 40, "seconds": 1.0, "items_per_second": 151.0,
+            "epoch_seconds": 14.5, "gpu_utilization": None, "losses": losses,
+            "exactly_once": _once(), "checkpoint_path": ckpt, "dataset_len": 4,
+        }
+
+    monkeypatch.setattr(records, "set_status", spy)
+    monkeypatch.setattr(training, "train", fake_train)
+    monkeypatch.setattr(reports, "upload_checkpoint", lambda run_id, _p: f"reports/{run_id}/checkpoint.pt")
+    runs.run_job(_report("train", batch_size=64, num_workers=0, max_steps=40, full_epoch=True))
+
+    final = seen["at_success"]
+    assert final.items_per_second == 151.0
+    assert final.training_epoch_seconds == 14.5
+    assert final.exactly_once is not None

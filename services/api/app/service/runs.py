@@ -70,14 +70,18 @@ def run_job(report: dict) -> None:
         else:
             _benchmark(report, manifest, prefix)
         reports.write_report(run_id, report)
+        # Drop the live snapshot BEFORE the terminal status: the run page stops
+        # polling on "succeeded", so that poll must already read the final report.
+        reports.clear_live(run_id)
         records.set_status(prefix, "succeeded", "report written", 1.0)
         logger.info("Run %s finished (%s)", run_id, report["kind"])
     except Exception as e:
         reports.write_report(run_id, report)
+        reports.clear_live(run_id)
         records.set_status(prefix, "failed", "run failed", 1.0, str(e)[:500])
         raise
     finally:
-        reports.clear_live(run_id)  # the final report and metrics are in B2 now
+        reports.clear_live(run_id)  # idempotent safety net
         b2_bulk.invalidate_listing()
 
 
