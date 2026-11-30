@@ -145,6 +145,9 @@ def create_dataset_job(record: dict, chunk_bytes: str, workers: int) -> None:
         else:
             manifest = scan_raw_prefix(record)
             records.update_dataset(did, lambda r: r.update(item_count=len(manifest)))
+        # One PUT of the whole item list; on a slow B2 tail it took ~17 s with
+        # the line still reading "6,000 of 6,000 files", so it gets its own stage.
+        records.set_status(prefix, "running", f"writing the item manifest to B2 ({len(manifest):,} items)", 0.6, persist=False)
         records.write_manifest(did, manifest)
         _pack(did, 1, manifest, chunk_bytes, workers, source="local" if staging.exists() else "b2", staging=staging)
     except Exception as e:

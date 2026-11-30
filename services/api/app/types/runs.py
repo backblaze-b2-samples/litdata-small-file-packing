@@ -129,6 +129,7 @@ class DatasetStats(ResponseModel):
     datasets: int
     items: int
     chunks: int
-    bytes: int
+    # None until the first full listing of the bucket finishes (it never blocks this read).
+    bytes: int | None = None
     latest_run: RunSummary | None = None
     latest_benchmark: BenchmarkSummary | None = None

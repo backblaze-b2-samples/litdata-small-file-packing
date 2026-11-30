@@ -9,6 +9,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { JobStatusBadge } from "@/components/common/job-status-badge";
+import { LoadingNotice } from "@/components/common/loading-notice";
 import { ChunkExplorer } from "@/components/datasets/chunk-explorer";
 import { DatasetDangerZone, EditDatasetForm } from "@/components/datasets/edit-and-delete";
 import { ItemInspector } from "@/components/datasets/item-inspector";
@@ -112,7 +113,17 @@ export default function DatasetPage() {
             <CardTitle className="card-title">Runs on this dataset</CardTitle>
           </CardHeader>
           <CardContent className="p-0">
-            {runs.error ? <ErrorState error={runs.error} onRetry={() => runs.refetch()} /> : <RunsTable runs={runs.data?.items ?? []} showDataset={false} />}
+            {runs.error ? (
+              <ErrorState error={runs.error} onRetry={() => runs.refetch()} />
+            ) : runs.isPending ? (
+              // Not the empty state: "No runs yet" before the query resolves would be a false claim.
+              <div className="p-5 space-y-2" aria-busy="true">
+                <LoadingNotice subject="runs on this dataset" bucketListing={false} />
+                <Skeleton className="h-24" />
+              </div>
+            ) : (
+              <RunsTable runs={runs.data.items} showDataset={false} />
+            )}
           </CardContent>
         </Card>
       </div>

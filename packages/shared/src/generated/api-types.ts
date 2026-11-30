@@ -94,7 +94,7 @@ export interface DatasetList {
 
 /** Totals behind the dashboard cards, scoped to the sample root prefix. */
 export interface DatasetStats {
-  bytes: number;
+  bytes: number | null;
   chunks: number;
   datasets: number;
   items: number;

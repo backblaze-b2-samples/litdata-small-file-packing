@@ -157,3 +157,50 @@ def test_background_refresh_failure_keeps_serving_the_old_snapshot(monkeypatch):
     assert _wait_for(lambda: not list_cache._refreshing)
     # Still serving the snapshot; the failure never reached the caller.
     assert list_cache.cached_listing("", boom) == [{"Key": "call-1"}]
+
+
+def test_snapshot_never_blocks_on_a_cold_cache(monkeypatch):
+    """The dashboard's stored-bytes total reads `snapshot`: a cold cache must
+    answer None at once (and start the scan), never wait out the scan."""
+    monkeypatch.setattr(settings, "list_cache_ttl_seconds", 300.0)
+    fetch = _CountingFetch(delay=0.3)
+
+    started = time.monotonic()
+    assert list_cache.snapshot("", fetch) is None
+    assert time.monotonic() - started < 0.2
+
+    assert _wait_for(lambda: not list_cache._refreshing and fetch.calls == 1)
+    assert list_cache.snapshot("", fetch) == [{"Key": "call-1"}]
+    assert fetch.calls == 1
+
+
+def test_snapshot_serves_the_last_scan_after_invalidation(monkeypatch):
+    """A finished job invalidates the cache; the next dashboard visit must not
+    pay a full cold scan for an approximate total."""
+    monkeypatch.setattr(settings, "list_cache_ttl_seconds", 300.0)
+    fetch = _CountingFetch()
+    list_cache.cached_listing("", fetch)
+    list_cache.invalidate()
+
+    fetch.delay = 0.3
+    started = time.monotonic()
+    assert list_cache.snapshot("", fetch) == [{"Key": "call-1"}]
+    assert time.monotonic() - started < 0.2
+
+    assert _wait_for(lambda: not list_cache._refreshing and fetch.calls == 2)
+    assert list_cache.snapshot("", fetch) == [{"Key": "call-2"}]
+
+
+def test_stored_bytes_sums_the_prefix_without_blocking(monkeypatch):
+    from app.repo import b2_bulk
+
+    def fetch(prefix: str) -> list[dict]:
+        time.sleep(0.2)
+        return [{"Key": "litdata/a", "Size": 3}, {"Key": "other/b", "Size": 5}]
+
+    monkeypatch.setattr(b2_bulk, "_fetch_all_objects", fetch)
+    started = time.monotonic()
+    assert b2_bulk.stored_bytes("litdata/") is None  # cold: answer now, scan behind
+    assert time.monotonic() - started < 0.15
+    assert _wait_for(lambda: not list_cache._refreshing and list_cache._entry("") is not None)
+    assert b2_bulk.stored_bytes("litdata/") == 3

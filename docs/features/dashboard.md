@@ -23,10 +23,10 @@ Show at a glance how much sensor data is packed, how fast the last run streamed 
 - None (loads automatically)
 
 ## Outputs
-- `DatasetStats`: datasets, items, chunks (succeeded versions), bytes under `SAMPLE_ROOT_PREFIX`, `latest_run` (`RunSummary`), `latest_benchmark` (packed and per-object seconds, items, ratio)
+- `DatasetStats`: datasets, items, chunks (succeeded versions), bytes under `SAMPLE_ROOT_PREFIX` (null until the first bucket listing has finished), `latest_run` (`RunSummary`), `latest_benchmark` (packed and per-object seconds, items, ratio)
 
 ## Flow
-- `GET /datasets/stats` lists dataset records, sums items and chunk counts, sums object sizes under the sample root (through the kit's shared listing cache) and reads the 25 newest run reports
+- `GET /datasets/stats` lists dataset records, sums items and chunk counts, sums object sizes under the sample root from the kit's shared listing cache without ever waiting on a scan (`b2_bulk.stored_bytes`: the cached listing, else the last completed scan, else null while a background scan runs) and reads the 25 newest run reports
 - Cards: datasets, items (with raw file count), LitData chunks, stored bytes, last run throughput and device, latest packed vs per-file read times
 - The loss chart picks the newest training run whose status is `succeeded` and loads its report
 - The runs table polls every 2 s while any listed run is queued or running
@@ -37,7 +37,7 @@ Show at a glance how much sensor data is packed, how fast the last run streamed 
 - Bytes include raw files, chunks and reports, so they exceed the packed size shown per version
 
 ## UX States
-- Loading: skeletons on cards, chart and table, each with visible loading text (`LoadingNotice`, `role="status"`) and `aria-busy` on the container, so the wait reads as loading. The stats endpoint runs its three B2 reads (dataset records with statuses, the sample-root listing, recent reports) concurrently. A cold sample-root listing (right after a job invalidates the listing cache) still takes about 20 seconds on a bucket with ~44,000 objects; the notice explains that wait
+- Loading: skeletons on cards, chart and table, each with visible loading text (`LoadingNotice`, `role="status"`) and `aria-busy` on the container, so the wait reads as loading. The stats endpoint reads dataset records with statuses and recent reports concurrently and never blocks on a full listing: a cold listing took 15-26 seconds on a ~65,000-object bucket and every finished job invalidates it. Until a listing exists the stored-bytes card reads "Counting…" and the query re-polls every 3 seconds
 - Empty: empty states pointing at the Datasets page ("Open datasets" in Recent runs); the header's primary "New dataset" button opens the create dialog directly
 - Loaded: populated cards, chart and table
 

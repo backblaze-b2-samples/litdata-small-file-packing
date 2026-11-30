@@ -225,8 +225,15 @@ export function useDatasets() {
   });
 }
 
+/** Re-poll while `bytes` is null: the API is still listing the bucket in the background. */
+export const STATS_PENDING_POLL_MS = 3_000;
+
 export function useDatasetStats() {
-  return useQuery({ queryKey: qk.datasetStats(), queryFn: getDatasetStats });
+  return useQuery({
+    queryKey: qk.datasetStats(),
+    queryFn: getDatasetStats,
+    refetchInterval: (q) => (q.state.data && typeof q.state.data.bytes !== "number" ? STATS_PENDING_POLL_MS : false),
+  });
 }
 
 export function useDataset(datasetId: string) {
