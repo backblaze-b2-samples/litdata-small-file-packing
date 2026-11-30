@@ -12,6 +12,7 @@ import { ComparisonBars } from "@/components/runs/comparison-bars";
 import { LossChart } from "@/components/runs/loss-chart";
 import { startBrowserDownload } from "@/lib/browser-download";
 import { useCheckpointUrl } from "@/lib/queries";
+import { runConfigRows } from "@/lib/run-config";
 import { formatDate } from "@/lib/utils";
 
 function Metric({ label, value }: { label: string; value: string }) {
@@ -74,6 +75,14 @@ export function RunReportView({ report }: { report: RunReport }) {
             </p>
             <p className="sm:col-span-2 font-mono text-xs text-muted-foreground">{report.report_key}</p>
           </div>
+          <dl aria-label="Run configuration" className="flex flex-wrap gap-x-6 gap-y-1 text-sm">
+            {runConfigRows(report).map((row) => (
+              <div key={row.label} className="flex gap-1.5">
+                <dt className="text-muted-foreground">{row.label}:</dt>
+                <dd className="font-medium">{row.value}</dd>
+              </div>
+            ))}
+          </dl>
           <ExactlyOnceBadge result={report.exactly_once} />
         </CardContent>
       </Card>

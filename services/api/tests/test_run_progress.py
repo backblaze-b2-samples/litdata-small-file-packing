@@ -73,6 +73,34 @@ def test_train_shows_versions_loss_and_stats_while_running(bucket, monkeypatch, 
     assert mid.loss_first == 1.0
 
 
+def test_train_warm_up_advances_the_stage_and_shows_the_device(bucket, monkeypatch, tmp_path):
+    """Before step 1 (torch import, StreamingDataset open, first batch) the stage
+    line used to sit on "train on fleet v1" with Device N/A for 18-25 s."""
+    seen: list[tuple[str, str | None]] = []
+
+    def snapshot() -> None:
+        report = reports.to_report(reports.read_report(RUN_ID))
+        seen.append((report.status.step, report.device))
+
+    def fake_train(*_a, on_step, on_stage, **_k):
+        snapshot()  # "loading PyTorch", device not known yet
+        on_stage("opening StreamingDataset on B2 (device mps)", "mps")
+        snapshot()
+        on_stage("first batch received, running the first steps", "mps")
+        snapshot()
+        raise RuntimeError("stop after warm-up")
+
+    monkeypatch.setattr(training, "train", fake_train)
+    with pytest.raises(RuntimeError):
+        runs.run_job(_report("train", batch_size=64, num_workers=0, max_steps=200, full_epoch=False))
+
+    assert seen == [
+        ("train on fleet v1: loading PyTorch", None),
+        ("train on fleet v1: opening StreamingDataset on B2 (device mps)", "mps"),
+        ("train on fleet v1: first batch received, running the first steps", "mps"),
+    ]
+
+
 def test_benchmark_progress_moves_during_both_read_phases(bucket, monkeypatch):
     progress: list[float] = []
     real_set_status = records.set_status
@@ -133,6 +161,8 @@ def test_run_benchmark_reports_each_phase(monkeypatch, tmp_path):
     benchmark.run_benchmark("fleet", 1, manifest, items=None, on_progress=lambda phase, f: calls.append((phase, f)))
     assert ("packed", 1.0) in calls and ("packed", 0.5) in calls
     assert ("per_object", 1.0) in calls and ("per_object", 0.125) in calls
+    # The per-file phase is announced before its first GET finishes.
+    assert calls.index(("per_object", 0.0)) == calls.index(("packed", 1.0)) + 1
 
 
 def test_get_many_reports_each_finished_object(monkeypatch):
@@ -229,3 +259,85 @@ def test_succeeded_status_is_never_served_beside_the_live_report(bucket, monkeyp
     assert final.items_per_second == 151.0
     assert final.training_epoch_seconds == 14.5
     assert final.exactly_once is not None
+
+
+def test_train_wrap_up_after_the_last_step_advances_the_stage(bucket, monkeypatch, tmp_path):
+    """After "step 200/200" the run stopped workers, checked exactly-once, saved and
+    uploaded the checkpoint and wrote the report for 16-80 s with the line unchanged."""
+    seen: list[tuple[str, float]] = []
+    prefix = records.report_prefix(RUN_ID)
+
+    def snapshot() -> None:
+        status = records.get_status(prefix)
+        seen.append((status.step, status.progress))
+
+    def fake_train(*_a, on_step, on_stage, **_k):
+        losses = [(s, 1.0 / s) for s in range(1, 51)]
+        on_step({"step": 50, "total": 50, "losses": losses, "items_per_second": 1.0, "device": "cpu"})
+        on_stage("all 50 steps done, stopping the DataLoader workers", "cpu")
+        snapshot()
+        ckpt = tmp_path / "checkpoint.pt"
+        ckpt.write_bytes(b"x" * 2_000_000)
+        return {
+            "device": "cpu", "steps": 50, "items": 50, "seconds": 1.0, "items_per_second": 1.0,
+            "epoch_seconds": None, "gpu_utilization": None, "losses": losses,
+            "exactly_once": _once(), "checkpoint_path": ckpt, "dataset_len": 4,
+        }
+
+    real_write_metrics, real_write_report = reports.write_metrics, reports.write_report
+
+    def spy_metrics(*a):
+        snapshot()
+        return real_write_metrics(*a)
+
+    def spy_upload(run_id, _p):
+        snapshot()
+        return f"reports/{run_id}/checkpoint.pt"
+
+    def spy_report(run_id, data):
+        if records.get_status(prefix).state == "running":
+            snapshot()
+        return real_write_report(run_id, data)
+
+    monkeypatch.setattr(training, "train", fake_train)
+    monkeypatch.setattr(reports, "write_metrics", spy_metrics)
+    monkeypatch.setattr(reports, "upload_checkpoint", spy_upload)
+    monkeypatch.setattr(reports, "write_report", spy_report)
+    runs.run_job(_report("train", batch_size=64, num_workers=0, max_steps=50, full_epoch=False))
+
+    steps = [s for s, _ in seen]
+    wrap_up = steps[steps.index("train on fleet v1: all 50 steps done, stopping the DataLoader workers"):]
+    assert wrap_up == [
+        "train on fleet v1: all 50 steps done, stopping the DataLoader workers",
+        "writing the loss metrics to B2",
+        "uploading the checkpoint to B2 (2.0 MB)",
+        "writing the run report to B2",
+    ]
+    # The bar never jumps back to the warm-up position once the steps filled it.
+    progress = [p for s, p in seen if s in wrap_up]
+    assert progress[0] >= 0.95 and progress == sorted(progress)
+
+
+def test_benchmark_per_file_phase_shows_at_once_after_the_packed_epoch(bucket, monkeypatch):
+    """The line held "cold packed epoch through LitData: 100%" ~15 s: worker
+    shutdown, then the first ~6% of GETs were hidden by a 2-point throttle."""
+    steps: list[str] = []
+    real_set_status = records.set_status
+
+    def spy(prefix, state, step, *a, **k):
+        steps.append(step)
+        return real_set_status(prefix, state, step, *a, **k)
+
+    monkeypatch.setattr(records, "set_status", spy)
+    tick = runs._bench_progress(records.report_prefix(RUN_ID))
+    tick("packed", 0.5)
+    tick("packed", 1.0)
+    tick("per_object", 0.0)
+    tick("per_object", 0.01)
+    tick("per_object", 0.012)  # same whole percent: no new line
+    assert steps == [
+        "cold packed epoch through LitData: 50%",
+        "cold packed epoch through LitData: 100%, stopping the DataLoader workers",
+        "one GET per raw file: 0%",
+        "one GET per raw file: 1%",
+    ]

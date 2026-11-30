@@ -19,8 +19,8 @@ from botocore.exceptions import BotoCoreError, ClientError
 
 from app.config import settings
 from app.repo.b2_client import _fetch_all_objects, _scoped_prefix, get_s3_client
-from app.repo.list_cache import cached_listing
 from app.repo.list_cache import invalidate as invalidate_listing
+from app.repo.list_cache import snapshot as listing_snapshot
 
 _active = threading.local()
 
@@ -159,9 +159,20 @@ def list_prefix(prefix: str) -> list[dict]:
     return _fetch_all_objects(prefix)
 
 
-def cached_prefix_listing(prefix: str) -> list[dict]:
-    """Every object under `prefix` through the kit's shared listing cache."""
-    return cached_listing(prefix, _fetch_all_objects)
+def stored_bytes(prefix: str) -> int | None:
+    """Total size under `prefix`, from the shared listing cache without blocking.
+
+    None while no scan of the listing root has finished yet (the startup
+    warm-up or the refresh this call starts will fill it). After a mutation it
+    reports the last completed scan until the refresh lands.
+    """
+    root = settings.allowed_key_prefix
+    if not prefix.startswith(root):  # outside the cached listing root: scan it directly
+        return sum(o["Size"] for o in _fetch_all_objects(prefix))
+    listing = listing_snapshot(root, _fetch_all_objects)
+    if listing is None:
+        return None
+    return sum(o["Size"] for o in listing if o["Key"].startswith(prefix))
 
 
 def list_child_prefixes(prefix: str) -> list[str]:

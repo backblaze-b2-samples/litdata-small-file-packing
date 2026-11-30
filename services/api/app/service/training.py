@@ -50,17 +50,24 @@ def train(
     lr: float = 3e-3,
     seed: int = 0,
     on_step: Callable[[dict], None] | None = None,
+    on_stage: Callable[[str, str], None] | None = None,
 ) -> dict:
     """Train for `max_steps` steps (or exactly one epoch) and save `checkpoint.pt`.
 
-    Every 10 steps `on_step` gets a snapshot (step, total, losses so far,
+    Each of the first 10 steps, then every 10, `on_step` gets a snapshot (step, total, losses so far,
     items_per_second, device) so the run page can draw the run while it trains.
+    `on_stage(text, device)` names each step that prints no loss (the warm-up
+    before step 1, and the worker shutdown, exactly-once check and checkpoint
+    save after the last step), so the run page's stage line keeps moving.
     """
+    stage = on_stage or (lambda _text, _device: None)
     torch.manual_seed(seed)
     device = pick_device()
+    stage(f"opening StreamingDataset on B2 (device {device.type})", device.type)
     clear_cache(cache_dir)
     ds = open_dataset(dataset_id, version_no, cache_dir, shuffle=True)
     loader = make_loader(ds, batch_size, num_workers)
+    stage(f"starting {num_workers} DataLoader workers, waiting for the first batch", device.type)
     target = float("inf") if full_epoch else max_steps
 
     model = FusedSensorNet().to(device)
@@ -76,6 +83,8 @@ def train(
     while step < target:
         epoch_started = time.perf_counter()
         for batch in loader:
+            if step == 0:
+                stage("first batch received, running the first steps", device.type)
             if epoch == 0:
                 epoch_pairs += list(zip(batch["index"].tolist(), batch["sha256"], batch["checksum_ok"].tolist(), strict=True))
             logits = model(batch["frame"].to(device), batch["lidar"].to(device), batch["telemetry"].to(device))
@@ -86,7 +95,7 @@ def train(
             step += 1
             items += int(batch["label"].shape[0])
             losses.append((step, float(loss.detach().cpu())))
-            if on_step and step % 10 == 0:
+            if on_step and (step < 10 or step % 10 == 0):  # every early step: they are the slow ones
                 running = time.perf_counter() - started
                 on_step({
                     "step": step,
@@ -96,6 +105,8 @@ def train(
                     "device": device.type,
                 })
             if step >= target:
+                # Leaving the loop shuts the DataLoader workers down, which takes seconds.
+                stage(f"all {step} steps done, stopping the DataLoader workers", device.type)
                 break
         if epoch == 0 and len(epoch_pairs) >= len(ds):
             epoch_seconds = time.perf_counter() - epoch_started
@@ -104,6 +115,8 @@ def train(
             break
     elapsed = time.perf_counter() - started
 
+    if epoch_seconds is not None:
+        stage("verifying exactly-once over the first epoch", device.type)
     exactly_once = (
         check_exactly_once(epoch_pairs, manifest)
         if epoch_seconds is not None
@@ -111,6 +124,7 @@ def train(
     )
     workdir.mkdir(parents=True, exist_ok=True)
     checkpoint = workdir / "checkpoint.pt"
+    stage("saving the checkpoint", device.type)
     config = {"dataset_id": dataset_id, "version": version_no, "steps": step, "batch_size": batch_size}
     save_checkpoint(model.to("cpu"), str(checkpoint), config)
     return {

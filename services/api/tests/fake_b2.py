@@ -52,6 +52,6 @@ class FakeBucket:
             "list_child_prefixes", "list_page", "delete_prefix",
         ):
             monkeypatch.setattr(b2_bulk, name, getattr(self, name))
-        monkeypatch.setattr(b2_bulk, "cached_prefix_listing", self.list_prefix)
+        monkeypatch.setattr(b2_bulk, "stored_bytes", lambda prefix: sum(o["Size"] for o in self.list_prefix(prefix)))
         monkeypatch.setattr(b2_bulk, "invalidate_listing", lambda: None)
         return self

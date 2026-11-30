@@ -87,6 +87,7 @@ def run_benchmark(
     by_index = {int(e["index"]): e for e in manifest}
     keys = [k for idx, _, _ in pairs for k in by_index[idx]["keys"]]
     counter = b2_bulk.RequestCounter()
+    report("per_object", 0.0)
     started = time.perf_counter()
     bodies = b2_bulk.get_many(
         keys, concurrency=concurrency, counter=counter,

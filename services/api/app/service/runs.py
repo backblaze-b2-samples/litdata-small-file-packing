@@ -5,6 +5,7 @@ import shutil
 import time
 from concurrent.futures import Future, ThreadPoolExecutor
 from importlib.metadata import version
+from pathlib import Path
 
 from app.repo import b2_bulk
 from app.repo.b2_client import get_presigned_url
@@ -69,6 +70,7 @@ def run_job(report: dict) -> None:
             _train(report, manifest, prefix)
         else:
             _benchmark(report, manifest, prefix)
+        _finishing(prefix, "writing the run report to B2", 0.98)
         reports.write_report(run_id, report)
         # Drop the live snapshot BEFORE the terminal status: the run page stops
         # polling on "succeeded", so that poll must already read the final report.
@@ -86,11 +88,12 @@ def run_job(report: dict) -> None:
 
 
 def _train(report: dict, manifest, prefix: str) -> None:
+    live = _LiveTrainWriter(report, prefix)
+    live.stage("loading PyTorch")
     from app.service.training import train  # torch loads only when a training run starts
 
     cfg = report["config"]
     workdir = cache_root() / "runs" / report["run_id"]
-    live = _LiveTrainWriter(report, prefix)
     try:
         result = train(
             report["dataset_id"], report["version"],
@@ -98,7 +101,7 @@ def _train(report: dict, manifest, prefix: str) -> None:
             workdir=workdir, manifest=manifest,
             batch_size=cfg["batch_size"], num_workers=cfg["num_workers"],
             max_steps=cfg["max_steps"], full_epoch=cfg["full_epoch"],
-            on_step=live,
+            on_step=live, on_stage=live.stage,
         )
     finally:
         live.close()
@@ -113,9 +116,20 @@ def _train(report: dict, manifest, prefix: str) -> None:
         exactly_once=result["exactly_once"].model_dump(),
         item_count=result["dataset_len"],
     )
+    _finishing(prefix, "writing the loss metrics to B2", 0.96)
     reports.write_metrics(report["run_id"], losses)
+    size_mb = Path(result["checkpoint_path"]).stat().st_size / 1e6
+    _finishing(prefix, f"uploading the checkpoint to B2 ({size_mb:.1f} MB)", 0.97)
     report["checkpoint_key"] = reports.upload_checkpoint(report["run_id"], str(result["checkpoint_path"]))
     shutil.rmtree(workdir, ignore_errors=True)
+
+
+def _finishing(prefix: str, text: str, value: float) -> None:
+    """A follow-up step after the last progress tick (metrics, checkpoint, report
+    uploads): memory only, so the stage line moves while the B2 write runs, and
+    never moving the bar backwards."""
+    value = max(records.get_status(prefix).progress, value)
+    records.set_status(prefix, "running", text, value, persist=False)
 
 
 LIVE_WRITE_SECONDS = 1.0
@@ -139,14 +153,25 @@ class _LiveTrainWriter:
 
     def __init__(self, report: dict, prefix: str):
         self.report, self.prefix = report, prefix
+        self.label = f"{report['kind']} on {report['dataset_id']} v{report['version']}"
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="run-live")
         self.pending: Future | None = None
         self.last = 0.0
+        self.progress = 0.05
+
+    def stage(self, text: str, device: str | None = None) -> None:
+        """A step that prints no loss (warm-up, or the wrap-up after the last step): memory
+        only (the UI polls it), at the bar's current position, and the device once known."""
+        records.set_status(self.prefix, "running", f"{self.label}: {text}", self.progress, persist=False)
+        if device:
+            self.report["device"] = device
+            reports.set_live(self.report["run_id"], self.report, [])
 
     def __call__(self, snap: dict) -> None:
         losses, step, total = snap["losses"], snap["step"], snap["total"]
         args = (self.prefix, "running", f"step {step}/{total}, loss {losses[-1][1]:.3f}", min(0.95, step / max(total, 1)))
         records.set_status(*args, persist=False)
+        self.progress = args[3]
         self.report.update(
             device=snap["device"], steps=step, items_per_second=round(snap["items_per_second"], 2),
             loss_first=losses[0][1], loss_last=losses[-1][1],
@@ -172,20 +197,28 @@ class _LiveTrainWriter:
 
 
 def _bench_progress(prefix: str):
-    """on_progress for the benchmark: map each phase onto its status band, every 2 points.
+    """on_progress for the benchmark: map each phase onto its status band.
 
     These ticks fire inside the timed read loops, so they update only the
     in-memory status the run page polls; a B2 write there would add its own
-    latency to the measured read time.
+    latency to the measured read time. A tick publishes when the phase starts
+    or its whole percent changes, so a new phase shows "0%" at once instead of
+    keeping the previous phase's "100%" until the bar moved 2 points (~6% of
+    the per-file GETs).
     """
-    last = [0.0]
+    last: list[tuple[str, int] | None] = [None]
 
     def write(phase: str, fraction: float) -> None:
         start, width, label = BENCH_PHASES[phase]
-        value = start + width * fraction
-        if value - last[0] >= 0.02 or fraction >= 1.0:
-            last[0] = value
-            records.set_status(prefix, "running", f"{label}: {round(fraction * 100)}%", value, persist=False)
+        percent = round(fraction * 100)
+        if last[0] == (phase, percent):
+            return
+        last[0] = (phase, percent)
+        text = f"{label}: {percent}%"
+        if phase == "packed" and fraction >= 1.0:
+            # Ending the epoch shuts the LitData DataLoader workers down, which takes seconds.
+            text += ", stopping the DataLoader workers"
+        records.set_status(prefix, "running", text, start + width * fraction, persist=False)
 
     return write
 
