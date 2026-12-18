@@ -170,3 +170,88 @@ def test_put_many_counts_finished_uploads_even_while_an_earlier_one_is_slow(monk
 
     b2_bulk.put_many(iter([(f"k{i}", b"x", "t") for i in range(5)]), concurrency=5, on_done=on_done)
     assert counted_in_time == [True]
+
+
+async def test_queued_bridge_import_reports_sanitized_access_denied(client, bucket, monkeypatch, tmp_path, caplog):
+    from botocore.exceptions import ClientError
+
+    from app.repo.b2_errors import storage_operation
+    from tests.bridge_fixture import BridgeFixture
+
+    fixture = BridgeFixture(tmp_path / "digests")
+    fixture.install(monkeypatch)
+    monkeypatch.setattr(jobs, "cache_root", lambda: tmp_path)
+    records.read_manifest.cache_clear()
+    private = "bucket-private key-private endpoint-private request-private raw-provider-text"
+    refused = []
+
+    def put_bytes(key, body, content_type):
+        if content_type == "image/jpeg":
+            prefix = key.rsplit("/", 1)[0] + "/"
+            refused.append(prefix)
+            with storage_operation("put_object", prefix):
+                raise ClientError({"Error": {"Code": "AccessDenied", "Message": private}}, "PutObject")
+        bucket.put_bytes(key, body, content_type)
+
+    monkeypatch.setattr(b2_bulk, "put_bytes", put_bytes)
+    result = await client.post("/datasets", json={"name": "Denied Bridge", "source": "bridgedata"})
+    assert result.status_code == 202
+    jobs.drain()
+    status = (await client.get("/datasets/denied-bridge")).json()["status"]
+    assert status["state"] == "failed"
+    assert status["error"]["prefix"] in refused
+    assert status["error"]["prefix"].startswith("litdata/raw/bridgedata/denied-bridge/")
+    assert status["error"]["selected_count"] == 5
+    assert "docs/setup-b2.md" in status["error"]["message"]
+    assert all(part not in str(status) + caplog.text for part in private.split())
+
+
+def test_bridge_probe_reports_the_real_preparation_stages(bucket, monkeypatch, tmp_path):
+    import json
+
+    from app.config import settings
+    from scripts.litpack import main
+    from tests.bridge_fixture import BridgeFixture
+
+    scope = "litdata/sample/probe/"
+    monkeypatch.setenv("SAMPLE_ROOT_PREFIX", scope)
+    monkeypatch.setenv("ALLOWED_KEY_PREFIX", scope)
+    monkeypatch.setattr(settings, "sample_root_prefix", scope)
+    monkeypatch.setattr(settings, "allowed_key_prefix", scope)
+    monkeypatch.setattr(jobs, "cache_root", lambda: tmp_path)
+    bridge = BridgeFixture(tmp_path / "digests")
+    bridge.install(monkeypatch)
+    report = tmp_path / "report.json"
+    assert main(["bridge-probe", "--frames", "4", "--report", str(report)]) == 0
+    result = json.loads(report.read_text())
+    assert set(result) == {"host", "date", "versions", "default_subset", "frames", "episodes", "download", "upload", "pack", "b2_prefix"}
+    assert set(result["host"]) == {"os", "model", "os_version", "python"}
+    assert set(result["versions"]) == {"litdata", "torch", "python"}
+    assert result["date"].endswith("+00:00")
+    assert result["default_subset"] == "datacol2_robot_desk/fold_cloth/25..30"
+    assert (result["frames"], result["episodes"], result["b2_prefix"]) == (3, 1, scope)
+    assert all(key.startswith(scope) for key in bucket.objects)
+    for stage in ("download", "upload", "pack"):
+        assert set(result[stage]) == {"seconds", "bytes", "objects", "mb_per_s", "objects_per_s"} | (
+            {"input_frames"} if stage == "pack" else set()
+        )
+        assert all(value > 0 for value in result[stage].values())
+    assert result["download"]["bytes"] == result["upload"]["bytes"] == sum(map(len, list(bridge.frames.values())[:3]))
+    assert result["download"]["objects"] == result["upload"]["objects"] == result["pack"]["input_frames"] == 3
+    chunks = [body for key, body in bucket.objects.items() if key.endswith(".bin")]
+    assert result["pack"]["objects"] == len(chunks)
+    assert result["pack"]["bytes"] == sum(map(len, chunks))
+
+
+@pytest.mark.parametrize("root, allowed", [(None, None), ("scope/", "other/"), ("scope", "scope"), ("/", "/")])
+def test_bridge_probe_refuses_unconfined_prefix_before_storage(bucket, monkeypatch, tmp_path, root, allowed):
+    from scripts.litpack import main
+
+    for name, value in (("SAMPLE_ROOT_PREFIX", root), ("ALLOWED_KEY_PREFIX", allowed)):
+        if value is None:
+            monkeypatch.delenv(name, raising=False)
+        else:
+            monkeypatch.setenv(name, value)
+    report = tmp_path / "report.json"
+    assert main(["bridge-probe", "--frames", "4", "--report", str(report)]) == 1
+    assert not bucket.objects and not report.exists()

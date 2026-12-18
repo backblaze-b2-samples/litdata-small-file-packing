@@ -3,11 +3,12 @@
 import logging
 import shutil
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 
 from app.repo import b2_bulk
 from app.repo.litdata_storage import cache_root
 from app.service import jobs, records, reports, streaming
+from app.service.bridge_import import BridgeImport, BridgePreparation
 from app.types.datasets import (
     LABELS,
     Dataset,
@@ -72,18 +73,40 @@ def requested_item_count(req: DatasetCreate) -> int:
 
 
 def create_dataset(req: DatasetCreate) -> Dataset:
+    dataset, _ = _queue_creation(req, BridgeImport())
+    return dataset
+
+
+def queue_bridge_dataset(req: DatasetCreate, options: BridgeImport) -> tuple[Dataset, Future[BridgePreparation | None]]:
+    """Queue an explicitly selected BridgeData import for preparation or verification."""
+    if req.source != "bridgedata":
+        raise DatasetError("BridgeData preparation requires the bridgedata source")
+    return _queue_creation(req, options)
+
+
+def _queue_creation(req: DatasetCreate, bridge: BridgeImport) -> tuple[Dataset, Future]:
+    with _enqueue_lock:
+        return _create_and_submit(req, bridge)
+
+
+def _create_and_submit(req: DatasetCreate, bridge: BridgeImport) -> tuple[Dataset, Future]:
     dataset_id = records.slugify(req.name)
     if not records.valid_id(dataset_id):
         raise DatasetError("Name must contain at least two letters or digits")
     if records.read_dataset(dataset_id) is not None:
         raise DatasetConflictError(f"A dataset named '{dataset_id}' already exists")
-    synthetic = req.source == "synthetic"
+    if req.source == "bridgedata":
+        raw_prefix = records.bridge_raw_prefix(dataset_id)
+    elif req.source == "synthetic":
+        raw_prefix = records.synthetic_raw_prefix(dataset_id)
+    else:
+        raw_prefix = _validated_raw_prefix(req.raw_prefix)
     record = {
         "dataset_id": dataset_id,
         "name": req.name.strip(),
         "description": req.description.strip(),
         "source": req.source,
-        "raw_prefix": records.synthetic_raw_prefix(dataset_id) if synthetic else _validated_raw_prefix(req.raw_prefix),
+        "raw_prefix": raw_prefix,
         "item_count": requested_item_count(req),
         "robots": req.robots,
         "sessions_per_robot": req.sessions_per_robot,
@@ -96,9 +119,12 @@ def create_dataset(req: DatasetCreate) -> Dataset:
     prefix = records.dataset_prefix(dataset_id)
     records.set_status(prefix, "queued", "waiting for the job worker", 0.0)
     ref = JobRef(kind="dataset", id=dataset_id, label=f"pack {dataset_id} v1")
-    jobs.submit(jobs.create_dataset_job, record, req.chunk_bytes, req.optimize_workers, prefix=prefix, ref=ref)
+    job, args = (
+        (jobs.bridge_dataset_job, (bridge,)) if req.source == "bridgedata" else (jobs.create_dataset_job, ())
+    )
+    future = jobs.submit(job, record, req.chunk_bytes, req.optimize_workers, *args, prefix=prefix, ref=ref)
     logger.info("Dataset queued: %s (%s, %d items)", dataset_id, req.source, record["item_count"])
-    return to_model(record)
+    return to_model(record), future
 
 
 def list_datasets(cursor: str | None = None, limit: int = 50) -> DatasetList:
@@ -178,6 +204,8 @@ def create_version(dataset_id: str, req: VersionCreate) -> DatasetVersion:
 
 def owned_raw_prefixes(record: dict) -> list[str]:
     """Raw prefixes this dataset created (one per robot). Adopted raw prefixes are never owned."""
+    if record["source"] == "bridgedata":
+        return [records.bridge_raw_prefix(record["dataset_id"])]
     if record["source"] != "synthetic":
         return []
     base = records.raw_root() + record["dataset_id"]

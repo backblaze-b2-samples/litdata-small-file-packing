@@ -76,3 +76,55 @@ def test_staging_reports_progress_as_files_arrive(bucket, monkeypatch, tmp_path)
     # 5 items, 15 files, one batch: progress moves with each file, not once per batch.
     assert len(fractions) >= 15
     assert fractions == sorted(fractions) and fractions[-1] == 1.0
+
+
+def test_bridge_pack_refuses_modified_staged_jpeg(tmp_path):
+    from hashlib import sha256
+
+    from app.service.packing import pack_item
+    from tests.bridge_fixture import EPISODE, jpeg
+
+    relative = f"{EPISODE}/images0/im_0.jpg"
+    key = "litdata/raw/bridgedata/bridge-sample/" + relative
+    original = jpeg(10)
+    entry = {
+        "index": 0, "upstream_path": relative, "episode": EPISODE, "step": 0,
+        "task": "fold the cloth", "raw_key": key, "byte_size": len(original),
+        "sha256": sha256(original).hexdigest(),
+    }
+    staged = tmp_path / key
+    staged.parent.mkdir(parents=True)
+    staged.write_bytes(original)
+    assert pack_item(entry, "local", str(tmp_path))["image"] == original
+    staged.write_bytes(jpeg(20))
+    with pytest.raises(ValueError, match="SHA-256"):
+        pack_item(entry, "local", str(tmp_path))
+
+
+def test_bridge_repack_checks_digest_and_preserves_ready_version(monkeypatch, tmp_path):
+    from app.service import datasets
+    from app.types.datasets import DatasetCreate, VersionCreate
+    from tests.bridge_fixture import BridgeFixture, jpeg
+
+    fake = FakeBucket().install(monkeypatch)
+    records.read_manifest.cache_clear()
+    monkeypatch.setattr(jobs, "cache_root", lambda: tmp_path)
+    bridge = BridgeFixture(tmp_path / "digests")
+    bridge.install(monkeypatch)
+    datasets.create_dataset(DatasetCreate(name="Bridge repack", source="bridgedata"))
+    jobs.drain()
+    manifest = records.read_manifest("bridge-repack")
+    key = manifest[0]["raw_key"]
+
+    def repack():
+        datasets.create_version("bridge-repack", VersionCreate())
+        jobs.drain()
+        datasets._bookkeeping.submit(lambda: None).result()
+        return datasets.get_dataset("bridge-repack")
+
+    assert [v.status for v in repack().versions] == ["succeeded", "succeeded"]
+    fake.put_bytes(key, jpeg(202), "image/jpeg")
+    result = repack()
+    assert [v.status for v in result.versions] == ["succeeded", "succeeded", "failed"]
+    assert "SHA-256" in result.status.message
+    assert fake.get_bytes(records.index_key("bridge-repack", 3)) is None

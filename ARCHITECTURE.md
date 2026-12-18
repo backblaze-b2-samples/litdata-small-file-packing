@@ -90,6 +90,11 @@ services/api/
 
 ## LitData storage boundary
 
+The BridgeData importer writes chunks locally through LitData's binary writer
+with the bytes, int and str serializers. The B2 repository adapter uploads
+the chunk objects before the index. Repacking uses the same writer after
+staging and verifying the original JPEG objects.
+
 `repo/litdata_storage.py` is the only place LitData learns about B2. Findings
 for the pinned `litdata==0.2.76`, confirmed by reading the installed source and
 by the tests named below:

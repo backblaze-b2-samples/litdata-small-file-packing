@@ -43,11 +43,11 @@ class JobStatus(ResponseModel):
 
 
 class DatasetCreate(BaseModel):
-    """Create a dataset: generate synthetic raw files (or adopt a raw prefix) and pack v1."""
+    """Create a dataset: Import BridgeData, generate synthetic files, or adopt an existing raw prefix and pack v1."""
 
     name: str = Field(min_length=2, max_length=50)
     description: str = Field(default="", max_length=500)
-    source: Literal["synthetic", "b2"] = "synthetic"
+    source: Literal["synthetic", "b2", "bridgedata"] = "synthetic"
     item_count: Literal[500, 2000, 10000, 50000] = 2000
     robots: Literal[1, 2, 4, 8] = 2
     sessions_per_robot: Literal[1, 2, 4] = 2
@@ -95,7 +95,7 @@ class Dataset(ResponseModel):
     dataset_id: str
     name: str
     description: str
-    source: Literal["synthetic", "b2"]
+    source: Literal["synthetic", "b2", "bridgedata"]
     raw_prefix: str = Field(description="Key prefix holding this dataset's raw small files.")
     item_count: int
     robots: int

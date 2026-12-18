@@ -2,7 +2,7 @@
 # Feature: Datasets
 
 ## Purpose
-Turn a small-file sensor corpus (synthetic, or an existing raw prefix in B2) into versioned LitData chunks on B2.
+Turn BridgeData V2 JPEGs, synthetic sensor files or an existing raw prefix into versioned LitData chunks on B2.
 
 ## Used By
 - UI: `/datasets` (list and "New dataset" dialog), `/datasets/[id]` (overview, versions, edit, delete)
@@ -10,6 +10,36 @@ Turn a small-file sensor corpus (synthetic, or an existing raw prefix in B2) int
 - `POST /datasets/{dataset_id}/versions` returns 202 after one record read: the queued status is set in memory and the queued version row is written to `dataset.json` on a background thread (`service/datasets.py::_add_queued_version`, idempotent against the job's own row), so the dialog does not wait on B2 writes
 - Job: `service/jobs.py::create_dataset_job`, `new_version_job` (in-process worker thread)
 - CLI: `services/api/scripts/litpack.py generate | optimize`
+
+## BridgeData V2 import
+
+Send a dataset name and `"source": "bridgedata"` to `POST /datasets` to queue
+the pinned `datacol2_robot_desk/fold_cloth/25..30` subset. The job
+discovers primary-camera JPEGs in numeric group, trajectory and frame order.
+It reads the first line of each episode's `lang.txt` as the task and
+verifies the JPEGs against `examples/bridgedata-v2.sha256`.
+
+Each original JPEG is uploaded as `image/jpeg` under
+`<root>raw/bridgedata/<dataset_id>/<upstream_path>`. The raw manifest
+records the item index, upstream path, episode, step, task, raw key, byte
+size and SHA-256. LitData stores each JPEG as bytes with integer and
+string metadata. Packing and repacking verify the SHA-256 again. A version
+becomes ready after the raw manifest, chunk objects and LitData index are
+written. Dataset deletion includes its exact BridgeData raw prefix.
+
+Use `bridge-probe` from the repository root to time downloading, uploading
+and packing whole episodes from the pinned subset. Set
+`SAMPLE_ROOT_PREFIX` and `ALLOWED_KEY_PREFIX` in the process environment
+to the same dedicated, slash-terminated prefix before running the probe.
+
+```bash
+services/api/.venv/bin/python services/api/scripts/litpack.py bridge-probe --frames 500 --report bridge-probe.json
+```
+
+The frame budget is an upper bound. The report counts bytes and objects
+for the original JPEGs in the download and upload stages and for chunk
+objects in the pack stage. Throughput uses decimal MB/s. The probe leaves
+the dataset under the configured prefix for the caller's scoped cleanup.
 
 ## Core Functions
 - `service/datasets.py`: `create_dataset`, `list_datasets`, `update_dataset`, `create_version`, `delete_dataset`
@@ -22,7 +52,7 @@ Turn a small-file sensor corpus (synthetic, or an existing raw prefix in B2) int
 - Form exemplar: `apps/web/src/components/datasets/create-dataset-dialog.tsx`
 
 ## Inputs
-- `DatasetCreate`: name (2 to 50 chars), description, source (`synthetic` or `b2`), item_count (500, 2,000, 10,000, 50,000), robots (1, 2, 4, 8), sessions_per_robot (1, 2, 4), seed, raw_prefix (b2 only), chunk_bytes (4MB, 16MB, 64MB), optimize_workers (1, 2, 4)
+- `DatasetCreate`: name (2 to 50 chars), description, source (`bridgedata`, `synthetic` or `b2`), item_count (500, 2,000, 10,000, 50,000), robots (1, 2, 4, 8), sessions_per_robot (1, 2, 4), seed, raw_prefix (b2 only), chunk_bytes (4MB, 16MB, 64MB), optimize_workers (1, 2, 4)
 - `DatasetUpdate`: name, description
 - `VersionCreate`: chunk_bytes, optimize_workers
 
@@ -58,6 +88,7 @@ Turn a small-file sensor corpus (synthetic, or an existing raw prefix in B2) int
 - Error: inline `ErrorState` with retry; job failures show the message on the overview card.
 
 ## Verification
+- BridgeData verification uses deterministic JPEG fixtures in `test_bridgedata_source.py`, `test_datasets_api.py`, `test_repack_staging.py` and `test_job_queue.py`. The opt-in `live_tests/test_bridgedata_b2.py` checks actual B2 JPEGs against the official source and pinned digests.
 - Test files: `services/api/tests/test_datasets_api.py`, `test_sensors.py`, `test_litdata_roundtrip.py`, `test_repack_staging.py`, `test_job_queue.py`, `apps/web/src/lib/dataset-schema.test.ts`, `apps/web/src/lib/job-queue.test.ts`, live `services/api/live_tests/test_litdata_b2.py`
 - Required cases: create, list, patch, duplicate, finite-field rejection, raw-prefix validation, prefix-scoped delete
 - Focused verify command: `cd services/api && .venv/bin/python -m pytest tests/test_datasets_api.py tests/test_litdata_roundtrip.py`

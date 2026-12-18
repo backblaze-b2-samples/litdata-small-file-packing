@@ -1,3 +1,4 @@
+import ipaddress
 import socket
 
 import pytest
@@ -8,30 +9,38 @@ from main import app
 
 @pytest.fixture(autouse=True)
 def deny_external_network(monkeypatch):
-    """Normal API tests are hermetic; live service checks live outside tests/.
+    """Block external connections in normal API tests and permit local IPC."""
+    install_network_guard(monkeypatch)
 
-    Only *external* connections are rejected. Loopback stays open so in-process
-    localhost servers and platform event-loop self-pipes (e.g. asyncio's
-    socketpair emulation on Windows) keep working — the goal is to block real
-    B2/external traffic, not all sockets."""
 
-    real_connect = socket.socket.connect
-    loopback_hosts = {"127.0.0.1", "::1", "localhost", ""}
+def install_network_guard(monkeypatch):
+    message = "External network access is forbidden in normal API tests; mock the repo boundary"
 
-    def blocked_connect(self, address, *args, **kwargs):
-        # Unix-domain sockets are local IPC, never network: on Linux, PyTorch's
-        # DataLoader workers hand tensors back over one (multiprocessing's
-        # resource sharer), so blocking them breaks multi-worker tests on CI.
-        if getattr(socket, "AF_UNIX", None) is not None and self.family == socket.AF_UNIX:
-            return real_connect(self, address, *args, **kwargs)
-        host = address[0] if isinstance(address, (tuple, list)) else address
-        if host in loopback_hosts:
-            return real_connect(self, address, *args, **kwargs)
-        raise AssertionError(
-            "External network access is forbidden in normal API tests; mock the repo boundary"
-        )
+    def is_loopback(host):
+        if host in (None, "", "localhost", b"localhost"):
+            return True
+        try:
+            return ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            return False
 
-    monkeypatch.setattr(socket.socket, "connect", blocked_connect)
+    def guard_connect(connect):
+        def blocked_connect(sock, address, *args, **kwargs):
+            if sock.family != socket.AF_UNIX and not is_loopback(address[0]):
+                raise AssertionError(message)
+            return connect(sock, address, *args, **kwargs)
+        return blocked_connect
+
+    real_lookup = socket.getaddrinfo
+
+    def blocked_lookup(host, *args, **kwargs):
+        if not is_loopback(host):
+            raise AssertionError(message)
+        return real_lookup(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket.socket, "connect", guard_connect(socket.socket.connect))
+    monkeypatch.setattr(socket.socket, "connect_ex", guard_connect(socket.socket.connect_ex))
+    monkeypatch.setattr(socket, "getaddrinfo", blocked_lookup)
 
 
 @pytest.fixture
@@ -57,7 +66,7 @@ def clear_list_cache():
 
 @pytest.fixture(autouse=True)
 def reset_rate_limiter():
-    """Reset the per-IP rate-limit counters before each test — otherwise the
+    """Reset the per-IP rate-limit counters before each test , otherwise the
     whole suite shares one client IP and accumulates hits across tests."""
     from app.runtime import ratelimit
 

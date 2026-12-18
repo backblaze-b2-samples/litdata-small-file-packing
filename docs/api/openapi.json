@@ -189,7 +189,8 @@
           "source": {
             "enum": [
               "synthetic",
-              "b2"
+              "b2",
+              "bridgedata"
             ],
             "title": "Source",
             "type": "string"
@@ -224,7 +225,7 @@
         "type": "object"
       },
       "DatasetCreate": {
-        "description": "Create a dataset: generate synthetic raw files (or adopt a raw prefix) and pack v1.",
+        "description": "Create a dataset: Import BridgeData, generate synthetic files, or adopt an existing raw prefix and pack v1.",
         "properties": {
           "chunk_bytes": {
             "default": "16MB",
@@ -313,7 +314,8 @@
             "default": "synthetic",
             "enum": [
               "synthetic",
-              "b2"
+              "b2",
+              "bridgedata"
             ],
             "title": "Source",
             "type": "string"

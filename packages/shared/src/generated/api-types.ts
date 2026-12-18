@@ -67,8 +67,8 @@ export interface Dataset {
 }
 
 /**
- * Create a dataset: generate synthetic raw files (or adopt a raw prefix)
- * and pack v1.
+ * Create a dataset: Import BridgeData, generate synthetic files, or adopt
+ * an existing raw prefix and pack v1.
  */
 export interface DatasetCreate {
   chunk_bytes?: string;

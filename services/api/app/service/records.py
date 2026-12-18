@@ -1,6 +1,7 @@
 """Key layout and JSON records in B2: the sample's only state store.
 
     <root>raw/<robot>/<session>/<item>.png|.npy|.json
+    <root>raw/bridgedata/<dataset_id>/<upstream_path>.jpg
     <root>optimized/<dataset_id>/dataset.json | raw-manifest.jsonl | status.json
     <root>optimized/<dataset_id>/v<n>/chunk-*.bin | index.json | version.json
     <root>reports/<run-id>/report.json | metrics.jsonl | checkpoint.pt | status.json
@@ -46,6 +47,10 @@ def raw_root() -> str:
 def synthetic_raw_prefix(dataset_id: str) -> str:
     """All robots of a synthetic dataset share `<root>raw/<dataset_id>-r`."""
     return f"{raw_root()}{dataset_id}-r"
+
+
+def bridge_raw_prefix(dataset_id: str) -> str:
+    return key_prefix("raw", "bridgedata", dataset_id)
 
 
 def dataset_prefix(dataset_id: str) -> str:

@@ -142,6 +142,9 @@ the service layer from a terminal and writes to the same bucket, so its runs
 show up in the web UI. The final command packs a second version from the raw
 files already in B2.
 
+The [BridgeData import and preparation probe](docs/features/datasets.md#bridgedata-v2-import)
+use the original JPEG bytes for both the individual B2 objects and the LitData chunks.
+
 ```bash
 cd services/api
 .venv/bin/python scripts/litpack.py generate --dataset fleet-a --items 10000 --chunk-bytes 16MB

@@ -209,3 +209,77 @@ async def test_manifest_write_after_the_upload_has_its_own_stage(client, bucket,
     monkeypatch.setattr(jobs, "_pack", lambda *_a, **_k: None)
     jobs.create_dataset_job(record, "16MB", 1)
     assert seen == ["writing the item manifest to B2 (1 items)"]
+
+
+@pytest.mark.parametrize("failure", [None, "download", "digest", "index"])
+async def test_bridge_import_publishes_only_complete_versions(client, monkeypatch, tmp_path, failure):
+    from hashlib import sha256
+
+    from litdata import StreamingDataset
+
+    from app.repo import b2_bulk
+    from tests.bridge_fixture import BridgeFixture, jpeg
+
+    fake = FakeBucket().install(monkeypatch)
+    records.read_manifest.cache_clear()
+    monkeypatch.setattr(jobs, "cache_root", lambda: tmp_path)
+    bridge = BridgeFixture(tmp_path / "digests")
+    first, second, *_ = bridge.frames
+    bridge.install(monkeypatch)
+    if failure == "download":
+        bridge.statuses[second] = [404]
+    if failure == "digest":
+        bridge.frames[second] = jpeg(201)
+    published_types = {}
+
+    def put_bytes(key, body, content_type):
+        if failure == "index" and key.endswith("/index.json"):
+            raise RuntimeError("Index upload failed")
+        fake.put_bytes(key, body, content_type)
+        published_types[key] = content_type
+
+    monkeypatch.setattr(b2_bulk, "put_bytes", put_bytes)
+    response = await client.post("/datasets", json={"name": "Bridge sample", "source": "bridgedata"})
+    assert response.status_code == 202
+    jobs.drain()
+    result = (await client.get("/datasets/bridge-sample")).json()
+    if failure:
+        assert result["status"]["state"] == result["versions"][0]["status"] == "failed"
+        assert records.version_key("bridge-sample", 1) not in fake.objects
+        assert "private upstream text" not in str(result)
+        if failure == "index":
+            assert result["status"]["message"] == "Index upload failed"
+            assert records.manifest_key("bridge-sample") in fake.objects
+            assert any(key.endswith(".bin") for key in fake.objects)
+        else:
+            assert records.manifest_key("bridge-sample") not in fake.objects
+            assert not any(key.startswith(result["raw_prefix"]) for key in fake.objects)
+        return
+
+    assert result["status"]["state"] == result["versions"][0]["status"] == "succeeded"
+    assert result["item_count"] == len(bridge.frames) == 5
+    manifest = records.read_manifest("bridge-sample")
+    first_entry = manifest[0]
+    assert first_entry == {
+        "index": 0, "upstream_path": first, "episode": first.split("/images0/")[0],
+        "step": 0, "task": "fold the cloth", "raw_key": result["raw_prefix"] + first,
+        "byte_size": len(bridge.frames[first]), "sha256": sha256(bridge.frames[first]).hexdigest(),
+    }
+    for entry in manifest:
+        key = entry["raw_key"]
+        assert published_types[key] == "image/jpeg"
+        assert fake.objects[key] == bridge.frames[entry["upstream_path"]]
+    index_key = records.index_key("bridge-sample", 1)
+    index = fake.get_json(index_key)
+    assert index["config"]["data_format"] == ["bytes", "int", "str", "str", "int", "str", "str", "int", "str"]
+    local = tmp_path / "roundtrip"
+    local.mkdir()
+    for obj in fake.list_prefix(index_key.removesuffix("index.json")):
+        filename = obj["Key"].rsplit("/", 1)[-1]
+        (local / filename).write_bytes(fake.objects[obj["Key"]])
+    packed = StreamingDataset(input_dir=str(local), shuffle=False)[0]
+    assert packed == {"image": bridge.frames[first], **first_entry}
+
+    fake.put_bytes(f"{result['raw_prefix'].rstrip('/')}-sibling/keep", b"keep")
+    assert (await client.delete("/datasets/bridge-sample")).status_code == 200
+    assert sorted(fake.objects) == [f"{result['raw_prefix'].rstrip('/')}-sibling/keep"]

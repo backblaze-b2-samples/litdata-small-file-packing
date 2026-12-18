@@ -1,0 +1,73 @@
+"""Validated selections and ordered frame inventories from the official raw tree."""
+
+import re
+from dataclasses import dataclass
+from typing import TypedDict
+
+DIRECTORY_NAME = r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}"
+GROUP_NAME = r"[0-9]{2}"
+DATE_NAME = r"[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2}"
+NUMBER = r"(?:0|[1-9][0-9]{0,5})"
+EPISODE_PATH = (
+    rf"{DIRECTORY_NAME}/{DIRECTORY_NAME}/{GROUP_NAME}/{DATE_NAME}/raw/"
+    rf"traj_group{NUMBER}/traj{NUMBER}"
+)
+FRAME_PATH = re.compile(rf"{EPISODE_PATH}/images0/im_({NUMBER})\.jpg")
+MAX_FRAMES = 200_000
+GPU_TIERS = (25_000, 50_000, 100_000, MAX_FRAMES)
+
+
+@dataclass(frozen=True)
+class BridgeSelection:
+    collection: str
+    task: str
+    first_group: int
+    last_group: int
+
+    def __post_init__(self):
+        if (
+            not re.fullmatch(DIRECTORY_NAME, self.collection)
+            or not re.fullmatch(DIRECTORY_NAME, self.task)
+            or not 0 <= self.first_group <= self.last_group <= 99
+        ):
+            raise ValueError("Invalid BridgeData subset")
+
+    def __str__(self) -> str:
+        return f"{self.collection}/{self.task}/{self.first_group:02d}..{self.last_group:02d}"
+
+    def contains(self, frame_path: str) -> bool:
+        collection, task, group, _ = frame_path.split("/", 3)
+        return (collection, task) == (self.collection, self.task) and self.first_group <= int(group) <= self.last_group
+
+
+DEFAULT_SELECTION = BridgeSelection("datacol2_robot_desk", "fold_cloth", 25, 30)
+
+
+@dataclass(frozen=True)
+class BridgeFrame:
+    path: str
+    step: int
+
+
+@dataclass(frozen=True)
+class BridgeEpisode:
+    path: str
+    frames: tuple[BridgeFrame, ...]
+
+
+@dataclass(frozen=True)
+class BridgeInventory:
+    episodes: tuple[BridgeEpisode, ...]
+    frame_count: int
+    next_episode_frames: int
+
+
+class BridgeManifestItem(TypedDict):
+    index: int
+    upstream_path: str
+    episode: str
+    step: int
+    task: str
+    raw_key: str
+    byte_size: int
+    sha256: str
