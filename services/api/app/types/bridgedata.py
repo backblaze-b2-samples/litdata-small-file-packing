@@ -1,4 +1,4 @@
-"""Validated selections and ordered frame inventories from the official raw tree."""
+"""Validated selections, inventories, and release shard pins."""
 
 import re
 from dataclasses import dataclass
@@ -15,6 +15,9 @@ EPISODE_PATH = (
 FRAME_PATH = re.compile(rf"{EPISODE_PATH}/images0/im_({NUMBER})\.jpg")
 MAX_FRAMES = 200_000
 MAX_JPEG_BYTES = 2 * 1024 * 1024
+DEFAULT_SHARD_COUNT = 3
+_TRAIN_SHARDS = 1024
+_TRAIN_SHARD_NAME = re.compile(r"bridge_dataset-train[.]tfrecord-([0-9]{5})-of-01024")
 GPU_TIERS = (25_000, 50_000, 100_000, MAX_FRAMES)
 BRIDGE_ITEM_SCHEMA = {
     "image": "bytes",
@@ -72,6 +75,31 @@ class BridgeInventory:
     episodes: tuple[BridgeEpisode, ...]
     frame_count: int
     next_episode_frames: int
+
+
+@dataclass(frozen=True)
+class BridgeShard:
+    name: str
+    size_bytes: int
+    sha256: str
+    episodes: int
+    steps: int
+
+    def __post_init__(self):
+        if self.ordinal >= _TRAIN_SHARDS:
+            raise ValueError("BridgeData shard ordinal is out of range")
+        if not re.fullmatch("[0-9a-fA-F]{64}", self.sha256):
+            raise ValueError("Invalid BridgeData shard SHA-256")
+        if min(self.size_bytes, self.episodes, self.steps) <= 0:
+            raise ValueError("BridgeData shard size and counts must be positive")
+        object.__setattr__(self, "sha256", self.sha256.lower())
+
+    @property
+    def ordinal(self) -> int:
+        match = _TRAIN_SHARD_NAME.fullmatch(self.name)
+        if match is None:
+            raise ValueError("Invalid BridgeData train shard name")
+        return int(match[1])
 
 
 class BridgeManifestItem(TypedDict):

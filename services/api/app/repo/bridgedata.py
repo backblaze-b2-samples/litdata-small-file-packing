@@ -1,18 +1,21 @@
-"""Bounded, anonymous access to the official BridgeData V2 raw archive."""
+"""Bounded, anonymous access to the official BridgeData V2 archives."""
 
 import asyncio
-import random
 import re
-import threading
 import time
-from collections.abc import AsyncIterator, Iterator, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import Iterator, Sequence
+from functools import partial
 from hashlib import sha256
 from html.parser import HTMLParser
 from pathlib import Path
 
 import httpx
 
+from app.repo.bridge_http import CONCURRENCY, MAX_ATTEMPTS, read_archive, retry_request
+from app.repo.bridge_http import USER_AGENT as USER_AGENT
+from app.repo.bridge_http import BridgeDataError as BridgeDataError
+from app.repo.bridge_shards import CACHE_DIR, EXAMPLES_DIR, publish_shard, verified_cache_hit
+from app.repo.bridge_shards import load_shard_catalog as load_shard_catalog
 from app.types.bridgedata import (
     DATE_NAME,
     DEFAULT_SELECTION,
@@ -27,24 +30,17 @@ from app.types.bridgedata import (
     BridgeFrame,
     BridgeInventory,
     BridgeSelection,
+    BridgeShard,
 )
+from app.types.bridgedata import DEFAULT_SHARD_COUNT as DEFAULT_SHARD_COUNT
 
 BASE_URL = "https://rail.eecs.berkeley.edu/datasets/bridge_release/raw/bridge_data_v2/"
-USER_AGENT = "litdata-small-file-packing-sample/1.0"
-MANIFEST_PATH = Path(__file__).resolve().parents[4] / "examples" / "bridgedata-v2.sha256"
-CONCURRENCY = 4
-_MAX_ATTEMPTS = 8
+RLDS_BASE_URL = "https://rail.eecs.berkeley.edu/datasets/bridge_release/data/tfds/bridge_dataset/1.0.0/"
+MANIFEST_PATH = EXAMPLES_DIR / "bridgedata-v2.sha256"
 # Allow a frame and language request per frame, plus separately bounded discovery.
 _MAX_INDEX_REQUESTS = 30_000
-_MAX_REQUESTS = _MAX_ATTEMPTS * (2 * MAX_FRAMES + _MAX_INDEX_REQUESTS)
+_MAX_REQUESTS = MAX_ATTEMPTS * (2 * MAX_FRAMES + _MAX_INDEX_REQUESTS)
 _MAX_EPISODE_FRAMES = 2_000
-_IN_FLIGHT = threading.BoundedSemaphore(CONCURRENCY)
-_HTTP_ERRORS = (httpx.HTTPError, TimeoutError)
-_REQUEST_FAILED = "BridgeData request failed or timed out"
-
-
-class BridgeDataError(RuntimeError):
-    """A source failure that is safe to expose in a job status."""
 
 
 class _Index(HTMLParser):
@@ -57,16 +53,6 @@ class _Index(HTMLParser):
             hrefs = [v for k, v in attrs if k == "href"]
             if len(hrefs) == 1 and hrefs[0]:
                 self.links.add(hrefs[0])
-
-
-@asynccontextmanager
-async def _request_slot() -> AsyncIterator[None]:
-    while not _IN_FLIGHT.acquire(blocking=False):
-        await asyncio.sleep(0.01)
-    try:
-        yield
-    finally:
-        _IN_FLIGHT.release()
 
 
 def _read_manifest(path: Path) -> dict[str, str]:
@@ -88,11 +74,36 @@ def _read_manifest(path: Path) -> dict[str, str]:
         raise BridgeDataError("BridgeData SHA-256 manifest is missing or invalid") from None
 
 
-def _retry_delay(retry_after: str | None, attempt: int) -> float:
-    seconds = (retry_after or "").strip()
-    if re.fullmatch(r"[0-9]+(?:\.[0-9]+)?", seconds):
-        return min(float(seconds), 120.0)
-    return random.uniform(0, min(2 * 2**attempt, 60))
+def download_shard(
+    shard: BridgeShard,
+    *,
+    cache_dir: Path = CACHE_DIR,
+    transport: httpx.AsyncBaseTransport | None = None,
+    allow_download: bool = True,
+    total_seconds: float = 900,
+) -> Path:
+    """Return a verified local shard, downloading it on a cache miss if enabled."""
+    deadline = time.monotonic() + total_seconds
+    destination = cache_dir / f"{shard.sha256}.tfrecord"
+
+    def remaining() -> float:
+        return deadline - time.monotonic()
+
+    async def download() -> Path:
+        async with httpx.AsyncClient(transport=transport, trust_env=False, follow_redirects=False) as client:
+            consume = partial(publish_shard, shard=shard, destination=destination, remaining=remaining)
+            request = partial(read_archive, client, RLDS_BASE_URL + shard.name, consume)
+            return await retry_request(request, remaining)
+
+    try:
+        if verified_cache_hit(destination, shard, allow_download):
+            return destination
+        if not allow_download:
+            raise BridgeDataError("BridgeData shard is absent from the cache and download is disabled")
+        cache_dir.mkdir(parents=True, exist_ok=True)
+        return asyncio.run(download())
+    except OSError:
+        raise BridgeDataError("BridgeData shard cache could not be read or written") from None
 
 
 class BridgeDataSource:
@@ -127,54 +138,26 @@ class BridgeDataSource:
             self._runner.close()
 
     async def _get(self, path: str, limit: int, media_type: str | None = None) -> bytes:
-        try:
-            async with asyncio.timeout(self._deadline - time.monotonic()):
-                for attempt in range(_MAX_ATTEMPTS):
-                    if time.monotonic() >= self._deadline:
-                        raise TimeoutError
-                    if self._requests >= _MAX_REQUESTS:
-                        raise BridgeDataError("BridgeData request limit exceeded")
-                    self._requests += 1
-                    try:
-                        body, retry_after = await self._request(path, limit, media_type)
-                    except _HTTP_ERRORS:
-                        failure, retry_after = _REQUEST_FAILED, None
-                    else:
-                        if body is not None:
-                            return body
-                        failure = "BridgeData is rate limiting requests; try again later"
-                    if attempt + 1 == _MAX_ATTEMPTS:
-                        raise BridgeDataError(failure) from None
-                    delay = _retry_delay(retry_after, attempt)
-                    if delay >= self._deadline - time.monotonic():
-                        raise TimeoutError
-                    await asyncio.sleep(delay)
-        except TimeoutError:
-            raise BridgeDataError(_REQUEST_FAILED) from None
+        async def request():
+            if self._requests >= _MAX_REQUESTS:
+                raise BridgeDataError("BridgeData request limit exceeded")
+            self._requests += 1
+            return await self._request(path, limit, media_type)
 
-    async def _request(self, path: str, limit: int, media_type: str | None) -> tuple[bytes | None, str | None]:
-        # Construct the request directly so cookies received from the archive are never sent back.
-        request = httpx.Request("GET", BASE_URL + path, headers={"User-Agent": USER_AGENT, "Accept-Encoding": "identity"})
-        async with asyncio.timeout(20), _request_slot():
-            response = await self._client.send(request, stream=True)
-            try:
-                headers = response.headers
-                if response.status_code in (429, 503):
-                    return None, headers.get("retry-after")
-                if response.status_code != 200:
-                    raise BridgeDataError("BridgeData request was refused")
-                if headers.get("content-encoding", "identity").lower() != "identity":
-                    raise BridgeDataError("BridgeData returned an unexpected transfer encoding")
-                if media_type and headers.get("content-type", "").split(";", 1)[0].strip().lower() != media_type:
-                    raise BridgeDataError("BridgeData returned an unexpected content type")
-                body = bytearray()
-                async for block in response.aiter_bytes():
-                    if len(body) + len(block) > limit:
-                        raise BridgeDataError("BridgeData response exceeds its byte limit")
-                    body.extend(block)
-                return bytes(body), None
-            finally:
-                await response.aclose()
+        return await retry_request(request, lambda: self._deadline - time.monotonic())
+
+    async def _request(self, path: str, limit: int, media_type: str | None = None) -> tuple[bytes | None, str | None]:
+        async def read_body(response: httpx.Response) -> bytes:
+            if media_type and response.headers.get("content-type", "").split(";", 1)[0].strip().lower() != media_type:
+                raise BridgeDataError("BridgeData returned an unexpected content type")
+            body = bytearray()
+            async for block in response.aiter_bytes():
+                if len(body) + len(block) > limit:
+                    raise BridgeDataError("BridgeData response exceeds its byte limit")
+                body.extend(block)
+            return bytes(body)
+
+        return await read_archive(self._client, BASE_URL + path, read_body, attempt_seconds=20)
 
     def _children(self, parent: str, pattern: str) -> list[str]:
         self._index_requests += 1

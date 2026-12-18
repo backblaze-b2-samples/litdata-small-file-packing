@@ -48,6 +48,16 @@ def test_dependency_lock_covers_every_direct_requirement() -> None:
     assert input_names <= lock_names
 
 
+def test_rlds_reader_adds_no_tensorflow_or_tfrecord_distributions() -> None:
+    forbidden = {"tensorflow", "tensorflow-datasets", "tfds", "protobuf", "tfrecord"}
+    for path in (LOCK_PATH, INPUT_PATH):
+        names = {
+            re.sub(r"[-_.]+", "-", normalized_name(line).split("[", 1)[0])
+            for line in non_comment_lines(path)
+        }
+        assert not (names & forbidden or any(name.startswith("tensorflow-") for name in names)), path.name
+
+
 def test_setup_and_ci_install_the_committed_lock() -> None:
     """Fresh local and CI environments use the same pinned resolution."""
     setup = (REPO_ROOT / "scripts" / "setup.mjs").read_text(encoding="utf-8")

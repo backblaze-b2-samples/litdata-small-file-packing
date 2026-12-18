@@ -41,6 +41,21 @@ prefix remain available in the Files browser.
 B2 access failures return the refused key prefix and selected frame count.
 Check the [B2 setup guide](../setup-b2.md) for key permissions.
 
+## RLDS shard preparation
+
+The BridgeData V2 RLDS 1.0.0 source reads whole train shards. The
+[shard catalog](../../examples/bridgedata-v2-shards.tsv) lists the original
+shard names, pinned sizes and SHA-256 digests, and verified episode and step
+counts in train order. The first three rows define the default selection.
+
+In the API, `load_shard_catalog()` reads the pins and `download_shard()`
+returns a verified local path in the ignored `examples/bridgedata-v2/` cache.
+Use `allow_download=False` to require a valid cached copy. `iter_shard()`
+verifies the TFRecord checksums and validates each episode against the release
+schema. `summarize_shard()` returns the episode and step counts for a local
+shard. The reader preserves all four JPEG slots and treats the camera flags
+as provenance.
+
 ## Verification
 
 The deterministic JPEG fixture covers import, byte identity, failure status,
