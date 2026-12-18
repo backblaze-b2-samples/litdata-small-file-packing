@@ -10,6 +10,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 
 from app.config import settings
+from app.repo.b2_errors import storage_operation
 from app.repo.list_cache import cached_listing
 from app.repo.list_cache import invalidate as _invalidate_list_cache
 from app.repo.list_cache import prewarm as _prewarm_list_cache
@@ -127,15 +128,13 @@ def _fetch_all_objects(prefix: str) -> list[dict]:
         "Prefix": prefix,
         "MaxKeys": 1000,
     }
-    try:
+    with storage_operation("list_objects_v2", prefix):
         while True:
             response = client.list_objects_v2(**kwargs)
             contents.extend(response.get("Contents", []))
             if not response.get("IsTruncated"):
                 break
             kwargs["ContinuationToken"] = response["NextContinuationToken"]
-    except ClientError as e:
-        raise RuntimeError(f"B2 list failed: {e}") from e
     return contents
 
 
@@ -166,18 +165,15 @@ def list_files(prefix: str = "") -> list[FileMetadata]:
 
 def get_file_metadata(key: str) -> FileMetadata | None:
     client = get_s3_client()
-    try:
-        response = client.head_object(
-            Bucket=settings.b2_bucket_name, Key=key
-        )
-    except ClientError as e:
-        # Only treat 404/NoSuchKey as "not found"; re-raise other errors
-        code = e.response.get("Error", {}).get("Code", "")
-        if code in ("404", "NoSuchKey"):
-            return None
-        raise
-
     folder, filename = _split_key(key)
+    with storage_operation("head_object", folder):
+        try:
+            response = client.head_object(Bucket=settings.b2_bucket_name, Key=key)
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey"):
+                return None
+            raise
+
     return FileMetadata(
         key=key,
         filename=filename,
@@ -193,10 +189,8 @@ def get_file_metadata(key: str) -> FileMetadata | None:
 def delete_file(key: str) -> None:
     """Delete an object from B2. Raises RuntimeError on failure."""
     client = get_s3_client()
-    try:
+    with storage_operation("delete_object", _split_key(key)[0]):
         client.delete_object(Bucket=settings.b2_bucket_name, Key=key)
-    except ClientError as e:
-        raise RuntimeError(f"B2 delete failed for '{key}': {e}") from e
     _invalidate_list_cache()  # deleted object must disappear from listings/stats
 
 
@@ -232,14 +226,12 @@ def get_presigned_url(
         )
     else:
         params["ResponseContentDisposition"] = disposition
-    try:
+    with storage_operation("generate_presigned_url", _split_key(key)[0]):
         return client.generate_presigned_url(
             "get_object",
             Params=params,
             ExpiresIn=expires_in,
         )
-    except ClientError as e:
-        raise RuntimeError(f"B2 presign failed for '{key}': {e}") from e
 
 
 def get_upload_stats() -> dict:

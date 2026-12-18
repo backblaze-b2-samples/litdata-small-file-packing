@@ -43,6 +43,8 @@ Turn a small-file sensor corpus (synthetic, or an existing raw prefix in B2) int
 ## Edge Cases
 - Duplicate name: 409. Names slugify to the dataset ID used in every key.
 - A value outside the offered choices: 422 from the API, blocked earlier by the form selectors.
+- If B2 denies an immediate request, the API returns 403 with a `storage_access_denied` code, message, refused key prefix, and selected item count in `detail`. A queued failure exposes the same fields under `status.error`. The count is zero if the operation failed before any items were selected. If B2 also denies the status write, the worker keeps the failure in memory for polling.
+- The create dialog and failed-job details link to the [B2 setup guide](../setup-b2.md) so you can check application key permissions for the reported prefix.
 - `raw_prefix` outside `<root>raw/`: 400.
 - Delete or new version while a job runs: 409.
 - Delete removes only `optimized/<id>/`, its run reports and, for synthetic datasets, `raw/<id>-rNN/` for its own robots. An adopted raw prefix is never deleted.

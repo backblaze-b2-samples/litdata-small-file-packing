@@ -28,6 +28,11 @@ A prefix-scoped key cannot list the bucket root: B2 answers `AccessDenied`. Set
 `/files/stats`) lists only under that prefix, in addition to confining key reads
 and deletes. Without it those two routes fail.
 
+The SDK adapters translate access denials before they reach dataset and job
+responses. Public error details use the key prefix from the app's request.
+Storage failure logs include the operation, a recognized error code, and the
+same prefix. The app discards the provider's diagnostic message and metadata.
+
 ## Prefix-scoped deletes
 
 - `repo/b2_bulk.py::delete_prefix` refuses an empty prefix, a prefix outside
@@ -68,6 +73,7 @@ and deletes. Without it those two routes fail.
 
 - Presigned URLs force `Content-Disposition: attachment`
 - Prevents inline rendering of stored content (XSS mitigation); the frame preview uses an inline-signed URL for PNGs only
+- Checkpoints use PyTorch weights-only loading, and the sensor decoder disables pickle for NumPy arrays. Offline regression tests verify that neither loader executes pickle payloads.
 
 ## Response Hardening
 

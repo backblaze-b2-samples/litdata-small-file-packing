@@ -67,6 +67,10 @@ def _validated_raw_prefix(raw_prefix: str | None) -> str:
     return prefix
 
 
+def requested_item_count(req: DatasetCreate) -> int:
+    return req.item_count if req.source == "synthetic" else 0
+
+
 def create_dataset(req: DatasetCreate) -> Dataset:
     dataset_id = records.slugify(req.name)
     if not records.valid_id(dataset_id):
@@ -80,7 +84,7 @@ def create_dataset(req: DatasetCreate) -> Dataset:
         "description": req.description.strip(),
         "source": req.source,
         "raw_prefix": records.synthetic_raw_prefix(dataset_id) if synthetic else _validated_raw_prefix(req.raw_prefix),
-        "item_count": req.item_count if synthetic else 0,
+        "item_count": requested_item_count(req),
         "robots": req.robots,
         "sessions_per_robot": req.sessions_per_robot,
         "seed": req.seed,
@@ -164,7 +168,11 @@ def create_version(dataset_id: str, req: VersionCreate) -> DatasetVersion:
         records.set_status(prefix, "queued", f"v{version_no} waiting for the job worker", 0.0, persist=False)
     _bookkeeping.submit(_add_queued_version, dataset_id, queued)
     ref = JobRef(kind="dataset", id=dataset_id, label=f"pack {dataset_id} v{version_no}")
-    jobs.submit(jobs.new_version_job, dataset_id, version_no, req.chunk_bytes, req.optimize_workers, prefix=prefix, ref=ref)
+    selected_count = record["item_count"]
+    jobs.submit(
+        jobs.new_version_job, dataset_id, version_no, req.chunk_bytes, req.optimize_workers, selected_count,
+        prefix=prefix, ref=ref,
+    )
     return DatasetVersion.model_validate(queued)
 
 

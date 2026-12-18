@@ -12,6 +12,7 @@ from typing import Literal
 from pydantic import BaseModel, Field
 
 from app.types.base import ResponseModel
+from app.types.errors import StorageAccessDeniedDetail
 
 LABELS: tuple[str, ...] = ("clear", "obstacle_left", "obstacle_ahead", "obstacle_right")
 
@@ -33,6 +34,7 @@ class JobStatus(ResponseModel):
     step: str = Field(description="Human-readable current step, e.g. 'uploading raw files'.")
     progress: float = Field(ge=0.0, le=1.0, description="0..1 fraction of the current job.")
     message: str | None = None
+    error: StorageAccessDeniedDetail | None = None
     updated_at: datetime
     queue_position: int | None = Field(
         default=None, description="Queued jobs only: jobs ahead of this one in the single worker (running one included)."

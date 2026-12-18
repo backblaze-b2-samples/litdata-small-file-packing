@@ -287,6 +287,7 @@ export interface JobRef {
 
 /** Progress of the background job that last touched a dataset or run. */
 export interface JobStatus {
+  error: StorageAccessDeniedDetail | null;
   message: string | null;
   /** 0..1 fraction of the current job. */
   progress: number;
@@ -393,6 +394,18 @@ export interface RunSummary {
   run_id: string;
   status: JobStatus;
   version: number;
+}
+
+export interface StorageAccessDeniedDetail {
+  code: string;
+  message: string;
+  prefix: string;
+  /** Items selected before storage refused the operation. */
+  selected_count: number;
+}
+
+export interface StorageAccessDeniedResponse {
+  detail: StorageAccessDeniedDetail;
 }
 
 /** Aggregate bucket figures behind the dashboard stat cards. */

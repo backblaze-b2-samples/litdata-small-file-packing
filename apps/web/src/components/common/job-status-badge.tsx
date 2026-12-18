@@ -7,6 +7,7 @@ import type { JobStatus } from "@litdata-small-file-packing/shared";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { queueNote } from "@/lib/job-queue";
+import { StorageErrorDescription } from "@/lib/storage-error";
 
 const VARIANT = {
   queued: "secondary",
@@ -48,7 +49,9 @@ export function JobStatusBadge({ status, detailed = false }: { status: JobStatus
       )}
       {active && <Progress value={Math.round(status.progress * 100)} aria-label="Job progress" />}
       {status.state === "failed" && status.message && (
-        <p className="text-sm text-destructive break-words">{status.message}</p>
+        <p className="text-sm text-destructive break-words">
+          <StorageErrorDescription message={status.message} storageError={status.error} />
+        </p>
       )}
     </div>
   );

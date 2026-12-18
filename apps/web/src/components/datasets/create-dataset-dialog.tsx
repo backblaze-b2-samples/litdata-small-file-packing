@@ -17,6 +17,7 @@ import { ChoiceField } from "@/components/datasets/choice-field";
 import { CHUNK_BYTES, GUIDANCE, ITEM_COUNTS, OPTIMIZE_WORKERS, ROBOTS, SESSIONS } from "@/lib/form-options";
 import { DEFAULT_DATASET_FORM, datasetCreateSchema, toDatasetCreate, type DatasetCreateValues } from "@/lib/dataset-schema";
 import { useCreateDataset } from "@/lib/queries";
+import { StorageErrorDescription } from "@/lib/storage-error";
 
 export function CreateDatasetDialog() {
   const [open, setOpen] = useState(false);
@@ -33,7 +34,9 @@ export function CreateDatasetDialog() {
         form.reset(DEFAULT_DATASET_FORM);
         router.push(`/datasets/${dataset.dataset_id}`);
       },
-      onError: (e) => toast.error("Couldn't create the dataset", { description: e.message }),
+      onError: (e) => toast.error("Couldn't create the dataset", {
+        description: <StorageErrorDescription message={e.message} storageError={e.storageError} />,
+      }),
     });
 
   return (

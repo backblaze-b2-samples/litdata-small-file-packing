@@ -96,6 +96,9 @@ class JSONFormatter(logging.Formatter):
         }
         if hasattr(record, "request_id"):
             log_entry["request_id"] = record.request_id
+        for field in ("error_code", "prefix"):
+            if hasattr(record, field):
+                log_entry[field] = getattr(record, field)
         if record.exc_info and record.exc_info[1]:
             log_entry["exception"] = str(record.exc_info[1])
         return json.dumps(log_entry)

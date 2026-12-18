@@ -13,6 +13,7 @@ import time
 from collections import defaultdict
 from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import suppress
 from pathlib import Path
 
 from app.repo import b2_bulk
@@ -21,6 +22,7 @@ from app.service import records
 from app.service.packing import optimize_version
 from app.service.sensors import EXTENSIONS, generate_item, item_sha256, item_stem
 from app.types.datasets import LABELS, JobRef
+from app.types.errors import StorageAccessDenied
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +50,16 @@ def _guarded(fn: Callable, prefix: str | None, *args) -> None:
         logger.exception("Job %s failed", fn.__name__)
     finally:
         records.job_finished()
+
+
+def record_failure(prefix: str, step: str, error: Exception, selected_count: int) -> None:
+    if isinstance(error, StorageAccessDenied):
+        detail = error.detail(selected_count)
+        # The live copy is already available if B2 also refuses the status write.
+        with suppress(StorageAccessDenied):
+            records.set_status(prefix, "failed", step, 1.0, detail.message, error=detail)
+    else:
+        records.set_status(prefix, "failed", step, 1.0, str(error)[:500])
 
 
 PERSIST_SECONDS = 5.0
@@ -102,17 +114,21 @@ def generate_synthetic(record: dict, staging: Path) -> list[dict]:
     return manifest
 
 
-def scan_raw_prefix(record: dict) -> list[dict]:
-    """Adopt an existing raw prefix: complete png/npy/json triplets become items."""
+def _complete_raw_stems(raw_prefix: str) -> list[str]:
     stems: dict[str, set[str]] = defaultdict(set)
-    for obj in b2_bulk.list_prefix(record["raw_prefix"]):
+    for obj in b2_bulk.list_prefix(raw_prefix):
         stem, _, ext = obj["Key"].rpartition(".")
         if ext in EXTENSIONS:
             stems[stem].add(ext)
     complete = sorted(s for s, exts in stems.items() if len(exts) == len(EXTENSIONS))
     if not complete:
-        raise ValueError(f"no complete .png/.npy/.json triplets under {record['raw_prefix']}")
-    status = _Throttle(records.dataset_prefix(record["dataset_id"]), "reading raw prefix")
+        raise ValueError(f"no complete .png/.npy/.json triplets under {raw_prefix}")
+    return complete
+
+
+def scan_raw_prefix(dataset_id: str, complete: list[str]) -> list[dict]:
+    """Read each complete png/npy/json triplet selected for import."""
+    status = _Throttle(records.dataset_prefix(dataset_id), "reading raw prefix")
     manifest: list[dict] = []
     for start in range(0, len(complete), 500):
         batch = complete[start : start + 500]
@@ -138,12 +154,16 @@ def create_dataset_job(record: dict, chunk_bytes: str, workers: int) -> None:
     did = record["dataset_id"]
     prefix = records.dataset_prefix(did)
     staging = cache_root() / "staging" / did
+    selected_count = record["item_count"]
     try:
+        records.set_job_starting(prefix)
         _set_version(did, {**queued_version(did, 1, chunk_bytes), "status": "running"})
         if record["source"] == "synthetic":
             manifest = generate_synthetic(record, staging)
         else:
-            manifest = scan_raw_prefix(record)
+            complete = _complete_raw_stems(record["raw_prefix"])
+            selected_count = len(complete)
+            manifest = scan_raw_prefix(did, complete)
             records.update_dataset(did, lambda r: r.update(item_count=len(manifest)))
         # One PUT of the whole item list; on a slow B2 tail it took ~17 s with
         # the line still reading "6,000 of 6,000 files", so it gets its own stage.
@@ -151,7 +171,7 @@ def create_dataset_job(record: dict, chunk_bytes: str, workers: int) -> None:
         records.write_manifest(did, manifest)
         _pack(did, 1, manifest, chunk_bytes, workers, source="local" if staging.exists() else "b2", staging=staging)
     except Exception as e:
-        records.set_status(prefix, "failed", "create failed", 1.0, str(e)[:500])
+        record_failure(prefix, "create failed", e, selected_count)
         _set_version(did, {**queued_version(did, 1, chunk_bytes), "status": "failed"})
         raise
     finally:
@@ -178,11 +198,14 @@ def stage_raw_files(manifest: list[dict], staging: Path, status: Callable[[float
         fetched += len(keys)
 
 
-def new_version_job(dataset_id: str, version_no: int, chunk_bytes: str, workers: int) -> None:
+def new_version_job(
+    dataset_id: str, version_no: int, chunk_bytes: str, workers: int, selected_count: int = 0,
+) -> None:
     prefix = records.dataset_prefix(dataset_id)
     staging = cache_root() / "staging" / f"{dataset_id}-v{version_no}"
     try:
         manifest = list(records.read_manifest(dataset_id))
+        selected_count = len(manifest)
         _set_version(dataset_id, {**queued_version(dataset_id, version_no, chunk_bytes), "status": "running"})
         step = f"v{version_no}: downloading raw files from B2"
         status = _Throttle(prefix, step)
@@ -190,7 +213,7 @@ def new_version_job(dataset_id: str, version_no: int, chunk_bytes: str, workers:
         stage_raw_files(manifest, staging, lambda f: status(0.6 * f, f"{step}: {_of(round(f * len(manifest)), len(manifest), 'items')}"))
         _pack(dataset_id, version_no, manifest, chunk_bytes, workers, source="local", staging=staging)
     except Exception as e:
-        records.set_status(prefix, "failed", f"v{version_no} failed", 1.0, str(e)[:500])
+        record_failure(prefix, f"v{version_no} failed", e, selected_count)
         _set_version(dataset_id, {**queued_version(dataset_id, version_no, chunk_bytes), "status": "failed"})
         raise
     finally:

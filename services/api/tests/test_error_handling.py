@@ -1,8 +1,200 @@
 """Tests for error handling across the API."""
 
-import pytest
+import io
 
+import pytest
+from botocore.exceptions import ClientError
+
+from app.repo import b2_bulk, b2_client
 from app.service import files as files_service
+from app.service import jobs, records
+from main import JSONFormatter
+from tests.fake_b2 import FakeBucket
+
+_BUCKET = "private-test-bucket"
+_KEY_ID = "private-test-key-id"
+_HOST = "private-test-endpoint.invalid"
+_REQUEST_ID = "private-test-request-id"
+_PROVIDER_MESSAGE = f"Provider diagnostics for {_BUCKET}, {_KEY_ID}, {_HOST}, {_REQUEST_ID}"
+
+
+def _storage_failure(code, operation):
+    return ClientError(
+        {
+            "Error": {"Code": code, "Message": _PROVIDER_MESSAGE},
+            "ResponseMetadata": {
+                "HTTPStatusCode": 503 if code == "SlowDown" else 403,
+                "RequestId": _REQUEST_ID,
+                "HTTPHeaders": {"host": _HOST, "x-test-key-id": _KEY_ID, "x-test-bucket": _BUCKET},
+            },
+        },
+        operation,
+    )
+
+
+def _assert_sanitized(output, caplog, code, prefix):
+    logs = "\n".join(JSONFormatter().format(record) for record in caplog.records)
+    for private_value in (_BUCKET, _KEY_ID, _HOST, _REQUEST_ID, _PROVIDER_MESSAGE):
+        assert private_value not in output
+        assert private_value not in caplog.text
+        assert private_value not in logs
+    assert f'"error_code": "{code}"' in logs
+    assert f'"prefix": "{prefix}"' in logs
+
+
+def _assert_access_denied(detail, prefix, selected_count):
+    assert detail["code"] == "storage_access_denied"
+    assert detail["prefix"] == prefix
+    assert detail["selected_count"] == selected_count
+    assert prefix in detail["message"]
+    assert "docs/setup-b2.md" in detail["message"]
+
+
+@pytest.mark.parametrize(
+    ("provider_code", "status"), [("AccessDenied", 403), ("SlowDown", 502)], ids=["denied", "throttled"]
+)
+async def test_access_denied_from_create_dataset(client, monkeypatch, caplog, provider_code, status):
+    put_bytes, put_json = b2_bulk.put_bytes, b2_bulk.put_json
+    bucket = FakeBucket().install(monkeypatch)
+    monkeypatch.setattr(b2_bulk, "put_bytes", put_bytes)
+    monkeypatch.setattr(b2_bulk, "put_json", put_json)
+
+    class DeniedWrite:
+        def put_object(self, *, Key, **kwargs):
+            assert Key == "litdata/optimized/access-test/dataset.json"
+            raise _storage_failure(provider_code, "PutObject")
+
+    monkeypatch.setattr(b2_bulk, "get_s3_client", DeniedWrite)
+    response = await client.post("/datasets", json={"name": "Access Test", "item_count": 500})
+
+    assert response.status_code == status
+    prefix = "litdata/optimized/access-test/"
+    if status == 403:
+        _assert_access_denied(response.json()["detail"], prefix, 500)
+    assert not bucket.objects
+    _assert_sanitized(response.text, caplog, provider_code, prefix)
+
+
+async def test_access_denied_during_queued_dataset_import(client, monkeypatch, caplog, tmp_path):
+    get_bytes = b2_bulk.get_bytes
+    bucket = FakeBucket().install(monkeypatch)
+    monkeypatch.setattr(b2_bulk, "get_bytes", get_bytes)
+    monkeypatch.setattr(jobs, "cache_root", lambda: tmp_path)
+    source = "litdata/raw/source/"
+    refused_prefix = f"{source}robot-a/"
+    for session in ("robot-a", "robot-b"):
+        for extension in ("png", "npy", "json"):
+            bucket.put_bytes(f"{source}{session}/0000000.{extension}", b'{"label":"clear"}')
+
+    class DeniedRead:
+        def get_object(self, *, Key, **kwargs):
+            if Key.startswith(refused_prefix):
+                raise _storage_failure("AccessDenied", "GetObject")
+            return {"Body": io.BytesIO(bucket.objects[Key])}
+
+    monkeypatch.setattr(b2_bulk, "get_s3_client", DeniedRead)
+    body = {"name": "Queued Access Test", "source": "b2", "raw_prefix": source}
+    response = await client.post("/datasets", json=body)
+    assert response.status_code == 202
+    jobs.drain()
+
+    storage_prefix = records.dataset_prefix("queued-access-test")
+    records.forget_status(storage_prefix)
+    response = await client.get("/datasets/queued-access-test")
+    assert response.status_code == 200
+    dataset = response.json()
+    status = dataset["status"]
+    assert status["state"] == "failed"
+    assert dataset["versions"][0]["status"] == "failed"
+    assert records.manifest_key("queued-access-test") not in bucket.objects
+    _assert_access_denied(status.get("error") or {}, refused_prefix, 2)
+    assert status["message"] == status["error"]["message"]
+    _assert_sanitized(response.text, caplog, "AccessDenied", refused_prefix)
+
+
+@pytest.mark.parametrize("code", ["403", "Forbidden"])
+def test_access_denied_on_head_is_sanitized(monkeypatch, caplog, code):
+    class DeniedHead:
+        def head_object(self, **kwargs):
+            raise _storage_failure(code, "HeadObject")
+
+    monkeypatch.setattr(b2_client, "get_s3_client", DeniedHead)
+    with pytest.raises(RuntimeError, match="B2 access denied") as caught:
+        b2_client.get_file_metadata("litdata/raw/source/frame.png")
+
+    assert caught.value.prefix == "litdata/raw/source/"
+    assert caught.value.__cause__ is None
+    assert caught.value.__context__ is None
+    _assert_sanitized(str(caught.value), caplog, code, caught.value.prefix)
+
+
+async def test_access_denied_writing_queued_job_start_status(client, monkeypatch, caplog):
+    put_bytes, put_json = b2_bulk.put_bytes, b2_bulk.put_json
+    bucket = FakeBucket().install(monkeypatch)
+    monkeypatch.setattr(b2_bulk, "put_bytes", put_bytes)
+    monkeypatch.setattr(b2_bulk, "put_json", put_json)
+    prefix = "litdata/optimized/start-access-test/"
+
+    class DeniedStatusWrite:
+        def put_object(self, *, Key, Body, ContentType, **kwargs):
+            if Key == prefix + "status.json" and b'"step": "starting"' in Body:
+                raise _storage_failure("AccessDenied", "PutObject")
+            bucket.put_bytes(Key, Body, ContentType)
+
+    monkeypatch.setattr(b2_bulk, "get_s3_client", DeniedStatusWrite)
+    response = await client.post("/datasets", json={"name": "Start Access Test", "item_count": 500})
+    assert response.status_code == 202
+    jobs.drain()
+
+    records.forget_status(prefix)
+    response = await client.get("/datasets/start-access-test")
+    assert response.status_code == 200
+    dataset = response.json()
+    status = dataset["status"]
+    assert status["state"] == "failed"
+    assert dataset["versions"][0]["status"] == "failed"
+    _assert_access_denied(status["error"], prefix, 500)
+    _assert_sanitized(response.text, caplog, "AccessDenied", prefix)
+
+
+@pytest.mark.parametrize(
+    ("kind", "dataset_items", "selected_count"), [("train", 500, 500), ("benchmark", 2000, 500)]
+)
+async def test_access_denied_reading_queued_run_manifest(
+    client, monkeypatch, caplog, kind, dataset_items, selected_count,
+):
+    get_bytes = b2_bulk.get_bytes
+    bucket = FakeBucket().install(monkeypatch)
+    monkeypatch.setattr(b2_bulk, "get_bytes", get_bytes)
+    dataset_id = "run-access-test"
+    prefix = records.dataset_prefix(dataset_id)
+    bucket.put_json(records.dataset_key(dataset_id), {
+        "versions": [{"version": 1, "status": "succeeded", "item_count": dataset_items, "chunk_count": 2}],
+    })
+
+    class DeniedManifestRead:
+        def get_object(self, *, Key, **kwargs):
+            if Key == records.manifest_key(dataset_id):
+                raise _storage_failure("AccessDenied", "GetObject")
+            if Key in bucket.objects:
+                return {"Body": io.BytesIO(bucket.objects[Key])}
+            raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+
+    monkeypatch.setattr(b2_bulk, "get_s3_client", DeniedManifestRead)
+    response = await client.post(
+        "/runs", json={"dataset_id": dataset_id, "version": 1, "kind": kind, "benchmark_items": "500"},
+    )
+    assert response.status_code == 202
+    run_id = response.json()["run_id"]
+    jobs.drain()
+
+    records.forget_status(records.report_prefix(run_id))
+    response = await client.get(f"/runs/{run_id}")
+    assert response.status_code == 200
+    status = response.json()["status"]
+    assert status["state"] == "failed"
+    _assert_access_denied(status["error"], prefix, selected_count)
+    _assert_sanitized(response.text, caplog, "AccessDenied", prefix)
 
 
 @pytest.mark.asyncio

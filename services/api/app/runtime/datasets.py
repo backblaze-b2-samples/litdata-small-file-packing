@@ -20,16 +20,20 @@ from app.types.datasets import (
     RawFileList,
     VersionCreate,
 )
+from app.types.errors import StorageAccessDenied, StorageAccessDeniedResponse
 from app.types.runs import DatasetStats
 
-router = APIRouter()
+STORAGE_FORBIDDEN = {403: {"model": StorageAccessDeniedResponse}}
+router = APIRouter(responses=STORAGE_FORBIDDEN)
 
 
-def _call[T](fn: Callable[..., T], *args) -> T:
+def _call[T](fn: Callable[..., T], *args, selected_count: int = 0) -> T:
     try:
         return fn(*args)
     except DatasetError as e:
         raise HTTPException(status_code=e.status_code, detail=e.detail) from None
+    except StorageAccessDenied as e:
+        raise HTTPException(status_code=403, detail=e.detail(selected_count).model_dump()) from None
     except RuntimeError as e:
         raise HTTPException(status_code=502, detail=f"Storage error: {e}") from None
 
@@ -41,7 +45,7 @@ def list_datasets_endpoint(cursor: str | None = None, limit: int = 50):
 
 @router.post("/datasets", response_model=Dataset, status_code=202)
 def create_dataset_endpoint(req: DatasetCreate):
-    return _call(datasets.create_dataset, req)
+    return _call(datasets.create_dataset, req, selected_count=datasets.requested_item_count(req))
 
 
 @router.get("/datasets/stats", response_model=DatasetStats)

@@ -61,8 +61,10 @@ def run_job(report: dict) -> None:
     run_id = report["run_id"]
     prefix = records.report_prefix(run_id)
     did, ver = report["dataset_id"], report["version"]
-    manifest = records.read_manifest(did)
+    dataset_item_count = report.get("item_count") or 0
     try:
+        manifest = records.read_manifest(did)
+        dataset_item_count = len(manifest)
         records.set_status(prefix, "running", f"{report['kind']} on {did} v{ver}", 0.05)
         report.update(litdata_version=litdata_version(), torch_version=version("torch"))
         reports.write_report(run_id, report)  # the run page shows versions while it runs
@@ -78,9 +80,13 @@ def run_job(report: dict) -> None:
         records.set_status(prefix, "succeeded", "report written", 1.0)
         logger.info("Run %s finished (%s)", run_id, report["kind"])
     except Exception as e:
-        reports.write_report(run_id, report)
-        reports.clear_live(run_id)
-        records.set_status(prefix, "failed", "run failed", 1.0, str(e)[:500])
+        try:
+            reports.write_report(run_id, report)
+        finally:
+            reports.clear_live(run_id)
+            limit = _benchmark_item_limit(report) if report["kind"] == "benchmark" else None
+            selected_count = min(limit, dataset_item_count) if limit is not None else dataset_item_count
+            jobs.record_failure(prefix, "run failed", e, selected_count)
         raise
     finally:
         reports.clear_live(run_id)  # idempotent safety net
@@ -223,14 +229,18 @@ def _bench_progress(prefix: str):
     return write
 
 
+def _benchmark_item_limit(report: dict) -> int | None:
+    selection = report["config"]["benchmark_items"]
+    return None if selection == "all" else int(selection)
+
+
 def _benchmark(report: dict, manifest, prefix: str) -> None:
     from app.service.benchmark import run_benchmark
 
     cfg = report["config"]
     records.set_status(prefix, "running", f"{BENCH_PHASES['packed'][2]}: 0%", 0.2)
-    items = None if cfg["benchmark_items"] == "all" else int(cfg["benchmark_items"])
     result = run_benchmark(
-        report["dataset_id"], report["version"], manifest, items=items,
+        report["dataset_id"], report["version"], manifest, items=_benchmark_item_limit(report),
         batch_size=cfg["batch_size"], num_workers=cfg["num_workers"],
         concurrency=cfg["per_object_concurrency"], on_progress=_bench_progress(prefix),
     )

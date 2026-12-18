@@ -19,6 +19,7 @@ from app.config import settings
 from app.repo import b2_bulk
 from app.repo.litdata_storage import key_prefix, version_prefix
 from app.types.datasets import JobRef, JobState, JobStatus
+from app.types.errors import StorageAccessDeniedDetail
 
 _SLUG_RE = re.compile(r"[^a-z0-9]+")
 _ID_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,48}[a-z0-9]$")
@@ -131,7 +132,7 @@ _live_status: dict[str, JobStatus] = {}
 
 def set_status(
     prefix: str, state: JobState, step: str, progress: float = 0.0, message: str | None = None,
-    *, persist: bool = True, mirror: bool = True,
+    *, error: StorageAccessDeniedDetail | None = None, persist: bool = True, mirror: bool = True,
 ) -> JobStatus:
     """Record a job's status in memory (what the polling UI reads) and, by default, in B2.
 
@@ -140,7 +141,7 @@ def set_status(
     snapshot that must not rewind the newer status already in memory.
     """
     status = JobStatus(
-        state=state, step=step, progress=max(0.0, min(progress, 1.0)), message=message, updated_at=now()
+        state=state, step=step, progress=max(0.0, min(progress, 1.0)), message=message, error=error, updated_at=now()
     )
     if mirror:
         with _status_lock:
@@ -170,7 +171,12 @@ def job_started(prefix: str | None) -> None:
             _pending.remove(entry)
         _running = entry[1] if entry else None
     if entry is not None:
-        set_status(prefix, "running", "starting", 0.0)
+        set_job_starting(entry[0], persist=False)
+
+
+def set_job_starting(prefix: str, *, persist: bool = True) -> None:
+    """Jobs persist their start inside their own failure handler."""
+    set_status(prefix, "running", "starting", persist=persist)
 
 
 def job_finished() -> None:
