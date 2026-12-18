@@ -255,22 +255,29 @@ export interface HealthStatus {
 export interface ItemView {
   checksum_ok: boolean;
   chunk_filename: string | null;
+  episode: string | null;
   frame_png_base64: string;
   /**
    * The stored item's own generated index. Chunks store items in packing
    * order, so it can differ from the position.
    */
   index: number;
-  label: string;
+  label: string | null;
+  license_url: string | null;
   lidar_xy: unknown[][];
   manifest_sha256: string;
+  packed_uri: string | null;
   /**
    * The requested LitData position (0 to item_count - 1), in packing
    * order.
    */
   position: number;
-  /** sha256 recomputed over the streamed bytes of the three files. */
+  raw_uri: string | null;
+  /** SHA-256 recomputed from the streamed original file bytes. */
   sha256: string;
+  source_url: string | null;
+  step: number | null;
+  task: string | null;
   telemetry: Record<string, number>;
 }
 
@@ -317,6 +324,7 @@ export interface PresignedUrl {
 export interface RawFile {
   key: string;
   last_modified: string;
+  relative_path: string;
   size_bytes: number;
 }
 
@@ -328,12 +336,15 @@ export interface RawFileList {
 /** One side of the read comparison, measured on this run. */
 export interface ReadSide {
   bytes: number;
+  checksum_mismatches: number | null;
   items: number;
   items_per_second: number;
   method: string;
   request_count_method: string;
   requests: number;
   seconds: number;
+  /** SHA-256 of the binary item digests in stored item-index order. */
+  sha256: string | null;
 }
 
 /** Start a training or benchmark run against one dataset version. */

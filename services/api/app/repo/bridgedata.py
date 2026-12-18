@@ -20,6 +20,7 @@ from app.types.bridgedata import (
     FRAME_PATH,
     GROUP_NAME,
     MAX_FRAMES,
+    MAX_JPEG_BYTES,
     NUMBER,
     BridgeEpisode,
     BridgeFrame,
@@ -94,7 +95,7 @@ class BridgeDataSource:
         transport: httpx.AsyncBaseTransport | None = None,
         manifest_path: Path | None = None,
         max_index_bytes: int = 2 * 1024 * 1024,
-        max_frame_bytes: int = 2 * 1024 * 1024,
+        max_frame_bytes: int = MAX_JPEG_BYTES,
         total_seconds: float = 7_200,
     ):
         self._client = httpx.AsyncClient(transport=transport, trust_env=False, follow_redirects=False)

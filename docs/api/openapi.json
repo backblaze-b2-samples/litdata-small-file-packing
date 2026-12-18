@@ -981,6 +981,17 @@
             ],
             "title": "Chunk Filename"
           },
+          "episode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Episode"
+          },
           "frame_png_base64": {
             "title": "Frame Png Base64",
             "type": "string"
@@ -991,8 +1002,26 @@
             "type": "integer"
           },
           "label": {
-            "title": "Label",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Label"
+          },
+          "license_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "License Url"
           },
           "lidar_xy": {
             "items": {
@@ -1015,15 +1044,70 @@
             "title": "Manifest Sha256",
             "type": "string"
           },
+          "packed_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packed Uri"
+          },
           "position": {
             "description": "The requested LitData position (0 to item_count - 1), in packing order.",
             "title": "Position",
             "type": "integer"
           },
+          "raw_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Uri"
+          },
           "sha256": {
-            "description": "sha256 recomputed over the streamed bytes of the three files.",
+            "description": "SHA-256 recomputed from the streamed original file bytes.",
             "title": "Sha256",
             "type": "string"
+          },
+          "source_url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Url"
+          },
+          "step": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Step"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
           },
           "telemetry": {
             "additionalProperties": {
@@ -1040,6 +1124,13 @@
           "frame_png_base64",
           "lidar_xy",
           "telemetry",
+          "episode",
+          "step",
+          "task",
+          "source_url",
+          "license_url",
+          "raw_uri",
+          "packed_uri",
           "sha256",
           "manifest_sha256",
           "checksum_ok",
@@ -1212,6 +1303,10 @@
             "title": "Last Modified",
             "type": "string"
           },
+          "relative_path": {
+            "title": "Relative Path",
+            "type": "string"
+          },
           "size_bytes": {
             "title": "Size Bytes",
             "type": "integer"
@@ -1219,6 +1314,7 @@
         },
         "required": [
           "key",
+          "relative_path",
           "size_bytes",
           "last_modified"
         ],
@@ -1260,6 +1356,17 @@
             "title": "Bytes",
             "type": "integer"
           },
+          "checksum_mismatches": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checksum Mismatches"
+          },
           "items": {
             "title": "Items",
             "type": "integer"
@@ -1283,6 +1390,18 @@
           "seconds": {
             "title": "Seconds",
             "type": "number"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SHA-256 of the binary item digests in stored item-index order.",
+            "title": "Sha256"
           }
         },
         "required": [
@@ -1292,7 +1411,9 @@
           "requests",
           "request_count_method",
           "seconds",
-          "items_per_second"
+          "items_per_second",
+          "sha256",
+          "checksum_mismatches"
         ],
         "title": "ReadSide",
         "type": "object"

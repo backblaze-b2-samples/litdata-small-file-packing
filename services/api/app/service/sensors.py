@@ -51,10 +51,10 @@ class SensorItem:
         return self.frame_png, self.lidar_npy, self.telemetry_json
 
 
-def item_sha256(frame_png: bytes, lidar_npy: bytes, telemetry_json: bytes) -> str:
-    """sha256 over the three files' bytes in fixed order (png, npy, json)."""
+def item_sha256(*files: bytes) -> str:
+    """SHA-256 over the original file bytes in manifest order."""
     h = hashlib.sha256()
-    for part in (frame_png, lidar_npy, telemetry_json):
+    for part in files:
         h.update(bytes(part))
     return h.hexdigest()
 

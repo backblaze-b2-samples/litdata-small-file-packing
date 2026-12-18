@@ -89,12 +89,15 @@ export default function DatasetPage() {
           )}
           <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
             <div><dt className="text-muted-foreground">Source</dt><dd className="capitalize">{dataset.source}</dd></div>
-            <div><dt className="text-muted-foreground">Items</dt><dd className="tabular-nums">{dataset.item_count.toLocaleString("en-US")} ({(dataset.item_count * 3).toLocaleString("en-US")} files)</dd></div>
-            <div><dt className="text-muted-foreground">Robots x sessions</dt><dd>{dataset.robots} x {dataset.sessions_per_robot}</dd></div>
-            <div><dt className="text-muted-foreground">Seed</dt><dd className="font-mono">{dataset.seed}</dd></div>
-            <div><dt className="text-muted-foreground">Labels</dt><dd>{dataset.labels.join(", ")}</dd></div>
+            <div><dt className="text-muted-foreground">Items</dt><dd className="tabular-nums">{dataset.item_count.toLocaleString("en-US")} ({(dataset.item_count * (dataset.source === "bridgedata" ? 1 : 3)).toLocaleString("en-US")} files)</dd></div>
+            {dataset.source !== "bridgedata" && (
+              <>
+                <div><dt className="text-muted-foreground">Robots x sessions</dt><dd>{dataset.robots} x {dataset.sessions_per_robot}</dd></div>
+                <div><dt className="text-muted-foreground">Seed</dt><dd className="font-mono">{dataset.seed}</dd></div>
+                <div><dt className="text-muted-foreground">Labels</dt><dd>{dataset.labels.join(", ")}</dd></div>
+              </>
+            )}
             <div><dt className="text-muted-foreground">Created</dt><dd>{formatDate(dataset.created_at)}</dd></div>
-            <div className="sm:col-span-3"><dt className="text-muted-foreground">Raw prefix</dt><dd className="font-mono text-xs break-all">{dataset.raw_prefix}</dd></div>
           </dl>
         </CardContent>
       </Card>

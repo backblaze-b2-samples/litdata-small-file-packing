@@ -5,18 +5,26 @@ import logging
 import re
 from concurrent.futures import ThreadPoolExecutor
 from functools import lru_cache
+from io import BytesIO
+
+from PIL import Image
 
 from app.config import settings
 from app.repo import b2_bulk
 from app.repo.litdata_storage import version_prefix
 from app.service import records, reports, streaming
+from app.service.bridge_import import manifest_keys
 from app.service.datasets import DatasetError, DatasetNotFoundError, list_datasets, require_record
+from app.types.bridgedata import MAX_JPEG_BYTES
 from app.types.datasets import LABELS, ChunkInfo, ChunkList, ItemView, RawFile, RawFileList
 from app.types.runs import BenchmarkSummary, DatasetStats
 
 logger = logging.getLogger(__name__)
 
 RECENT_REPORTS = 25
+MAX_FRAME_DIMENSION = 2048
+BRIDGEDATA_URL = "https://rail-berkeley.github.io/bridgedata/"
+BRIDGEDATA_LICENSE_URL = "https://creativecommons.org/licenses/by/4.0/"
 
 
 def _require_version(record: dict, version_no: int) -> dict:
@@ -67,20 +75,28 @@ def list_raw(dataset_id: str, cursor: str | None, limit: int = 60) -> RawFileLis
     own = re.compile(rf"^{re.escape(records.raw_root() + dataset_id)}-r\d{{2}}/") if record["source"] == "synthetic" else None
     objects, nxt = b2_bulk.list_page(prefix, cursor, limit)
     items = [
-        RawFile(key=o["Key"], size_bytes=o["Size"], last_modified=o["LastModified"])
+        RawFile(
+            key=o["Key"], relative_path="raw/" + o["Key"].removeprefix(prefix),
+            size_bytes=o["Size"], last_modified=o["LastModified"],
+        )
         for o in objects
-        if own is None or own.match(o["Key"])
+        if o["Key"].startswith(prefix) and (own is None or own.match(o["Key"]))
     ]
     return RawFileList(items=items, next_cursor=nxt)
 
 
-def _chunk_for(dataset_id: str, version_no: int, position: int) -> str | None:
-    first = 0
-    for filename, count in _index_chunks(dataset_id, version_no):
-        if position < first + count:
-            return filename
-        first += count
-    return None
+def _jpeg_preview(body: bytes) -> bytes:
+    if len(body) > MAX_JPEG_BYTES:
+        raise RuntimeError("Packed JPEG exceeds the preview byte limit")
+    try:
+        with Image.open(BytesIO(body), formats=["JPEG"]) as image:
+            if not 0 < min(image.size) <= max(image.size) <= MAX_FRAME_DIMENSION:
+                raise RuntimeError("Packed JPEG exceeds the preview dimensions")
+            png = BytesIO()
+            image.convert("RGB").save(png, format="PNG")
+            return png.getvalue()
+    except (OSError, ValueError, Image.DecompressionBombError):
+        raise RuntimeError("Packed JPEG cannot be decoded within the preview dimensions") from None
 
 
 def get_item(dataset_id: str, version_no: int, position: int) -> ItemView:
@@ -91,7 +107,8 @@ def get_item(dataset_id: str, version_no: int, position: int) -> ItemView:
     label, frame and checksum belong to the stored item (`index`), and the chunk
     is the one holding `position`.
     """
-    _require_version(require_record(dataset_id), version_no)
+    record = require_record(dataset_id)
+    _require_version(record, version_no)
     try:
         item = streaming.read_item(dataset_id, version_no, position)
     except IndexError as e:
@@ -99,20 +116,34 @@ def get_item(dataset_id: str, version_no: int, position: int) -> ItemView:
     item_index = int(item["index"])
     if item_index != position:
         logger.info("ds[%d] in %s v%d holds item index %d", position, dataset_id, version_no, item_index)
-    manifest = {int(e["index"]): e["sha256"] for e in records.read_manifest(dataset_id)}
-    expected = manifest.get(item_index, "")
-    lidar = item["lidar"]
-    return ItemView(
+    entry = next((e for e in records.read_manifest(dataset_id) if int(e["index"]) == item_index), {})
+    expected = entry.get("sha256", "")
+    chunk = item.get("chunk_filename")
+    common = dict(
         position=position,
         index=item_index,
-        label=LABELS[item["label"]],
-        frame_png_base64=base64.b64encode(item["frame_png"]).decode(),
-        lidar_xy=[(round(float(x), 3), round(float(y), 3)) for x, y in lidar[:, :2]],
-        telemetry=item["telemetry_dict"],
         sha256=item["sha256"],
         manifest_sha256=expected,
         checksum_ok=bool(item["checksum_ok"]) and item["sha256"] == expected,
-        chunk_filename=_chunk_for(dataset_id, version_no, position),
+        chunk_filename=chunk,
+        packed_uri=f"v{version_no}/{chunk}" if chunk else None,
+    )
+    if "image" in item:
+        preview = _jpeg_preview(item["image"])
+        raw_uri = None
+        if "raw_key" in entry:
+            manifest_keys(entry, records.bridge_raw_prefix(dataset_id))
+            raw_uri = f"raw/{entry['upstream_path']}"
+        return ItemView(
+            **common, frame_png_base64=base64.b64encode(preview).decode(),
+            episode=item["episode"], step=item["step"], task=item["task"], raw_uri=raw_uri,
+            source_url=BRIDGEDATA_URL, license_url=BRIDGEDATA_LICENSE_URL,
+        )
+    lidar = item["lidar"]
+    return ItemView(
+        **common, label=LABELS[item["label"]], frame_png_base64=base64.b64encode(item["frame_png"]).decode(),
+        lidar_xy=[(round(float(x), 3), round(float(y), 3)) for x, y in lidar[:, :2]],
+        telemetry=item["telemetry_dict"],
     )
 
 

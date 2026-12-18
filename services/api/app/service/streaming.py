@@ -6,15 +6,22 @@ transport (see `repo/litdata_storage.py`) before any chunk is fetched.
 """
 
 import shutil
+import tempfile
 import threading
 import time
+import weakref
 from collections import OrderedDict
 from collections.abc import Callable
+from hashlib import sha256
 from pathlib import Path
 
 from litdata import StreamingDataLoader, StreamingDataset
+from litdata.streaming.resolver import Dir
 
+from app.repo import b2_bulk
 from app.repo.litdata_storage import cache_root, dataset_uri, storage_options
+from app.service.packed_index import MAX_INDEX_BYTES, InvalidIndex, validate_index
+from app.service.records import index_key
 from app.service.sensors import decode_files, item_sha256
 from app.types.runs import ExactlyOnce
 
@@ -26,28 +33,39 @@ class SensorStreamingDataset(StreamingDataset):
     inspector); training keeps batches to arrays only.
     """
 
-    def __init__(self, *args, raw: bool = False, **kwargs):
+    def __init__(self, *args, raw: bool = False, digest_only: bool = False, **kwargs):
         super().__init__(*args, **kwargs)
         self.raw = raw
+        self.digest_only = digest_only
 
     def __getitem__(self, idx):
         item = super().__getitem__(idx)
+        if "image" in item:
+            digest = sha256(item["image"]).hexdigest()
+            checked = self._checked(item, digest)
+            checked["checksum_ok"] &= item["byte_size"] == len(item["image"])
+            return checked if self.digest_only else {**item, **checked}
         files = (bytes(item["frame_png"]), bytes(item["lidar_npy"]), bytes(item["telemetry_json"]))
         digest = item_sha256(*files)
+        checked = self._checked(item, digest)
+        if self.digest_only:
+            return checked
         decoded = decode_files(*files)
         out = {
-            "index": int(item["index"]),
+            **checked,
             "label": int(item["label"]),
             "frame": decoded["frame"],
             "lidar": decoded["lidar"],
             "telemetry": decoded["telemetry"],
-            "sha256": digest,
-            "checksum_ok": digest == item["sha256"],
         }
         if self.raw:
             out["frame_png"] = files[0]
             out["telemetry_dict"] = decoded["telemetry_dict"]
         return out
+
+    @staticmethod
+    def _checked(item: dict, digest: str) -> dict:
+        return {"index": int(item["index"]), "sha256": digest, "checksum_ok": digest == item["sha256"]}
 
 
 def cache_dir_for(purpose: str, dataset_id: str, version_no: int) -> Path:
@@ -61,15 +79,46 @@ def clear_cache(path: Path) -> None:
 
 
 def open_dataset(
-    dataset_id: str, version_no: int, cache_dir: Path, *, shuffle: bool = False, raw: bool = False
+    dataset_id: str, version_no: int, cache_dir: Path, *, shuffle: bool = False, raw: bool = False,
+    digest_only: bool = False,
 ) -> SensorStreamingDataset:
-    return SensorStreamingDataset(
-        input_dir=dataset_uri(dataset_id, version_no),
-        cache_dir=str(cache_dir),
-        storage_options=storage_options(),
-        shuffle=shuffle,
-        raw=raw,
-    )
+    uri = dataset_uri(dataset_id, version_no)
+    cache_dir.mkdir(parents=True, exist_ok=True)
+    root = Path(tempfile.mkdtemp(prefix="snapshot-", dir=cache_dir)).resolve()
+    path = root / "index.json"
+    try:
+        remote = uri.startswith("s3://")
+        if remote:
+            body = b2_bulk.get_bytes(index_key(dataset_id, version_no), max_bytes=MAX_INDEX_BYTES)
+            if body is None or len(body) > MAX_INDEX_BYTES:
+                raise InvalidIndex("LitData index is missing or exceeds the size limit")
+            path.write_bytes(body)
+        else:
+            try:
+                with (Path(uri) / path.name).open("rb") as source:
+                    path.write_bytes(source.read(MAX_INDEX_BYTES + 1))
+            except OSError:
+                raise InvalidIndex("LitData index could not be read") from None
+        path.chmod(0o400)
+        index = validate_index(path)
+        if not remote:
+            for chunk in index["chunks"]:
+                name = chunk["filename"]
+                (root / name).symlink_to(Path(uri).resolve() / name)
+        # Dir's explicit local path bypasses LitData's remote index discovery.
+        # Worker readers use the same directory and its read-only index.
+        ds = SensorStreamingDataset(
+            input_dir=Dir(path=str(root), url=uri if remote else None),
+            cache_dir=str(root), index_path=str(path),
+            storage_options=storage_options(validated_index=path) if remote else None,
+            shuffle=shuffle, raw=raw, digest_only=digest_only,
+        )
+    except BaseException:
+        shutil.rmtree(root, ignore_errors=True)
+        raise
+    if raw:
+        weakref.finalize(ds, shutil.rmtree, root, ignore_errors=True)
+    return ds
 
 
 def make_loader(ds: StreamingDataset, batch_size: int, num_workers: int) -> StreamingDataLoader:
@@ -91,9 +140,9 @@ def epoch_digest(
 
     `on_items(n)` is called after each batch with the number of items read so far.
     """
-    ds = open_dataset(dataset_id, version_no, cache_dir, shuffle=shuffle)
     pairs: list[tuple[int, str, bool]] = []
     started = time.perf_counter()
+    ds = open_dataset(dataset_id, version_no, cache_dir, shuffle=shuffle, digest_only=True)
     for batch in make_loader(ds, batch_size, num_workers):
         for idx, digest, ok in zip(batch["index"].tolist(), batch["sha256"], batch["checksum_ok"].tolist(), strict=True):
             pairs.append((int(idx), str(digest), bool(ok)))
@@ -158,6 +207,12 @@ def read_item(dataset_id: str, version_no: int, position: int) -> dict:
         if position < 0 or position >= len(ds):
             raise IndexError(f"position {position} outside 0..{len(ds) - 1}")
         item = ds[position]
+        remaining = position
+        for filename, (start, end) in zip(ds.subsampled_files, ds.region_of_interest, strict=True):
+            if remaining < end - start:
+                item["chunk_filename"] = filename
+                break
+            remaining -= end - start
     return item
 
 

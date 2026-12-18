@@ -1,5 +1,6 @@
-"""An unsafe loader would call a harmless sentinel while reading either file."""
+"""Reject unsafe formats before deserialization."""
 
+import json
 import pickle
 
 import numpy as np
@@ -7,6 +8,7 @@ import pytest
 import torch
 from PIL import Image
 
+from app.service import benchmark, streaming, training
 from app.service.model import load_checkpoint
 from app.service.sensors import decode_files
 
@@ -49,3 +51,60 @@ def test_sensor_decoder_rejects_pickled_numpy_object_array(tmp_path, sentinel):
         decode_files(frame_path.read_bytes(), path.read_bytes(), b"{}")
 
     assert not sentinel
+
+
+@pytest.fixture
+def pickle_index(packed_bridge):
+    bucket, key = packed_bridge.bucket, packed_bridge.index_key
+    index = json.loads(bucket.objects[key])
+    index["config"]["data_format"][0] = "pickle"
+    bucket.put_json(key, index)
+    return packed_bridge
+
+
+@pytest.mark.parametrize("path", ["inspector", "benchmark", "training"])
+def test_disallowed_index_never_constructs_dataset(path, pickle_index, tmp_path, monkeypatch, sentinel):
+    constructions = []
+
+    def construct(*args, **kwargs):
+        constructions.append(True)
+        raise AssertionError("StreamingDataset was constructed from an unsafe index")
+
+    monkeypatch.setattr(streaming.StreamingDataset, "__init__", construct)
+    monkeypatch.setattr(pickle, "loads", lambda *_args, **_kwargs: _sentinel())
+    did, manifest = pickle_index.dataset, pickle_index.manifest
+    with pytest.raises(RuntimeError, match="LitData index"):
+        if path == "inspector":
+            streaming.read_item(did, 1, 0)
+        elif path == "benchmark":
+            benchmark.run_benchmark(did, 1, manifest, items=None, num_workers=0)
+        else:
+            training.train(did, 1, cache_dir=tmp_path / "train", workdir=tmp_path, manifest=manifest)
+    assert not constructions
+    assert not sentinel
+    assert pickle_index.requests == [("GET", pickle_index.index_key)]
+
+
+@pytest.mark.parametrize("change", ["graph", "object", "tree", "fields", "path", "oversize", "malformed", "missing"])
+def test_index_guard_fails_closed(packed_bridge, change, tmp_path):
+    path = tmp_path / "index.json"
+    index = json.loads(packed_bridge.bucket.objects[packed_bridge.index_key])
+    if change in ("graph", "object"):
+        index["config"]["data_format"][0] = change
+    elif change == "tree":
+        tree = json.loads(index["config"]["data_spec"])
+        tree[1]["children_spec"][0]["type"] = "other.CustomType"
+        index["config"]["data_spec"] = json.dumps(tree)
+    elif change == "fields":
+        del index["config"]["types"]["image"]
+    elif change == "path":
+        index["chunks"][0]["filename"] = "../chunk-0-0.bin"
+    if change not in ("missing", "oversize", "malformed"):
+        path.write_text(json.dumps(index))
+    elif change == "oversize":
+        with path.open("wb") as body:
+            body.truncate(40 * 1024 * 1024)
+    elif change == "malformed":
+        path.write_text("{")
+    with pytest.raises(RuntimeError, match="LitData index"):
+        streaming.validate_index(path)

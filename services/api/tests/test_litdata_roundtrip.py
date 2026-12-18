@@ -6,6 +6,7 @@ suite stays hermetic. The B2 version of this flow is live_tests/test_litdata_b2.
 """
 
 import functools
+import json
 import os
 
 import pytest
@@ -50,6 +51,35 @@ def test_optimize_writes_chunks_and_index(packed):
     files = sorted(p.name for p in packed["out"].iterdir())
     assert "index.json" in files
     assert sum(f.startswith("chunk-") for f in files) >= 2
+
+
+def test_bridge_pack_emits_allowed_index_and_streams_original_jpeg(packed_bridge, tmp_path):
+    fixture = packed_bridge
+    body = fixture.bucket.objects[fixture.index_key]
+    path = tmp_path / "index.json"
+    path.write_bytes(body)
+    expected_formats = ["bytes", "int", "str", "str", "int", "str", "str", "int", "str"]
+    assert json.loads(body)["config"]["data_format"] == expected_formats
+    assert streaming.validate_index(path)["config"]["data_format"] == expected_formats
+
+    ds = streaming.open_dataset(fixture.dataset, 1, tmp_path / "read", raw=True)
+    assert fixture.requests == [("GET", fixture.index_key)]
+    fixture.bucket.put_json(fixture.index_key, {"config": {"data_format": ["pickle"]}})
+    entry = fixture.manifest[-1]
+    item = ds[0]
+    assert item["image"] == fixture.frames[entry["upstream_path"]]
+    assert item["index"] == entry["index"]
+    assert item["sha256"] == entry["sha256"]
+    assert fixture.requests.count(("GET", fixture.index_key)) == 1
+
+
+def test_bridge_reader_cannot_replace_a_missing_validated_index(packed_bridge, tmp_path):
+    fixture = packed_bridge
+    ds = streaming.open_dataset(fixture.dataset, 1, tmp_path / "read", raw=True)
+    next((tmp_path / "read").rglob("index.json")).unlink()
+    with pytest.raises(RuntimeError, match="validated LitData index"):
+        ds[0]
+    assert fixture.requests == [("GET", fixture.index_key)]
 
 
 def test_random_access_returns_item_with_matching_checksum(packed):

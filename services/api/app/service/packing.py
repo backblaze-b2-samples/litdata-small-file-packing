@@ -31,11 +31,11 @@ from app.repo.litdata_storage import (
 from app.service import records
 from app.service.bridge_import import verified_frame
 from app.service.sensors import item_sha256
+from app.types.bridgedata import BRIDGE_ITEM_SCHEMA
 
 logger = logging.getLogger(__name__)
 
 CHUNK_BYTES = {"4MB": "4MB", "16MB": "16MB", "64MB": "64MB"}
-BRIDGE_ITEM_FORMAT = ("bytes", "int", "str", "str", "int", "str", "str", "int", "str")
 _packed_count = 0  # items packed by this (worker) process
 
 
@@ -198,7 +198,7 @@ def _pack_bridge_version(
         index = json.loads(index_body)
         chunks = index["chunks"]
         total = sum(chunk["chunk_size"] for chunk in chunks)
-        if tuple(index["config"]["data_format"]) != BRIDGE_ITEM_FORMAT or total != len(manifest):
+        if index["config"]["data_format"] != list(BRIDGE_ITEM_SCHEMA.values()) or total != len(manifest):
             raise RuntimeError("LitData produced an incomplete or unexpected BridgeData index")
         byte_count = 0
         for chunk in chunks:

@@ -118,8 +118,8 @@ def test_packed_request_accounting(tmp_path):
     (tmp_path / "chunk-0-1.bin").write_bytes(b"x" * (9 * 1024 * 1024))
     (tmp_path / "chunk-0-1.bin.lock").write_bytes(b"")
     requests, nbytes, files = packed_requests(tmp_path)
-    assert files == 3
-    assert requests == 2 + 2 + 3  # index, small chunk, 9 MiB chunk split into two 8 MiB parts
+    assert files == 2
+    assert requests == 1 + 2 + 3  # index GET, small chunk, 9 MiB chunk split into two 8 MiB parts
     assert nbytes == 2 + 100 + 9 * 1024 * 1024
 
 

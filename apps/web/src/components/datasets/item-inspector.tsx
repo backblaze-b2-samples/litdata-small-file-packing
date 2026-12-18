@@ -80,37 +80,67 @@ export function ItemInspector({ datasetId, version, itemCount }: { datasetId: st
               Position {data.position.toLocaleString("en-US")} → item {data.index.toLocaleString("en-US")}
             </p>
             <div className="space-y-2">
-              {/* eslint-disable-next-line @next/next/no-img-element -- inline PNG bytes read from the chunk */}
-              <img src={`data:image/png;base64,${data.frame_png_base64}`} alt={`Camera frame of item ${data.index} at position ${data.position}, label ${data.label}`}
-                className="h-40 w-40 rounded-md border border-border [image-rendering:pixelated]" />
-              <Badge variant="secondary">{data.label}</Badge>
+              {/* eslint-disable-next-line @next/next/no-img-element -- inline preview from the packed frame */}
+              <img src={`data:image/png;base64,${data.frame_png_base64}`} alt={`Camera frame of item ${data.index} at position ${data.position}`}
+                className="h-auto w-full rounded-md border border-border" />
+              {data.label && <Badge variant="secondary">{data.label}</Badge>}
             </div>
             <div className="space-y-3 min-w-0">
-              <ChartContainer config={lidarConfig} className="h-48 w-full" aria-label="Top-down lidar scatter">
-                <ScatterChart margin={{ top: 4, right: 8, left: -12, bottom: 0 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                  <XAxis type="number" dataKey="x" domain={[-16, 16]} fontSize={10} tickLine={false} />
-                  <YAxis type="number" dataKey="y" domain={[-16, 16]} fontSize={10} tickLine={false} />
-                  <ZAxis range={[12, 12]} />
-                  <Scatter data={data.lidar_xy.map(([x, y]) => ({ x, y }))} fill="var(--color-points)" isAnimationActive={false} />
-                </ScatterChart>
-              </ChartContainer>
-              <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-3">
-                {Object.entries(data.telemetry).map(([k, v]) => (
-                  <div key={k} className="flex justify-between gap-2">
-                    <dt className="text-muted-foreground">{k}</dt>
-                    <dd className="font-mono tabular-nums">{v.toFixed(3)}</dd>
-                  </div>
-                ))}
-              </dl>
+              {data.episode ? (
+                <>
+                  <dl className="space-y-2 text-sm">
+                    <div>
+                      <dt className="text-muted-foreground">Episode</dt>
+                      <dd className="break-all font-mono text-xs">{data.episode}</dd>
+                    </div>
+                    <div><dt className="text-muted-foreground">Step</dt><dd>{data.step}</dd></div>
+                    <div><dt className="text-muted-foreground">Task</dt><dd>{data.task}</dd></div>
+                  </dl>
+                  {data.source_url && data.license_url && (
+                    <p className="flex flex-wrap gap-x-3 text-xs">
+                      <a className="underline underline-offset-2" href={data.source_url}>BridgeData V2</a>
+                      <a className="underline underline-offset-2" href={data.license_url}>CC BY 4.0</a>
+                    </p>
+                  )}
+                </>
+              ) : (
+                <>
+                  <ChartContainer config={lidarConfig} className="h-48 w-full" aria-label="Top-down lidar scatter">
+                    <ScatterChart margin={{ top: 4, right: 8, left: -12, bottom: 0 }}>
+                      <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
+                      <XAxis type="number" dataKey="x" domain={[-16, 16]} fontSize={10} tickLine={false} />
+                      <YAxis type="number" dataKey="y" domain={[-16, 16]} fontSize={10} tickLine={false} />
+                      <ZAxis range={[12, 12]} />
+                      <Scatter data={data.lidar_xy.map(([x, y]) => ({ x, y }))} fill="var(--color-points)" isAnimationActive={false} />
+                    </ScatterChart>
+                  </ChartContainer>
+                  <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-3">
+                    {Object.entries(data.telemetry).map(([k, v]) => (
+                      <div key={k} className="flex justify-between gap-2">
+                        <dt className="text-muted-foreground">{k}</dt>
+                        <dd className="font-mono tabular-nums">{v.toFixed(3)}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </>
+              )}
               <p className={`flex items-center gap-1.5 text-sm ${data.checksum_ok ? "text-success" : "text-destructive"}`}>
                 {data.checksum_ok ? <CheckCircle2 aria-hidden className="h-4 w-4" /> : <XCircle aria-hidden className="h-4 w-4" />}
                 {data.checksum_ok ? "Checksum matches the raw manifest" : "Checksum does NOT match the raw manifest"}
               </p>
               <p className="font-mono text-[11px] text-muted-foreground break-all">
-                sha256 {data.sha256}
-                {data.chunk_filename ? ` in ${data.chunk_filename}` : ""}
+                SHA-256 {data.sha256}
               </p>
+              {(data.packed_uri || data.raw_uri) && (
+                <dl className="space-y-1 text-xs">
+                  {data.packed_uri && (
+                    <div><dt className="text-muted-foreground">Packed object</dt><dd className="break-all font-mono">{data.packed_uri}</dd></div>
+                  )}
+                  {data.raw_uri && (
+                    <div><dt className="text-muted-foreground">Raw object</dt><dd className="break-all font-mono">{data.raw_uri}</dd></div>
+                  )}
+                </dl>
+              )}
             </div>
           </div>
         )}

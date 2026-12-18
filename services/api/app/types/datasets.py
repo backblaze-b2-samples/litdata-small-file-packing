@@ -137,6 +137,7 @@ class ChunkList(ResponseModel):
 
 class RawFile(ResponseModel):
     key: str
+    relative_path: str
     size_bytes: int
     last_modified: datetime
 
@@ -154,11 +155,18 @@ class ItemView(ResponseModel):
         description="The stored item's own generated index. Chunks store items in packing order, "
         "so it can differ from the position."
     )
-    label: str
+    label: str | None = None
     frame_png_base64: str
-    lidar_xy: list[tuple[float, float]]
-    telemetry: dict[str, float]
-    sha256: str = Field(description="sha256 recomputed over the streamed bytes of the three files.")
+    lidar_xy: list[tuple[float, float]] = Field(default_factory=list)
+    telemetry: dict[str, float] = Field(default_factory=dict)
+    episode: str | None = None
+    step: int | None = None
+    task: str | None = None
+    source_url: str | None = None
+    license_url: str | None = None
+    raw_uri: str | None = None
+    packed_uri: str | None = None
+    sha256: str = Field(description="SHA-256 recomputed from the streamed original file bytes.")
     manifest_sha256: str
     checksum_ok: bool
     chunk_filename: str | None = None

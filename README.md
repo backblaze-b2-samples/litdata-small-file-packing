@@ -53,6 +53,11 @@ app's own features instead of rebuilding the same shell. Storage is
 ![Benchmark run comparing packed LitData reads with one GET per file](docs/images/run-benchmark.png)
 <!-- gen:end readme-screenshots -->
 
+For BridgeData items, the inspector shows the episode, step, task, and SHA-256 of
+the original JPEG streamed from B2. The sample repacks
+[BridgeData V2](https://rail-berkeley.github.io/bridgedata/) frames under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+
 ## How it works
 
 Robot fleets write millions of tiny files: a camera frame, a lidar sweep and a
@@ -182,10 +187,10 @@ on 2026-11-28. All numbers are measured on this run, on this host and network.
 | Read comparison on 2,000 items: one GET per file, 32 in parallel | 77.8 s, 6,000 requests, 13.8 MB | 59.1 s, 6,000 requests, 13.8 MB |
 | LitData random-access download requests carrying `b2ai-litdata-small-file-packing` | 44 / 44 | 44 / 44 |
 
-How to read the comparison: the per-file request count is exact (botocore
-events). The packed count is derived from what LitData fetched into its cold
-cache (1 HEAD + 1 GET per file below 8 MiB, one ranged GET per 8 MiB part
-above), and the report says so. On the 10,000-item dataset the packed side
+The table records the earlier synthetic runs. Current comparisons report independent
+packed and raw SHA-256 digests and a mismatch count for each path. Raw requests come
+from botocore events. The packed count combines one bounded index GET with an estimate
+from the chunks LitData fetched into its cold cache. On the 10,000-item dataset the packed side
 fetched all six chunks for 2,000 items, because two DataLoader workers each
 start on their own chunks and prefetch ahead; that extra transfer is counted,
 and it was still the faster read. The raw upload time is the same small-file

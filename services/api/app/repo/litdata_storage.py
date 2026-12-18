@@ -37,6 +37,7 @@ from importlib.metadata import version
 from pathlib import Path
 
 from botocore.config import Config
+from litdata.streaming.downloader import S3Downloader, register_downloader
 
 from app.config import settings
 
@@ -97,19 +98,36 @@ class B2Config(Config):
     identical to `Config`.
     """
 
+    validated_index: str | None = None
 
-def storage_options() -> dict:
+
+class _B2Downloader(S3Downloader):
+    def download_file(self, remote_filepath: str, local_filepath: str) -> None:
+        config = self._storage_options.get("config")
+        index_path = getattr(config, "validated_index", None)
+        if index_path and Path(remote_filepath).name == "index.json":
+            path = Path(local_filepath)
+            if str(path) != index_path or path.is_symlink() or not path.is_file():
+                raise RuntimeError("The validated LitData index is unavailable")
+            return
+        super().download_file(remote_filepath, local_filepath)
+
+
+def storage_options(*, validated_index: Path | None = None) -> dict:
     """Options passed to `optimize`, `StreamingDataset` and LitData's S3 client."""
+    config = B2Config(
+        signature_version="s3v4",
+        retries={"mode": "standard", "total_max_attempts": 5},
+        user_agent_extra=USER_AGENT_EXTRA,
+    )
+    if validated_index is not None:
+        config.validated_index = str(validated_index)
     return {
         "endpoint_url": settings.endpoint_url,
         "region_name": settings.b2_region,
         "aws_access_key_id": settings.b2_application_key_id,
         "aws_secret_access_key": settings.b2_application_key,
-        "config": B2Config(
-            signature_version="s3v4",
-            retries={"mode": "standard", "total_max_attempts": 5},
-            user_agent_extra=USER_AGENT_EXTRA,
-        ),
+        "config": config,
     }
 
 
@@ -146,4 +164,5 @@ def litdata_version() -> str:
 
 
 force_boto3_transport()
+register_downloader("s3://", _B2Downloader, overwrite=True)
 allow_optimize_off_main_thread()

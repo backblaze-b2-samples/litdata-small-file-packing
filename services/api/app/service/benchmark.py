@@ -7,15 +7,19 @@ claims anything about B2 service limits.
 import math
 import time
 from collections.abc import Callable
+from hashlib import sha256
+from itertools import batched
 from pathlib import Path
 
 from app.repo import b2_bulk
+from app.service import records
+from app.service.bridge_import import manifest_keys
+from app.service.sensors import item_sha256
 from app.service.streaming import (
     cache_dir_for,
     check_exactly_once,
     clear_cache,
     epoch_digest,
-    not_checked,
 )
 from app.types.runs import ReadSide
 
@@ -24,26 +28,36 @@ from app.types.runs import ReadSide
 # part above it. Both thresholds default to 8 MiB in s3transfer.
 MULTIPART_BYTES = 8 * 1024 * 1024
 PACKED_METHOD = (
-    "derived from the files LitData fetched into its cold cache: per file 1 HEAD + "
-    "1 GET, or 1 ranged GET per 8 MiB part above 8 MiB (boto3 download_file defaults)"
+    "1 bounded index GET at the storage boundary, plus estimated chunk requests from the LitData cold cache: "
+    "1 HEAD and 1 GET per chunk, or 1 ranged GET per 8 MiB part above 8 MiB. Retries are excluded."
 )
 PER_OBJECT_METHOD = "exact: botocore before-send events counted on the sample's S3 client"
 
 
 def packed_requests(cache_dir: Path) -> tuple[int, int, int]:
-    """(requests, bytes, files) for everything LitData downloaded into `cache_dir`."""
+    """(requests, bytes, chunk files) for the index and chunks in the cold cache."""
     requests = total = files = 0
     for path in cache_dir.rglob("*"):
         if not path.is_file() or not (path.suffix == ".bin" or path.name == "index.json"):
             continue
         size = path.stat().st_size
-        files += 1
         total += size
-        requests += 1 + max(1, math.ceil(size / MULTIPART_BYTES))
+        if path.name == "index.json":
+            requests += 1
+        else:
+            files += 1
+            requests += 1 + max(1, math.ceil(size / MULTIPART_BYTES))
     return requests, total, files
 
 
-def _side(method: str, items: int, nbytes: int, requests: int, how: str, seconds: float) -> ReadSide:
+def _side(
+    method: str, pairs: list[tuple[int, str, bool]], nbytes: int, requests: int, how: str,
+    seconds: float, expected: dict[int, str],
+) -> ReadSide:
+    items = len(pairs)
+    digest = sha256()
+    for _, item_digest, _ in sorted(pairs):
+        digest.update(bytes.fromhex(item_digest))
     return ReadSide(
         method=method,
         items=items,
@@ -52,6 +66,8 @@ def _side(method: str, items: int, nbytes: int, requests: int, how: str, seconds
         request_count_method=how,
         seconds=round(seconds, 4),
         items_per_second=round(items / seconds, 2) if seconds > 0 else 0.0,
+        sha256=digest.hexdigest(),
+        checksum_mismatches=sum(not ok or expected.get(idx) != item_digest for idx, item_digest, ok in pairs),
     )
 
 
@@ -66,7 +82,7 @@ def run_benchmark(
     concurrency: int = 32,
     on_progress: Callable[[str, float], None] | None = None,
 ) -> dict:
-    """Packed side first (cold cache), then fetch exactly the items it yielded, one GET per file.
+    """Compare the cold packed stream against the same manifest items, one GET per file.
 
     `on_progress(phase, fraction)` reports each phase ("packed", "per_object") from 0 to 1.
     """
@@ -74,35 +90,52 @@ def run_benchmark(
     cache_dir = cache_dir_for("bench", dataset_id, version_no)
     clear_cache(cache_dir)
     limit = items if items is not None and items < len(manifest) else None
-    expected = limit if limit is not None else len(manifest)
+    expected_items = limit if limit is not None else len(manifest)
     digest = epoch_digest(
         dataset_id, version_no, cache_dir,
         batch_size=batch_size, num_workers=num_workers, shuffle=False, limit=limit,
-        on_items=lambda n: report("packed", min(1.0, n / max(expected, 1))),
+        on_items=lambda n: report("packed", min(1.0, n / max(expected_items, 1))),
     )
     pairs = digest["pairs"]
     p_requests, p_bytes, chunk_files = packed_requests(cache_dir)
-    packed = _side("packed", len(pairs), p_bytes, p_requests, PACKED_METHOD, digest["seconds"])
+    expected_digests = {int(entry["index"]): entry["sha256"] for entry in manifest}
+    packed = _side("packed", pairs, p_bytes, p_requests, PACKED_METHOD, digest["seconds"], expected_digests)
 
-    by_index = {int(e["index"]): e for e in manifest}
-    keys = [k for idx, _, _ in pairs for k in by_index[idx]["keys"]]
+    selected_ids = {idx for idx, _, _ in pairs}
+    selected = [entry for entry in manifest if limit is None or int(entry["index"]) in selected_ids]
+    raw_prefix = records.bridge_raw_prefix(dataset_id)
+    objects = [(entry, manifest_keys(entry, raw_prefix)) for entry in selected]
+    total_keys = sum(len(keys) for _, keys in objects)
     counter = b2_bulk.RequestCounter()
     report("per_object", 0.0)
     started = time.perf_counter()
-    bodies = b2_bulk.get_many(
-        keys, concurrency=concurrency, counter=counter,
-        on_done=lambda n: report("per_object", n / max(len(keys), 1)),
-    )
+    raw_pairs = []
+    raw_bytes = offset = 0
+    for batch in batched(objects, concurrency):
+        keys = [key for _, entry_keys in batch for key in entry_keys]
+        bodies = b2_bulk.get_many(
+            keys, concurrency=concurrency, counter=counter,
+            on_done=lambda n, done=offset: report("per_object", (done + n) / max(total_keys, 1)),
+        )
+        offset += len(keys)
+        raw_bytes += sum(map(len, bodies))
+        cursor = 0
+        for entry, entry_keys in batch:
+            parts = bodies[cursor : cursor + len(entry_keys)]
+            cursor += len(entry_keys)
+            item_digest = item_sha256(*parts)
+            size = sum(map(len, parts))
+            raw_pairs.append((int(entry["index"]), item_digest, entry.get("byte_size", size) == size))
     per_seconds = time.perf_counter() - started
     per_object = _side(
-        "per_object", len(pairs), sum(len(b) for b in bodies), counter.requests,
-        PER_OBJECT_METHOD, per_seconds,
+        "per_object", raw_pairs, raw_bytes, counter.requests, PER_OBJECT_METHOD, per_seconds, expected_digests,
     )
-    exactly_once = (
-        check_exactly_once(pairs, manifest)
-        if limit is None
-        else not_checked(f"benchmark read {len(pairs)} of {len(manifest)} items")
-    )
+    raw_ok = {idx: ok and value == expected_digests[idx] for idx, value, ok in raw_pairs}
+    verified_pairs = [(idx, value, ok and raw_ok.get(idx, False)) for idx, value, ok in pairs]
+    exactly_once = check_exactly_once(verified_pairs, selected)
+    if limit is not None:
+        exactly_once.note = f"Benchmark selected {len(selected)} of {len(manifest)} manifest items."
+        exactly_once.passed &= len(selected) == limit
     return {
         "packed": packed,
         "per_object": per_object,

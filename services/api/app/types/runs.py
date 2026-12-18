@@ -46,6 +46,10 @@ class ReadSide(ResponseModel):
     request_count_method: str
     seconds: float
     items_per_second: float
+    sha256: str | None = Field(
+        default=None, description="SHA-256 of the binary item digests in stored item-index order."
+    )
+    checksum_mismatches: int | None = None
 
 
 class BenchmarkSummary(ResponseModel):

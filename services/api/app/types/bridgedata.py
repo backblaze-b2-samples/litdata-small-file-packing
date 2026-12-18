@@ -14,7 +14,19 @@ EPISODE_PATH = (
 )
 FRAME_PATH = re.compile(rf"{EPISODE_PATH}/images0/im_({NUMBER})\.jpg")
 MAX_FRAMES = 200_000
+MAX_JPEG_BYTES = 2 * 1024 * 1024
 GPU_TIERS = (25_000, 50_000, 100_000, MAX_FRAMES)
+BRIDGE_ITEM_SCHEMA = {
+    "image": "bytes",
+    "index": "int",
+    "upstream_path": "str",
+    "episode": "str",
+    "step": "int",
+    "task": "str",
+    "raw_key": "str",
+    "byte_size": "int",
+    "sha256": "str",
+}
 
 
 @dataclass(frozen=True)

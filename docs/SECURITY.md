@@ -7,6 +7,7 @@ Security principles and implementation for LitData Small File Packing.
 
 - **Frontend -> API**: CORS-restricted to configured origins, scoped to `GET/POST/PATCH/DELETE/OPTIONS`. `allow_credentials` is `False` (no cookie/session auth today); enable it only alongside real auth and a tightened origin allowlist.
 - **API and LitData workers -> B2**: Authenticated via `B2_APPLICATION_KEY_ID` + `B2_APPLICATION_KEY`, signature v4. LitData receives the credentials only through `repo/litdata_storage.py::storage_options()`; they are passed to its spawned workers in memory, never written to disk.
+- The inspector, benchmark, and training open LitData through a shared guard. It bounds index reads to 32 MiB and checks the writer's field order, tree layout, chunk metadata and exact `bytes`, `int` and `str` serializer identifiers. The downloader requires that same read-only snapshot when workers open the index.
 - **Client -> B2**: Presigned GETs only: downloads (10-min expiry, `Content-Disposition: attachment`), inline previews, and the checkpoint download (10-min expiry). The browser never writes to B2.
 
 ## Authentication & Multi-Tenancy

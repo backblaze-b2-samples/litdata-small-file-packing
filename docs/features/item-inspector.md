@@ -21,13 +21,14 @@ Read the item at any position straight from the packed chunks on B2 (LitData ran
 - dataset_id, version, position (path). `position` is LitData's index into the packed chunks (0 to item_count - 1), in packing order. The UI labels it "Position" and rejects a non-integer, negative or out-of-range value inline (`apps/web/src/lib/item-position.ts`).
 
 ## Outputs
-- `ItemView`: `position` (the one requested) and `index` (the stored item's own generated index), label, frame PNG (base64), 256 lidar (x, y) points, named telemetry, recomputed sha256, manifest sha256, `checksum_ok`, chunk filename
-- The two numbers can differ: `optimize` workers share one work queue and do not preserve input order. Label, frame and checksum belong to the stored item; the chunk is the one holding the position. The card renders "Position N → item M" as visible text.
+- `ItemView` returns the requested `position` and the stored item's `index`, a base64 PNG preview, the recomputed and manifest SHA-256, and `checksum_ok`.
+- BridgeData items also return episode, step, task, and paths such as `raw/<upstream-path>` and `v1/chunk-0-0.bin`. The card credits [BridgeData V2](https://rail-berkeley.github.io/bridgedata/) and [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Legacy sensor items retain their label, lidar and telemetry.
+- The position is a location in the pack. The stored index identifies the item in the raw manifest and can differ from its position. The card displays both numbers.
 
 ## Flow
-- `StreamingDataset(input_dir=s3://..., storage_options=...)` is opened once per version and kept in a small in-process cache (the dataset object, not chunk data).
+- The streaming service retrieves and validates a bounded local index copy before opening LitData. Both the initial construction and later reader loads use that copy. The inspector keeps recently opened dataset objects in an in-process cache.
 - LitData 0.2.76 opens a `StreamingDataset` with on-demand bytes on, so `ds[position]` outside an epoch does not download the chunk: it issues two ranged GETs on the chunk in B2 (the item's offset pair from the chunk header, then exactly that item's bytes), with the sample's user agent, and writes nothing to the cache. The saved live evidence matches: 44 requests for 20 random reads.
-- The item's three original files are re-hashed and compared with the raw manifest line for its own index.
+- For BridgeData, SHA-256 is recomputed from the original packed JPEG bytes and compared with the raw manifest entry. The preview is decoded separately as RGB and accepts JPEGs up to 2 MiB and 2,048 pixels per side.
 
 ## Edge Cases
 - Position out of range (including negative): 400.

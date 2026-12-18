@@ -78,19 +78,19 @@ function ChunksTab({ datasetId, version }: { datasetId: string; version: number 
   );
 }
 
-function FramePreview({ objectKey, onClose }: { objectKey: string | null; onClose: () => void }) {
-  const { data, isLoading } = usePreviewUrl(objectKey ?? undefined, !!objectKey);
+function FramePreview({ objectKey, label, onClose }: { objectKey?: string; label?: string; onClose: () => void }) {
+  const { data, isLoading } = usePreviewUrl(objectKey, !!objectKey);
   return (
     <Dialog open={!!objectKey} onOpenChange={(o) => !o && onClose()}>
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
-          <DialogTitle className="font-mono text-xs break-all">{objectKey}</DialogTitle>
+          <DialogTitle className="font-mono text-xs break-all">{label}</DialogTitle>
         </DialogHeader>
         {isLoading || !data ? (
           <Skeleton className="aspect-square w-full" />
         ) : (
           // eslint-disable-next-line @next/next/no-img-element -- presigned B2 URL, not an optimizable asset
-          <img src={data.url} alt="Camera frame, 32 by 32 pixels, scaled up" className="aspect-square w-full [image-rendering:pixelated] rounded-md border border-border" />
+          <img src={data.url} alt="Camera frame" className="h-auto w-full rounded-md border border-border" />
         )}
       </DialogContent>
     </Dialog>
@@ -99,7 +99,7 @@ function FramePreview({ objectKey, onClose }: { objectKey: string | null; onClos
 
 function RawTab({ datasetId }: { datasetId: string }) {
   const [cursors, setCursors] = useState<(string | undefined)[]>([undefined]);
-  const [preview, setPreview] = useState<string | null>(null);
+  const [preview, setPreview] = useState<{ key: string; label: string } | null>(null);
   const cursor = cursors[cursors.length - 1];
   const { data, isLoading, error, refetch } = useRawFiles(datasetId, cursor);
   if (error) return <ErrorState error={error} onRetry={() => refetch()} />;
@@ -119,11 +119,11 @@ function RawTab({ datasetId }: { datasetId: string }) {
           <TableBody>
             {data.items.map((f) => (
               <TableRow key={f.key}>
-                <TableCell className="font-mono text-xs break-all">{f.key}</TableCell>
+                <TableCell className="font-mono text-xs break-all">{f.relative_path}</TableCell>
                 <TableCell className="text-right tabular-nums">{humanizeBytes(f.size_bytes)}</TableCell>
                 <TableCell>
-                  {f.key.endsWith(".png") && (
-                    <Button size="sm" variant="ghost" aria-label={`Preview ${f.key}`} onClick={() => setPreview(f.key)}>
+                  {/\.(png|jpg)$/.test(f.relative_path) && (
+                    <Button size="sm" variant="ghost" aria-label={`Preview ${f.relative_path}`} onClick={() => setPreview({ key: f.key, label: f.relative_path })}>
                       <Eye aria-hidden className="h-3.5 w-3.5" />
                     </Button>
                   )}
@@ -141,7 +141,7 @@ function RawTab({ datasetId }: { datasetId: string }) {
           Next
         </Button>
       </div>
-      <FramePreview objectKey={preview} onClose={() => setPreview(null)} />
+      <FramePreview objectKey={preview?.key} label={preview?.label} onClose={() => setPreview(null)} />
     </div>
   );
 }

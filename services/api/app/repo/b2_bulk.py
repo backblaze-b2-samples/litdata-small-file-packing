@@ -12,6 +12,7 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import closing
 from dataclasses import dataclass, field
 from itertools import batched
 
@@ -80,12 +81,13 @@ def put_file(key: str, path: str) -> None:
         get_s3_client().upload_file(path, settings.b2_bucket_name, key)
 
 
-def get_bytes(key: str) -> bytes | None:
-    """Object body, or None when the key does not exist."""
+def get_bytes(key: str, *, max_bytes: int | None = None) -> bytes | None:
+    """Read the object, or at most max_bytes + 1 so the caller can detect overflow."""
     with storage_operation("get_object", _split_key(key)[0]):
         try:
             resp = get_s3_client().get_object(Bucket=settings.b2_bucket_name, Key=key)
-            return resp["Body"].read()
+            with closing(resp["Body"]) as body:
+                return body.read() if max_bytes is None else body.read(max_bytes + 1)
         except ClientError as e:
             if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey"):
                 return None
