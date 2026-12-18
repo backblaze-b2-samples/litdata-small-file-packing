@@ -74,15 +74,13 @@ export function RunPanel({ dataset, version, lastDevice, request }: {
                 </Tabs>
                 <FormDescription>
                   {field.value === "train"
-                    ? "Streams shuffled batches with StreamingDataLoader into the fused model and saves checkpoint.pt."
+                    ? "Predicts which of two frames came first using pixels. The run reports accuracy on separate episodes."
                     : "One cold packed epoch against one GET per raw file, on the same items."}
                 </FormDescription>
               </FormItem>
             )} />
             <div className="grid gap-4 sm:grid-cols-2">
-              <ChoiceField control={form.control} name="batch_size" label="Batch size" choices={BATCH_SIZES} guidance={String(GUIDANCE.batch_size)} />
-              <ChoiceField control={form.control} name="num_workers" label="DataLoader workers" choices={NUM_WORKERS} guidance={String(GUIDANCE.num_workers)}
-                description="0 is the safe macOS fallback." />
+              <ChoiceField control={form.control} name="batch_size" label={kind === "train" ? "Pairs per batch" : "Batch size"} choices={BATCH_SIZES} guidance={String(GUIDANCE.batch_size)} />
               {kind === "train" && (
                 <>
                   <ChoiceField control={form.control} name="max_steps" label="Max steps" choices={MAX_STEPS} guidance={labelOf(MAX_STEPS, GUIDANCE.max_steps)}
@@ -91,7 +89,7 @@ export function RunPanel({ dataset, version, lastDevice, request }: {
                     <FormItem className="flex flex-row items-center justify-between rounded-md border border-border p-3">
                       <div className="space-y-0.5">
                         <FormLabel>Full epoch</FormLabel>
-                        <FormDescription>Train exactly one epoch and check every item was read once.</FormDescription>
+                        <FormDescription>Train on every pair from the training episodes once.</FormDescription>
                       </div>
                       <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} /></FormControl>
                     </FormItem>
@@ -100,6 +98,8 @@ export function RunPanel({ dataset, version, lastDevice, request }: {
               )}
               {kind === "benchmark" && (
                 <>
+                  <ChoiceField control={form.control} name="num_workers" label="DataLoader workers" choices={NUM_WORKERS}
+                    guidance={String(GUIDANCE.num_workers)} description="0 reads chunks in the main process." />
                   <ChoiceField control={form.control} name="per_object_concurrency" label="Per-object concurrency" choices={CONCURRENCY}
                     guidance={String(GUIDANCE.per_object_concurrency)} description="Parallel GETs for the one-GET-per-file side." />
                   <ChoiceField control={form.control} name="benchmark_items" label="Benchmark items" choices={BENCHMARK_ITEMS}

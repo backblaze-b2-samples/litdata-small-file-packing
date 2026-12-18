@@ -4,16 +4,16 @@
   "name": "LitData Small File Packing",
   "slug": "litdata-small-file-packing",
   "package_scope": "@litdata-small-file-packing",
-  "purpose": "Pack millions of small robot camera, lidar and telemetry files into LitData chunks on Backblaze B2, then read any item by position and stream shuffled batches into a small PyTorch model on any host.",
+  "purpose": "Pack BridgeData V2 camera frames into LitData chunks on Backblaze B2. Inspect frames by position, train a PyTorch model to predict frame order, and compare packed and per-file reads.",
   "tagline": "Turn a small-file sensor bucket into streamable LitData chunks and train from it anywhere.",
   "primary_entity": { "schema": "Dataset", "singular": "dataset", "plural": "datasets" },
   "features": [
-    { "title": "Datasets", "route": "/datasets", "doc": "docs/features/datasets.md", "summary": "generate labeled sensor files and pack them into versioned LitData chunks", "workflow_heading": "Create and Pack a Dataset" },
+    { "title": "Datasets", "route": "/datasets", "doc": "docs/features/datasets.md", "summary": "import BridgeData V2 JPEGs and pack them into versioned LitData chunks", "workflow_heading": "Create and Pack a Dataset" },
     { "title": "Chunk Explorer", "route": "/datasets/[id]", "doc": "docs/features/chunk-explorer.md", "summary": "browse one dataset's chunks, index and raw files" },
     { "title": "Item Inspector", "route": "/datasets/[id]", "doc": "docs/features/item-inspector.md", "summary": "read the item at any position through StreamingDataset", "workflow_heading": "Inspect Items by Position" },
-    { "title": "Streaming Training", "route": "/runs", "doc": "docs/features/streaming-training.md", "summary": "stream batches into a small PyTorch model on CUDA, MPS or CPU", "workflow_heading": "Train from Streamed Batches" },
+    { "title": "Streaming Training", "route": "/runs", "doc": "docs/features/streaming-training.md", "summary": "train a frame-order model on CUDA, MPS or CPU", "workflow_heading": "Train from Streamed Batches" },
     { "title": "Read Comparison", "route": "/runs", "doc": "docs/features/read-comparison.md", "summary": "time packed reads against one request per file", "workflow_heading": "Compare Packed and Per-File Reads" },
-    { "title": "Run Reports", "route": "/runs/[id]", "doc": "docs/features/run-reports.md", "summary": "counts, timings, loss, checkpoint and exactly-once check per run" },
+    { "title": "Run Reports", "route": "/runs/[id]", "doc": "docs/features/run-reports.md", "summary": "loss, held-out accuracy, sample counts, checkpoints and read comparisons" },
     { "title": "Dashboard", "route": "/", "doc": "docs/features/dashboard.md", "summary": "dataset totals, latest throughput and loss", "workflow_heading": "View Dashboard" },
     { "title": "File Browser", "route": "/files", "doc": "docs/features/file-browser.md", "summary": "browse, preview, download and delete any object in the bucket", "workflow_heading": "Browse the Bucket" },
     { "title": "Metadata Extraction", "route": null, "doc": "docs/features/metadata-extraction.md", "summary": "image dimensions and checksums in the file detail panel" },
@@ -21,9 +21,9 @@
   ],
   "b2_surface": [
     { "operation": "put_object", "why": "store raw sensor files, dataset records, run reports and checkpoints" },
-    { "operation": "LitData optimize upload", "why": "LitData writes chunks and index.json through boto3 configured with the B2 endpoint and user agent" },
+    { "operation": "packed chunk upload", "why": "upload locally packed LitData chunks and index.json through the sample boto3 client" },
     { "operation": "LitData streaming download", "why": "StreamingDataLoader epochs fetch whole chunks into the local cache, and random access fetches one item's bytes with ranged GETs, both through the same boto3 configuration" },
-    { "operation": "get_object", "why": "one-request-per-file comparison and reading an existing raw prefix" },
+    { "operation": "get_object", "why": "one-request-per-JPEG comparison and staging raw frames for a new version" },
     { "operation": "list_objects_v2", "why": "datasets, chunk explorer, raw files and the full-bucket listing" },
     { "operation": "head_object", "why": "file metadata and the /health connectivity probe" },
     { "operation": "presigned GET", "why": "frame previews, chunk and checkpoint downloads" },
@@ -49,12 +49,5 @@
   ],
   "attribution_token": "b2ai-litdata-small-file-packing",
   "repo": { "org": "backblaze-b2-samples", "name": "litdata-small-file-packing" },
-  "screenshots": [
-    {"path": "docs/images/dashboard.png", "alt": "Dashboard with dataset totals, throughput, read comparison and the latest training loss", "caption": "**Dashboard**: dataset, item and chunk totals, the latest throughput and packed-vs-per-file read time, the latest loss curve and recent runs."},
-    {"path": "docs/images/datasets.png", "alt": "Datasets list with source, item count, versions and status", "caption": "**Datasets**: every sensor corpus in the bucket with its source, item count, packed versions and status."},
-    {"path": "docs/images/dataset-detail.png", "alt": "Dataset detail with versions, chunk explorer and an item read through StreamingDataset", "caption": "**Dataset detail**: packed versions, the chunk explorer, and the item inspector reading one camera frame, lidar sweep and telemetry record by position with a checksum check."},
-    {"path": "docs/images/runs.png", "alt": "Runs list with kind, device, throughput and final loss", "caption": "**Runs**: every training and read-comparison run with its device, throughput and final loss."},
-    {"path": "docs/images/run-train.png", "alt": "Training run report with exactly-once check and loss curve", "caption": "**Training run**: throughput, the exactly-once check and the loss curve of a model trained by streaming batches from B2."},
-    {"path": "docs/images/run-benchmark.png", "alt": "Benchmark run comparing packed LitData reads with one GET per file", "caption": "**Read comparison**: a cold packed epoch against one GET per raw file on the same 2,000 items, with request counts and read times."}
-  ]
+  "screenshots": []
 }

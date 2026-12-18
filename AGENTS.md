@@ -31,7 +31,7 @@ These pieces are shared scaffolding rather than app-specific code: keep them, an
 **Keep as-is (do not strip, rename, or replace)**
 - **UI kit / design system.** `apps/web/src/components/ui/` (shadcn primitives), the design tokens in `apps/web/src/app/globals.css`, and the `/design` reference page. Build new screens with these primitives; never edit the generated `components/ui/` files directly. Restyling happens through tokens in `globals.css`.
 - **File Explorer.** `/files` route, `apps/web/src/app/files/`, and `apps/web/src/components/files/`. The Files sidebar entry in `apps/web/src/components/layout/app-sidebar.tsx` stays.
-- **Datasets and Runs.** `/datasets`, `/datasets/[id]` (chunk explorer, item inspector, run panel), `/runs`, `/runs/[id]`. This sample has no upload screen on purpose: sensor data comes from the generator or an existing raw prefix.
+- **Datasets and Runs.** `/datasets`, `/datasets/[id]` (chunk explorer, item inspector, run panel), `/runs`, `/runs/[id]`. This sample has no upload screen on purpose: the dataset importer downloads BridgeData V2 JPEG episodes.
 - The sidebar nav itself (Dashboard, Datasets, Runs, Files, Settings, plus the Design System utility link).
 
 **Adapt to this app**

@@ -1,6 +1,6 @@
 """Read packed items back from B2 with LitData `StreamingDataset` / `StreamingDataLoader`.
 
-`SensorStreamingDataset` lives here (not in `__main__`) so spawned DataLoader
+`BridgeStreamingDataset` lives here (not in `__main__`) so spawned DataLoader
 workers re-import this module, which re-applies the boto3-only LitData
 transport (see `repo/litdata_storage.py`) before any chunk is fetched.
 """
@@ -13,59 +13,51 @@ import weakref
 from collections import OrderedDict
 from collections.abc import Callable
 from hashlib import sha256
+from io import BytesIO
 from pathlib import Path
 
 from litdata import StreamingDataLoader, StreamingDataset
 from litdata.streaming.resolver import Dir
+from PIL import Image
 
 from app.repo import b2_bulk
 from app.repo.litdata_storage import cache_root, dataset_uri, storage_options
 from app.service.packed_index import MAX_INDEX_BYTES, InvalidIndex, validate_index
 from app.service.records import index_key
-from app.service.sensors import decode_files, item_sha256
+from app.types.bridgedata import MAX_JPEG_BYTES
 from app.types.runs import ExactlyOnce
 
+MAX_FRAME_DIMENSION = 2048
 
-class SensorStreamingDataset(StreamingDataset):
-    """Decodes the packed file bytes and re-hashes them on every read.
 
-    `raw=True` also returns the original bytes and named telemetry (the item
-    inspector); training keeps batches to arrays only.
-    """
+def decode_frame(body: bytes) -> Image.Image:
+    if len(body) > MAX_JPEG_BYTES:
+        raise RuntimeError("Packed JPEG exceeds the frame byte limit")
+    try:
+        with Image.open(BytesIO(body), formats=["JPEG"]) as image:
+            if not 0 < min(image.size) <= max(image.size) <= MAX_FRAME_DIMENSION:
+                raise RuntimeError("Packed JPEG exceeds the frame dimensions")
+            return image.convert("RGB")
+    except (OSError, ValueError, Image.DecompressionBombError):
+        raise RuntimeError("Packed JPEG cannot be decoded within the frame dimensions") from None
 
-    def __init__(self, *args, raw: bool = False, digest_only: bool = False, **kwargs):
+
+class BridgeStreamingDataset(StreamingDataset):
+    """Read verified JPEG bytes or return just their digest for benchmarking."""
+
+    def __init__(self, *args, digest_only: bool = False, **kwargs):
         super().__init__(*args, **kwargs)
-        self.raw = raw
         self.digest_only = digest_only
 
     def __getitem__(self, idx):
         item = super().__getitem__(idx)
-        if "image" in item:
-            digest = sha256(item["image"]).hexdigest()
-            checked = self._checked(item, digest)
-            checked["checksum_ok"] &= item["byte_size"] == len(item["image"])
-            return checked if self.digest_only else {**item, **checked}
-        files = (bytes(item["frame_png"]), bytes(item["lidar_npy"]), bytes(item["telemetry_json"]))
-        digest = item_sha256(*files)
-        checked = self._checked(item, digest)
-        if self.digest_only:
-            return checked
-        decoded = decode_files(*files)
-        out = {
-            **checked,
-            "label": int(item["label"]),
-            "frame": decoded["frame"],
-            "lidar": decoded["lidar"],
-            "telemetry": decoded["telemetry"],
+        digest = sha256(item["image"]).hexdigest()
+        checked = {
+            "index": item["index"],
+            "sha256": digest,
+            "checksum_ok": digest == item["sha256"] and item["byte_size"] == len(item["image"]),
         }
-        if self.raw:
-            out["frame_png"] = files[0]
-            out["telemetry_dict"] = decoded["telemetry_dict"]
-        return out
-
-    @staticmethod
-    def _checked(item: dict, digest: str) -> dict:
-        return {"index": int(item["index"]), "sha256": digest, "checksum_ok": digest == item["sha256"]}
+        return checked if self.digest_only else {**item, **checked, "image": bytes(item["image"])}
 
 
 def cache_dir_for(purpose: str, dataset_id: str, version_no: int) -> Path:
@@ -79,9 +71,9 @@ def clear_cache(path: Path) -> None:
 
 
 def open_dataset(
-    dataset_id: str, version_no: int, cache_dir: Path, *, shuffle: bool = False, raw: bool = False,
-    digest_only: bool = False,
-) -> SensorStreamingDataset:
+    dataset_id: str, version_no: int, cache_dir: Path, *, shuffle: bool = False, keep_snapshot: bool = False,
+    digest_only: bool = False, max_cache_size: str | None = None,
+) -> BridgeStreamingDataset:
     uri = dataset_uri(dataset_id, version_no)
     cache_dir.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="snapshot-", dir=cache_dir)).resolve()
@@ -107,16 +99,16 @@ def open_dataset(
                 (root / name).symlink_to(Path(uri).resolve() / name)
         # Dir's explicit local path bypasses LitData's remote index discovery.
         # Worker readers use the same directory and its read-only index.
-        ds = SensorStreamingDataset(
+        ds = BridgeStreamingDataset(
             input_dir=Dir(path=str(root), url=uri if remote else None),
             cache_dir=str(root), index_path=str(path),
             storage_options=storage_options(validated_index=path) if remote else None,
-            shuffle=shuffle, raw=raw, digest_only=digest_only,
+            shuffle=shuffle, digest_only=digest_only, max_cache_size=max_cache_size,
         )
     except BaseException:
         shutil.rmtree(root, ignore_errors=True)
         raise
-    if raw:
+    if keep_snapshot:
         weakref.finalize(ds, shutil.rmtree, root, ignore_errors=True)
     return ds
 
@@ -173,16 +165,10 @@ def check_exactly_once(pairs: list[tuple[int, str, bool]], manifest: tuple[dict,
     )
 
 
-def not_checked(note: str) -> ExactlyOnce:
-    return ExactlyOnce(
-        checked=False, expected=0, yielded=0, unique=0, checksum_mismatches=0, passed=False, note=note
-    )
-
-
 # --- random access for the item inspector -----------------------------------
 
 _inspect_lock = threading.Lock()
-_inspect_cache: "OrderedDict[tuple[str, int], SensorStreamingDataset]" = OrderedDict()
+_inspect_cache: "OrderedDict[tuple[str, int], BridgeStreamingDataset]" = OrderedDict()
 
 
 def read_item(dataset_id: str, version_no: int, position: int) -> dict:
@@ -199,7 +185,7 @@ def read_item(dataset_id: str, version_no: int, position: int) -> dict:
     with _inspect_lock:
         ds = _inspect_cache.get(key)
         if ds is None:
-            ds = open_dataset(dataset_id, version_no, cache_dir_for("inspect", *key), raw=True)
+            ds = open_dataset(dataset_id, version_no, cache_dir_for("inspect", *key), keep_snapshot=True)
             _inspect_cache[key] = ds
             while len(_inspect_cache) > 4:
                 _inspect_cache.popitem(last=False)

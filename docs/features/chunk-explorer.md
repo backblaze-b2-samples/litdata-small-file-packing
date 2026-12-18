@@ -29,7 +29,7 @@ Show what LitData actually wrote for one dataset version, and the raw small file
 
 ## Edge Cases
 - Version not ready: 400 with its state.
-- A synthetic dataset's raw listing filters to its own `<id>-rNN/` robots, so a neighbouring dataset with a longer name never appears.
+- The raw listing is restricted to `raw/bridgedata/<id>/`.
 - Downloads use the kit's presigned GET, so bytes never pass through the API.
 
 ## UX States (if applicable)

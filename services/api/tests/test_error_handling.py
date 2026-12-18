@@ -65,41 +65,39 @@ async def test_access_denied_from_create_dataset(client, monkeypatch, caplog, pr
             raise _storage_failure(provider_code, "PutObject")
 
     monkeypatch.setattr(b2_bulk, "get_s3_client", DeniedWrite)
-    response = await client.post("/datasets", json={"name": "Access Test", "item_count": 500})
+    response = await client.post("/datasets", json={"name": "Access Test", "source": "bridgedata"})
 
     assert response.status_code == status
     prefix = "litdata/optimized/access-test/"
     if status == 403:
-        _assert_access_denied(response.json()["detail"], prefix, 500)
+        _assert_access_denied(response.json()["detail"], prefix, 0)
     assert not bucket.objects
     _assert_sanitized(response.text, caplog, provider_code, prefix)
 
 
 async def test_access_denied_during_queued_dataset_import(client, monkeypatch, caplog, tmp_path):
-    get_bytes = b2_bulk.get_bytes
+    from tests.bridge_fixture import BridgeFixture
+
+    bridge = BridgeFixture(tmp_path / "checksums")
+    bridge.install(monkeypatch)
+    put_bytes = b2_bulk.put_bytes
     bucket = FakeBucket().install(monkeypatch)
-    monkeypatch.setattr(b2_bulk, "get_bytes", get_bytes)
     monkeypatch.setattr(jobs, "cache_root", lambda: tmp_path)
-    source = "litdata/raw/source/"
-    refused_prefix = f"{source}robot-a/"
-    for session in ("robot-a", "robot-b"):
-        for extension in ("png", "npy", "json"):
-            bucket.put_bytes(f"{source}{session}/0000000.{extension}", b'{"label":"clear"}')
+    monkeypatch.setattr(b2_bulk, "put_bytes", put_bytes)
+    refused_prefix = records.bridge_raw_prefix("queued-access-test")
 
-    class DeniedRead:
-        def get_object(self, *, Key, **kwargs):
-            if Key.startswith(refused_prefix):
-                raise _storage_failure("AccessDenied", "GetObject")
-            return {"Body": io.BytesIO(bucket.objects[Key])}
+    class DeniedUpload:
+        def put_object(self, *, Key, Body, ContentType, **kwargs):
+            if Key.startswith(refused_prefix) and "/traj2/" in Key:
+                raise _storage_failure("AccessDenied", "PutObject")
+            bucket.put_bytes(Key, Body, ContentType)
 
-    monkeypatch.setattr(b2_bulk, "get_s3_client", DeniedRead)
-    body = {"name": "Queued Access Test", "source": "b2", "raw_prefix": source}
-    response = await client.post("/datasets", json=body)
+    monkeypatch.setattr(b2_bulk, "get_s3_client", DeniedUpload)
+    response = await client.post("/datasets", json={"name": "Queued Access Test", "source": "bridgedata"})
     assert response.status_code == 202
     jobs.drain()
 
-    storage_prefix = records.dataset_prefix("queued-access-test")
-    records.forget_status(storage_prefix)
+    records.forget_status(records.dataset_prefix("queued-access-test"))
     response = await client.get("/datasets/queued-access-test")
     assert response.status_code == 200
     dataset = response.json()
@@ -107,9 +105,11 @@ async def test_access_denied_during_queued_dataset_import(client, monkeypatch, c
     assert status["state"] == "failed"
     assert dataset["versions"][0]["status"] == "failed"
     assert records.manifest_key("queued-access-test") not in bucket.objects
-    _assert_access_denied(status.get("error") or {}, refused_prefix, 2)
+    path = next(iter(bridge.frames)).rsplit("/", 1)[0] + "/"
+    prefix = refused_prefix + path
+    _assert_access_denied(status.get("error") or {}, prefix, len(bridge.frames))
     assert status["message"] == status["error"]["message"]
-    _assert_sanitized(response.text, caplog, "AccessDenied", refused_prefix)
+    _assert_sanitized(response.text, caplog, "AccessDenied", prefix)
 
 
 @pytest.mark.parametrize("code", ["403", "Forbidden"])
@@ -128,7 +128,11 @@ def test_access_denied_on_head_is_sanitized(monkeypatch, caplog, code):
     _assert_sanitized(str(caught.value), caplog, code, caught.value.prefix)
 
 
-async def test_access_denied_writing_queued_job_start_status(client, monkeypatch, caplog):
+async def test_access_denied_writing_queued_job_start_status(client, monkeypatch, caplog, tmp_path):
+    from tests.bridge_fixture import BridgeFixture
+
+    bridge = BridgeFixture(tmp_path / "checksums")
+    bridge.install(monkeypatch)
     put_bytes, put_json = b2_bulk.put_bytes, b2_bulk.put_json
     bucket = FakeBucket().install(monkeypatch)
     monkeypatch.setattr(b2_bulk, "put_bytes", put_bytes)
@@ -142,7 +146,7 @@ async def test_access_denied_writing_queued_job_start_status(client, monkeypatch
             bucket.put_bytes(Key, Body, ContentType)
 
     monkeypatch.setattr(b2_bulk, "get_s3_client", DeniedStatusWrite)
-    response = await client.post("/datasets", json={"name": "Start Access Test", "item_count": 500})
+    response = await client.post("/datasets", json={"name": "Start Access Test", "source": "bridgedata"})
     assert response.status_code == 202
     jobs.drain()
 
@@ -153,7 +157,7 @@ async def test_access_denied_writing_queued_job_start_status(client, monkeypatch
     status = dataset["status"]
     assert status["state"] == "failed"
     assert dataset["versions"][0]["status"] == "failed"
-    _assert_access_denied(status["error"], prefix, 500)
+    _assert_access_denied(status["error"], prefix, len(bridge.frames))
     _assert_sanitized(response.text, caplog, "AccessDenied", prefix)
 
 
@@ -169,6 +173,7 @@ async def test_access_denied_reading_queued_run_manifest(
     dataset_id = "run-access-test"
     prefix = records.dataset_prefix(dataset_id)
     bucket.put_json(records.dataset_key(dataset_id), {
+        "source": "bridgedata",
         "versions": [{"version": 1, "status": "succeeded", "item_count": dataset_items, "chunk_count": 2}],
     })
 

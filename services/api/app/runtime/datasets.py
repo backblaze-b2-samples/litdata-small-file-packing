@@ -45,7 +45,7 @@ def list_datasets_endpoint(cursor: str | None = None, limit: int = 50):
 
 @router.post("/datasets", response_model=Dataset, status_code=202)
 def create_dataset_endpoint(req: DatasetCreate):
-    return _call(datasets.create_dataset, req, selected_count=datasets.requested_item_count(req))
+    return _call(datasets.create_dataset, req)
 
 
 @router.get("/datasets/stats", response_model=DatasetStats)

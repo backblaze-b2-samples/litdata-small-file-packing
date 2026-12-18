@@ -1,7 +1,5 @@
 import ipaddress
 import socket
-from io import BytesIO
-from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -54,23 +52,26 @@ async def client():
 
 
 @pytest.fixture
-def packed_bridge(monkeypatch, tmp_path):
+def packed_bridge(monkeypatch, tmp_path, request):
     """Run the production BridgeData pack against fixture JPEGs and an in-memory B2."""
-    from litdata.streaming import downloader
-
     from app.config import settings
-    from app.repo import b2_bulk, bridgedata
+    from app.repo import bridgedata
     from app.service import packing, records, streaming
     from app.service.bridge_import import stage_frames
     from app.types.bridgedata import DEFAULT_SELECTION
     from tests.bridge_fixture import BridgeFixture
-    from tests.fake_b2 import FakeBucket
+    from tests.fake_b2 import FakeBucket, install_litdata_bucket
 
     monkeypatch.setattr(settings, "sample_root_prefix", "litdata/private-run/phase/")
     monkeypatch.setattr(settings, "b2_bucket_name", "fixture-bucket")
     monkeypatch.setattr(settings, "litdata_cache_dir", str(tmp_path / "cache"))
     bucket = FakeBucket().install(monkeypatch)
-    source = BridgeFixture(tmp_path / "checksums")
+    mode = getattr(request, "param", None)
+    training = mode == "training"
+    options = {"sizes": (24, 24, 24, 24), "brightness_step": 10} if training else {}
+    if mode == "workers":
+        monkeypatch.setitem(packing.CHUNK_BYTES, "4MB", 3000)
+    source = BridgeFixture(tmp_path / "checksums", **options)
     dataset = "bridge-fixture"
     raw_prefix = records.bridge_raw_prefix(dataset)
     staging = tmp_path / "staging"
@@ -80,7 +81,7 @@ def packed_bridge(monkeypatch, tmp_path):
     for entry in manifest:
         bucket.put_bytes(entry["raw_key"], (staging / entry["raw_key"]).read_bytes())
     version = packing.optimize_version(
-        dataset, 1, list(reversed(manifest)), source="local", staging_dir=str(staging),
+        dataset, 1, manifest if training else list(reversed(manifest)), staging=staging,
         chunk_bytes="4MB", num_workers=1,
     )
     records.write_dataset({
@@ -88,36 +89,7 @@ def packed_bridge(monkeypatch, tmp_path):
     })
     records.write_manifest(dataset, manifest)
     index_key = records.index_key(dataset, 1)
-    requests = []
-
-    def get_object(*, Bucket, Key, Range=None):
-        assert Bucket == settings.b2_bucket_name
-        requests.append(("GET", Key))
-        b2_bulk._on_before_send()
-        body = bucket.objects[Key]
-        if Range is not None:
-            start, end = map(int, Range.removeprefix("bytes=").split("-"))
-            body = body[start : end + 1]
-        return {"Body": BytesIO(body), "ContentLength": len(body)}
-
-    def download_file(bucket_name, key, filename, Config):
-        assert not Config.use_threads
-        requests.append(("HEAD", key))
-        with get_object(Bucket=bucket_name, Key=key)["Body"] as body:
-            Path(filename).write_bytes(body.read())
-
-    monkeypatch.setattr(downloader, "S3Client", lambda **_: SimpleNamespace(
-        client=SimpleNamespace(get_object=get_object, download_file=download_file),
-    ))
-
-    def get_bytes(key, *, max_bytes=None):
-        if key not in bucket.objects:
-            return None
-        with get_object(Bucket=settings.b2_bucket_name, Key=key)["Body"] as body:
-            return body.read() if max_bytes is None else body.read(max_bytes + 1)
-
-    monkeypatch.setattr(b2_bulk, "get_bytes", get_bytes)
-    monkeypatch.setattr(b2_bulk, "_ensure_hook", lambda: None)
+    requests = install_litdata_bucket(bucket, monkeypatch)
     yield SimpleNamespace(
         bucket=bucket, dataset=dataset, manifest=manifest, requests=requests, index_key=index_key,
         frames=source.frames, raw_prefix=raw_prefix,

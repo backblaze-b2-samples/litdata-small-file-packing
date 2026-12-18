@@ -89,7 +89,7 @@ export function RunReportView({ report }: { report: RunReport }) {
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Metric label="Device" value={(report.device ?? "n/a").toUpperCase()} />
-        <Metric label="Throughput" value={formatRate(report.items_per_second)} />
+        <Metric label={report.kind === "train" ? "Training throughput" : "Throughput"} value={formatRate(report.items_per_second, report.train_samples !== null ? "pairs/s" : "items/s")} />
         <Metric
           label={report.kind === "train" ? "Training epoch" : "Packed epoch read"}
           value={formatSeconds(report.kind === "train" ? report.training_epoch_seconds : report.epoch_read_seconds)}
@@ -103,12 +103,28 @@ export function RunReportView({ report }: { report: RunReport }) {
       {report.kind === "train" && (
         <Card>
           <CardHeader className="border-b border-border py-4 px-5 flex flex-row items-center justify-between">
-            <CardTitle className="card-title">Loss</CardTitle>
+            <CardTitle className="card-title">Training loss</CardTitle>
             <span className="text-xs text-muted-foreground">
               GPU utilization: {report.gpu_utilization === null ? "n/a (CUDA only)" : `${report.gpu_utilization}%`}
             </span>
           </CardHeader>
           <CardContent className="p-5 space-y-4">
+            {report.held_out_accuracy !== null && (
+              <dl className="grid gap-3 text-sm sm:grid-cols-3">
+                <div>
+                  <dt className="text-muted-foreground">Held-out accuracy</dt>
+                  <dd className="font-medium">{report.held_out_accuracy.toLocaleString("en-US", { style: "percent", maximumFractionDigits: 1 })}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Training pairs processed</dt>
+                  <dd className="font-medium">{report.train_samples?.toLocaleString("en-US")}</dd>
+                </div>
+                <div>
+                  <dt className="text-muted-foreground">Held-out pairs</dt>
+                  <dd className="font-medium">{report.held_out_samples?.toLocaleString("en-US")}</dd>
+                </div>
+              </dl>
+            )}
             {report.loss.length > 0 ? <LossChart points={report.loss} /> : <p className="text-sm text-muted-foreground">No steps yet.</p>}
             <Button size="sm" variant="outline" disabled={!report.checkpoint_key || checkpoint.isPending} onClick={download}>
               <Download aria-hidden className="h-3.5 w-3.5" />

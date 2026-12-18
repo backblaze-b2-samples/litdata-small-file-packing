@@ -12,14 +12,6 @@ export interface Choice<T extends string | number> {
   label: string;
 }
 
-export const ITEM_COUNTS: Choice<number>[] = [
-  { value: 500, label: "500 items (1,500 files)" },
-  { value: 2000, label: "2,000 items (6,000 files)" },
-  { value: 10000, label: "10,000 items (30,000 files)" },
-  { value: 50000, label: "50,000 items (150,000 files)" },
-];
-export const ROBOTS: Choice<number>[] = [1, 2, 4, 8].map((n) => ({ value: n, label: `${n}` }));
-export const SESSIONS: Choice<number>[] = [1, 2, 4].map((n) => ({ value: n, label: `${n}` }));
 export const CHUNK_BYTES: Choice<string>[] = ["4MB", "16MB", "64MB"].map((v) => ({
   value: v,
   label: v,
@@ -44,10 +36,6 @@ export const BENCHMARK_ITEMS: Choice<string>[] = [
 ];
 
 export const GUIDANCE = {
-  item_count: 2000,
-  robots: 2,
-  sessions_per_robot: 2,
-  seed: 7,
   chunk_bytes: "16MB",
   optimize_workers: 2,
   batch_size: 64,

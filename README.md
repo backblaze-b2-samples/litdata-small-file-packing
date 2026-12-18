@@ -2,7 +2,7 @@
 <!-- gen:begin readme-header -->
 # LitData Small File Packing
 
-Turn a small-file sensor bucket into streamable LitData chunks and train from it anywhere. Pack millions of small robot camera, lidar and telemetry files into LitData chunks on Backblaze B2, then read any item by position and stream shuffled batches into a small PyTorch model on any host.
+Turn a small-file sensor bucket into streamable LitData chunks and train from it anywhere. Pack BridgeData V2 camera frames into LitData chunks on Backblaze B2. Inspect frames by position, train a PyTorch model to predict frame order, and compare packed and per-file reads.
 
 Built for developers and AI coding agents: the scaffolding, the storage
 wiring and the agent-facing docs are already done, so you start on your
@@ -11,12 +11,12 @@ app's own features instead of rebuilding the same shell. Storage is
 
 **What you get out of the box:**
 - Full-stack dashboard UI (Next.js 16, React 19, Tailwind v4, shadcn/ui, TanStack Query, Recharts)
-- Datasets - generate labeled sensor files and pack them into versioned LitData chunks
+- Datasets - import BridgeData V2 JPEGs and pack them into versioned LitData chunks
 - Chunk Explorer - browse one dataset's chunks, index and raw files
 - Item Inspector - read the item at any position through StreamingDataset
-- Streaming Training - stream batches into a small PyTorch model on CUDA, MPS or CPU
+- Streaming Training - train a frame-order model on CUDA, MPS or CPU
 - Read Comparison - time packed reads against one request per file
-- Run Reports - counts, timings, loss, checkpoint and exactly-once check per run
+- Run Reports - loss, held-out accuracy, sample counts, checkpoints and read comparisons
 - Dashboard - dataset totals, latest throughput and loss
 - File Browser - browse, preview, download and delete any object in the bucket
 - Metadata Extraction - image dimensions and checksums in the file detail panel
@@ -26,31 +26,7 @@ app's own features instead of rebuilding the same shell. Storage is
 <!-- gen:end readme-header -->
 
 <!-- gen:begin readme-screenshots -->
-## What it looks like
 
-**Dashboard**: dataset, item and chunk totals, the latest throughput and packed-vs-per-file read time, the latest loss curve and recent runs.
-
-![Dashboard with dataset totals, throughput, read comparison and the latest training loss](docs/images/dashboard.png)
-
-**Datasets**: every sensor corpus in the bucket with its source, item count, packed versions and status.
-
-![Datasets list with source, item count, versions and status](docs/images/datasets.png)
-
-**Dataset detail**: packed versions, the chunk explorer, and the item inspector reading one camera frame, lidar sweep and telemetry record by position with a checksum check.
-
-![Dataset detail with versions, chunk explorer and an item read through StreamingDataset](docs/images/dataset-detail.png)
-
-**Runs**: every training and read-comparison run with its device, throughput and final loss.
-
-![Runs list with kind, device, throughput and final loss](docs/images/runs.png)
-
-**Training run**: throughput, the exactly-once check and the loss curve of a model trained by streaming batches from B2.
-
-![Training run report with exactly-once check and loss curve](docs/images/run-train.png)
-
-**Read comparison**: a cold packed epoch against one GET per raw file on the same 2,000 items, with request counts and read times.
-
-![Benchmark run comparing packed LitData reads with one GET per file](docs/images/run-benchmark.png)
 <!-- gen:end readme-screenshots -->
 
 For BridgeData items, the inspector shows the episode, step, task, and SHA-256 of
@@ -60,24 +36,18 @@ the original JPEG streamed from B2. The sample repacks
 
 ## How it works
 
-Robot fleets write millions of tiny files: a camera frame, a lidar sweep and a
-telemetry record per timestep, each a few KB. Training straight from one object
-per file spends most of each epoch on per-request overhead. This sample keeps
-the raw files as they are and adds a packed copy next to them with
-[LitData](https://github.com/Lightning-AI/litData)'s own tools:
+Robotics datasets contain many small camera frames. Reading one object per
+frame adds request overhead to each pass through the data.
 
-1. **Generate** a labeled synthetic corpus (or point at an existing raw prefix):
-   `raw/<robot>/<session>/<item>.png|.npy|.json`, about 3 KB, 4 KB and 0.4 KB each.
-2. **Pack** them with LitData `optimize` into `optimized/<dataset>/v<n>/chunk-*.bin`
-   plus `index.json`. The chunks hold the original file bytes, so every read can
-   re-hash an item and compare it with the raw manifest.
-3. **Read the item at any position** with `StreamingDataset` random access: two
-   ranged GETs fetch only that item's bytes, not the whole chunk.
-4. **Stream shuffled batches** with `StreamingDataLoader` into a small fused
-   PyTorch model on CUDA, Apple MPS or CPU.
-5. **Measure**: a cold packed epoch against one GET per raw file on the same
-   items, written to `reports/<run-id>/report.json` with a checkpoint and the
-   loss curve.
+1. **Import** the default BridgeData V2 cloth-folding subset. The original JPEGs
+   are stored under `raw/bridgedata/<dataset>/` with an episode and SHA-256 manifest.
+2. **Pack** the original JPEG bytes into LitData chunks under
+   `optimized/<dataset>/v<n>/`. Read any packed position and verify its bytes
+   against the manifest.
+3. **Train** a shared image encoder to predict which of two frames in an episode
+   came first. The run reports loss, accuracy on held-out episodes, pair counts,
+   and a downloadable checkpoint.
+4. **Compare** cold packed reads with one GET per raw JPEG on the same frames.
 
 **Where B2 fits:** one bucket holds the raw files, the packed versions and the
 run reports. Any host with the key streams the same dataset version over the
@@ -122,8 +92,8 @@ Set `ALLOWED_KEY_PREFIX=litdata/` to scope the Files page to the key's prefix.
 pnpm dev
 ```
 
-Open `localhost:3000`, go to **Datasets**, click **New dataset**, pick
-2,000 items (6,000 small files) and **Create and pack**. The dataset page shows
+Open `localhost:3000`, go to **Datasets**, click **New dataset**, enter a name,
+and choose **Create and pack** to import the default subset. The dataset page shows
 the job's progress, then the chunk explorer and item inspector. Start a
 **Train** run and a **Benchmark reads** run from the same page. The API is at
 `localhost:8000` (Swagger UI at `/docs`). `pnpm dev` runs `pnpm run doctor`
@@ -152,112 +122,37 @@ use the original JPEG bytes for both the individual B2 objects and the LitData c
 
 ```bash
 cd services/api
-.venv/bin/python scripts/litpack.py generate --dataset fleet-a --items 10000 --chunk-bytes 16MB
-.venv/bin/python scripts/litpack.py inspect --dataset fleet-a --version 1 --position 4242
-.venv/bin/python scripts/litpack.py train --dataset fleet-a --version 1 --batch-size 128 --num-workers 4 --max-steps 1000
-.venv/bin/python scripts/litpack.py benchmark --dataset fleet-a --version 1 --items 2000 --concurrency 32
-.venv/bin/python scripts/litpack.py optimize --dataset fleet-a --chunk-bytes 64MB
+.venv/bin/python scripts/litpack.py import-bridge --dataset bridge-fold-cloth --chunk-bytes 16MB
+.venv/bin/python scripts/litpack.py inspect --dataset bridge-fold-cloth --version 1 --position 0
+.venv/bin/python scripts/litpack.py train --dataset bridge-fold-cloth --version 1 --batch-size 128 --max-steps 1000
+.venv/bin/python scripts/litpack.py benchmark --dataset bridge-fold-cloth --version 1 --items 2000 --concurrency 32
+.venv/bin/python scripts/litpack.py optimize --dataset bridge-fold-cloth --chunk-bytes 64MB
 ```
 
-Every command prints JSON and exits non-zero on failure. Shared flags:
-`--dataset`, `--version`, `--items`, `--chunk-bytes`, `--num-workers`,
-`--batch-size`, `--max-steps`, `--concurrency`, `--full-epoch`, and
-`--report/--no-report` (keep or delete the run report in B2). On a second host,
-clone the repo, run `pnpm run setup` (or create the venv and
-`pip install -r services/api/requirements.lock`), put the same `.env` in the repo
-root, and run any command against a dataset created elsewhere.
+Commands print JSON. `train` prints the run report with its held-out accuracy,
+sample counts, and checkpoint key. Use `litpack.py <command> --help` for flags.
+On another host, configure the same bucket and prefix, then pass the dataset ID
+and version to `train` or `benchmark`.
 
 ## Correctness evidence
 
-From `RUN_LIVE_B2_TESTS=1 pnpm test:live:b2` against a real B2 bucket on a
-macOS arm64 laptop (14 CPU cores, CPU only), LitData 0.2.76, PyTorch 2.15.0,
-on 2026-11-28. All numbers are measured on this run, on this host and network.
+The offline suite packs deterministic BridgeData-shaped JPEG episodes and
+checks byte integrity, episode holdout, loss reduction, held-out accuracy and
+weights-only checkpoint loading. The opt-in live import test compares raw B2
+objects with the upstream archive. See [verification](docs/verification.md#non-live-verification).
 
-| Check | 10,000 items (30,000 files) | 2,000 items (6,000 files) |
-| --- | --- | --- |
-| Generate + upload raw files + `optimize` | 1,235 s (optimize 29.8 s) | 251 s (optimize 9.3 s) |
-| Chunks written / packed size (16MB target) | 6 / 70.0 MB | 2 / 14.0 MB |
-| Item and chunk counts match `index.json` | yes | yes |
-| Random access, 20 indices, sha256 matches the raw manifest | 20 / 20 | 20 / 20 |
-| Full `StreamingDataLoader` epoch, 2 workers | 18.6 s | 13.9 s |
-| Items read / unique / checksum mismatches | 10,000 / 10,000 / 0 | 2,000 / 2,000 / 0 |
-| Training, 200 steps, batch 64, CPU | 210 items/s, loss 1.359 to 0.002 | 121 items/s, loss 1.364 to 0.001 |
-| `checkpoint.pt`, `metrics.jsonl`, `report.json` in `reports/<run-id>/` | yes | yes |
-| Read comparison on 2,000 items: packed epoch (cold cache) | 17.6 s, 18 requests, 70.0 MB | 13.8 s, 6 requests, 14.0 MB |
-| Read comparison on 2,000 items: one GET per file, 32 in parallel | 77.8 s, 6,000 requests, 13.8 MB | 59.1 s, 6,000 requests, 13.8 MB |
-| LitData random-access download requests carrying `b2ai-litdata-small-file-packing` | 44 / 44 | 44 / 44 |
+## User-agent propagation
 
-The table records the earlier synthetic runs. Current comparisons report independent
-packed and raw SHA-256 digests and a mismatch count for each path. Raw requests come
-from botocore events. The packed count combines one bounded index GET with an estimate
-from the chunks LitData fetched into its cold cache. On the 10,000-item dataset the packed side
-fetched all six chunks for 2,000 items, because two DataLoader workers each
-start on their own chunks and prefetch ahead; that extra transfer is counted,
-and it was still the faster read. The raw upload time is the same small-file
-cost seen from the write side: 30,000 PUTs.
-
-One fix came out of these runs: deleting a dataset right after a run of about
-70,000 requests met B2 `SlowDown` responses, so bulk deletes now back off and
-retry (`repo/b2_bulk.py::_with_backoff`). The 10,000-item run's own cleanup
-was one of those failures; its prefixes (`optimized/live-20261128-205401/` and
-`raw/live-20261128-205401-r*`) were removed afterwards. A point-in-time listing
-taken on 2026-11-28 showed 0 objects under either.
-
-## User-agent propagation (LitData 0.2.76)
-
-The sample's own S3 client and the boto3 client LitData builds both set
-`user_agent_extra="b2ai-litdata-small-file-packing"`. Findings from reading the
-installed LitData source, with what was checked on real B2 requests at the end:
-
-- `storage_options` given to `optimize` and `StreamingDataset` goes straight
-  into `boto3.Session().client("s3", **storage_options)`
-  (`litdata/streaming/client.py::S3Client._create_client`). So `endpoint_url`,
-  the credentials, `region_name` and `config=botocore.config.Config(user_agent_extra=...)`
-  reach the boto3 client on both the `optimize` upload path
-  (`S3FsProvider.upload_file`) and the streaming download path (`S3Downloader`).
-- LitData 0.2.76 no longer uses `s5cmd`; there is nothing to disable. Its
-  alternative transport is `obstore` (a Rust S3 client, installed as a LitData
-  dependency), which copies the endpoint and credentials but **not** the user
-  agent. There is no environment variable for it, so
-  `repo/litdata_storage.py::force_boto3_transport()` sets
-  `litdata.streaming.downloader._OBSTORE_AVAILABLE = False`, so LitData
-  falls back to boto3.
-- That switch is a module global, and `optimize` can upload from a separate
-  spawned process (`_upload_fn`, started per worker when
-  `keep_data_ordered=True`) that never imports this sample's code on its own.
-  So the switch travels with `storage_options`: its `config` is
-  `repo/litdata_storage.py::B2Config`, a `botocore.config.Config` subclass,
-  and unpickling it in any child imports the module that turns obstore off.
-  With LitData's default (`keep_data_ordered=False`, what this sample uses),
-  uploads run on I/O threads in the calling process instead.
-- Also from these runs: LitData `optimize` registers a SIGINT handler, which
-  fails off the main thread; the API runs it on a worker thread, so
-  `allow_optimize_off_main_thread()` skips that registration there.
-- Evidence, hermetic: `tests/test_litdata_storage.py` asserts LitData's
-  client carries our endpoint and `user_agent_extra`, that obstore is off, and
-  that a spawn-mode child receiving only `storage_options()` and litdata sees
-  obstore off (a plain `Config` in the same child leaves it on).
-  `tests/test_litdata_roundtrip.py` iterates a `StreamingDataLoader` with two
-  spawned workers and asserts obstore is off inside each one.
-- Evidence, live on B2: the end-to-end run captured the `User-Agent` on 44 of
-  44 LitData random-access download requests.
-  `test_optimize_uploads_carry_user_agent` packs 200 items with `optimize`
-  (one worker) in both upload modes and finds every chunk and `index.json`
-  upload in the botocore request log with the user agent. obstore requests
-  never reach botocore, so a missing upload would fail it. The test records
-  its counts in `.local/live-evidence-ua-upload.json`. In the 2026-11-28
-  run with LitData 0.2.76 and in-process I/O threads, 6 of 6 upload
-  requests carried the user agent, all from the test process. In the spawned
-  uploader mode, 6 of 6 requests carried it, with 5 chunk uploads sent from a
-  separate child process and `index.json` from the test process.
-
-Full write-up: [ARCHITECTURE.md](ARCHITECTURE.md#litdata-storage-boundary).
+The sample's boto3 client and the client LitData uses for streaming both send
+`b2ai-litdata-small-file-packing`. The packed chunks and index are written
+locally before upload. For streaming, the boto3 transport uses the B2 endpoint
+and preserves the custom user agent. See [the storage boundary](ARCHITECTURE.md#litdata-storage-boundary).
 
 ## When to use
 
 Use this as a working reference when your training data is many small objects
 in S3-compatible storage and you want to see what packing does before changing
-your pipeline: the generator, packer, loader, model and reports are small enough
+your pipeline: the importer, packer, loader, model and reports are small enough
 to read in one sitting, and the CLI runs the same code on any host.
 
 ### Limits
@@ -299,9 +194,7 @@ this pipeline in one bucket:
 
 - **Keep** the UI kit (`apps/web/src/components/ui/`, tokens in `globals.css`,
   `/design`) and the full-bucket explorer (`/files`).
-- **Swap the generator** for your own sensor files by pointing a dataset at an
-  existing raw prefix (`.png/.npy/.json` triplets), or adapt
-  `service/sensors.py` and `service/packing.py::pack_item` to your formats.
+- **Adapt the importer** in `service/bridge_import.py` for other JPEG episode layouts.
 - **Swap the model** in `service/model.py`; the loop in `service/training.py`
   stays the same.
 - **Keep the storage boundary**: LitData learns about B2 only through
@@ -335,18 +228,17 @@ docs/
 ## Core Features
 
 <!-- gen:begin readme-core-features -->
-- [Datasets](docs/features/datasets.md) - generate labeled sensor files and pack them into versioned LitData chunks
+- [Datasets](docs/features/datasets.md) - import BridgeData V2 JPEGs and pack them into versioned LitData chunks
 - [Chunk Explorer](docs/features/chunk-explorer.md) - browse one dataset's chunks, index and raw files
 - [Item Inspector](docs/features/item-inspector.md) - read the item at any position through StreamingDataset
-- [Streaming Training](docs/features/streaming-training.md) - stream batches into a small PyTorch model on CUDA, MPS or CPU
+- [Streaming Training](docs/features/streaming-training.md) - train a frame-order model on CUDA, MPS or CPU
 - [Read Comparison](docs/features/read-comparison.md) - time packed reads against one request per file
-- [Run Reports](docs/features/run-reports.md) - counts, timings, loss, checkpoint and exactly-once check per run
+- [Run Reports](docs/features/run-reports.md) - loss, held-out accuracy, sample counts, checkpoints and read comparisons
 - [Dashboard](docs/features/dashboard.md) - dataset totals, latest throughput and loss
 - [File Browser](docs/features/file-browser.md) - browse, preview, download and delete any object in the bucket
 - [Metadata Extraction](docs/features/metadata-extraction.md) - image dimensions and checksums in the file detail panel
 - [Settings](docs/features/settings.md) - theme and run-form defaults
 <!-- gen:end readme-core-features -->
-- Synthetic, deterministic sensor generator: same seed, same bytes, labels learnable from frame position and lidar bearing.
 - Every finite form field is a selector that starts on its guidance value (or your Settings default), validated again by the API (`Literal` request fields).
 - In-process job worker with progress in `status.json`; pages poll only while a job runs.
 - Structured JSON logging, `/health` (B2 connectivity), Prometheus `/metrics`, interactive API docs at `/docs` (toggle with `ENABLE_DOCS=false`).
@@ -380,8 +272,7 @@ docs/
 `pnpm check:agent-docs`, `pnpm verify:api` (lint, tests including a real local
 LitData round trip and a 30-step CPU training test, structure) and
 `pnpm verify:web` (generator drift, lint, unit tests, typecheck, build). Real-bucket tests are
-opt-in: `RUN_LIVE_B2_TESTS=1 pnpm test:live:b2` (add `LIVE_ITEMS=2000` for a
-shorter run). Full reference: [docs/dev-workflows.md](docs/dev-workflows.md#commands)
+opt-in: `RUN_LIVE_B2_TESTS=1 pnpm test:live:b2`. Full reference: [docs/dev-workflows.md](docs/dev-workflows.md#commands)
 and [docs/verification.md](docs/verification.md).
 
 ## Deploying
@@ -422,9 +313,8 @@ Function limits. Deploying anything is always a human-approved action.
 No. Everything runs on CPU; CUDA or Apple MPS are used automatically when present.
 
 **Does it work with my own data?**
-Yes, if your raw files can be grouped into items. Create a dataset with source
-"Existing raw prefix in B2" for `.png/.npy/.json` triplets, or adapt
-`service/packing.py::pack_item` for other formats.
+The sample imports BridgeData V2. To support another source, adapt the importer
+to produce ordered JPEG episodes and the same manifest fields.
 
 **Why not s5cmd?**
 LitData 0.2.76 does not use it anymore. Its newer `obstore` transport would
@@ -436,7 +326,7 @@ labelled that way. Use the run report to compare requests and read time on your 
 
 **What does it cost to run?**
 No AI provider and no paid API: only B2 storage and transactions. The default
-2,000-item dataset is about 15 MB of raw files plus about 14 MB of chunks.
+BridgeData subset contains about 260 MiB of raw JPEGs plus a packed copy.
 
 **Where do I get help or report bugs?**
 [GitHub Issues](https://github.com/backblaze-b2-samples/litdata-small-file-packing/issues)
@@ -468,8 +358,7 @@ The code is MIT-licensed. See [LICENSE](LICENSE) and the
 | [PyTorch](https://github.com/pytorch/pytorch) | BSD-3-Clause |
 | [NumPy](https://github.com/numpy/numpy) | BSD-3-Clause |
 
-Data: every file is produced by the sample's own synthetic generator
-(`service/sensors.py`); no third-party dataset is downloaded or redistributed.
+Data: the sample downloads and repacks original BridgeData V2 JPEGs under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 ## Related projects
 

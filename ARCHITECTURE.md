@@ -4,24 +4,24 @@
 ## Components
 
 <!-- gen:begin arch-components -->
-Pack millions of small robot camera, lidar and telemetry files into LitData chunks on Backblaze B2, then read any item by position and stream shuffled batches into a small PyTorch model on any host.
+Pack BridgeData V2 camera frames into LitData chunks on Backblaze B2. Inspect frames by position, train a PyTorch model to predict frame order, and compare packed and per-file reads.
 
-- **apps/web/** — Next.js 16, React 19, Tailwind v4, shadcn/ui, TanStack Query, Recharts
-  - Datasets (`/datasets`) — generate labeled sensor files and pack them into versioned LitData chunks
-  - Chunk Explorer (`/datasets/[id]`) — browse one dataset's chunks, index and raw files
-  - Item Inspector (`/datasets/[id]`) — read the item at any position through StreamingDataset
-  - Streaming Training (`/runs`) — stream batches into a small PyTorch model on CUDA, MPS or CPU
-  - Read Comparison (`/runs`) — time packed reads against one request per file
-  - Run Reports (`/runs/[id]`) — counts, timings, loss, checkpoint and exactly-once check per run
-  - Dashboard (`/`) — dataset totals, latest throughput and loss
-  - File Browser (`/files`) — browse, preview, download and delete any object in the bucket
-  - Settings (`/settings`) — theme and run-form defaults
-- **services/api/** — FastAPI, Python 3.12, LitData, PyTorch, NumPy, boto3, Pydantic v2, Pillow
+- **apps/web/** - Next.js 16, React 19, Tailwind v4, shadcn/ui, TanStack Query, Recharts
+  - Datasets (`/datasets`) - import BridgeData V2 JPEGs and pack them into versioned LitData chunks
+  - Chunk Explorer (`/datasets/[id]`) - browse one dataset's chunks, index and raw files
+  - Item Inspector (`/datasets/[id]`) - read the item at any position through StreamingDataset
+  - Streaming Training (`/runs`) - train a frame-order model on CUDA, MPS or CPU
+  - Read Comparison (`/runs`) - time packed reads against one request per file
+  - Run Reports (`/runs/[id]`) - loss, held-out accuracy, sample counts, checkpoints and read comparisons
+  - Dashboard (`/`) - dataset totals, latest throughput and loss
+  - File Browser (`/files`) - browse, preview, download and delete any object in the bucket
+  - Settings (`/settings`) - theme and run-form defaults
+- **services/api/** - FastAPI, Python 3.12, LitData, PyTorch, NumPy, boto3, Pydantic v2, Pillow
   - REST API for every operation the frontend consumes, exported to `docs/api/openapi.json`
   - Backblaze B2 (S3-compatible API) access isolated in the `repo/` layer
-  - Metadata Extraction — image dimensions and checksums in the file detail panel
+  - Metadata Extraction - image dimensions and checksums in the file detail panel
   - Structured JSON logging with request tracing, plus `/health` and Prometheus `/metrics`
-- **packages/shared/** — TypeScript types generated from the API contract by `pnpm gen:api`, consumed by `apps/web/` as a workspace dependency (pnpm workspaces)
+- **packages/shared/** - TypeScript types generated from the API contract by `pnpm gen:api`, consumed by `apps/web/` as a workspace dependency (pnpm workspaces)
 <!-- gen:end arch-components -->
 
 ## Backend Layering
@@ -52,11 +52,11 @@ runtime/   FastAPI routes — calls service, never repo directly
 
 | Module | Role |
 | --- | --- |
-| `service/sensors.py` | Deterministic synthetic generator: one item = PNG frame + NPY lidar sweep + JSON telemetry, seeded per (seed, index) |
+| `service/bridge_import.py` | Stage verified BridgeData V2 JPEGs and build the raw manifest |
 | `service/records.py` | Key layout and the JSON records in B2 (`dataset.json`, `raw-manifest.jsonl`, `status.json`) |
-| `service/packing.py` | `pack_item` (the LitData `fn`) and `optimize_version` (LitData `optimize` into `v<n>/`) |
-| `service/streaming.py` | `SensorStreamingDataset`, `StreamingDataLoader` wiring, epoch digest and exactly-once check, random access |
-| `service/model.py`, `service/training.py` | Small fused model, `pick_device()` (CUDA, MPS, CPU) and the bounded training loop |
+| `service/packing.py` | Write verified JPEGs and frame metadata into versioned LitData chunks |
+| `service/streaming.py` | `BridgeStreamingDataset`, `StreamingDataLoader` wiring, epoch digest and exactly-once check, random access |
+| `service/model.py`, `service/training.py` | Shared image encoder, episode holdout and frame-order training (CUDA, MPS, CPU) |
 | `service/benchmark.py` | Cold packed epoch vs one GET per raw file on the same items |
 | `service/reports.py`, `service/runs.py` | Run lifecycle and `reports/<run-id>/` |
 | `service/datasets.py`, `service/explorer.py` | Dataset CRUD and versions; chunk table, raw listing, item inspector, dashboard totals |
@@ -85,8 +85,8 @@ services/api/
 - **One user agent on both S3 clients**: the sample's client (`repo/b2_client.py`) and the boto3 client LitData builds both send `b2ai-litdata-small-file-packing`; LitData's obstore transport, which would drop it, is off in every process. See [LitData storage boundary](#litdata-storage-boundary) for what was verified on real requests.
 - **No raw dicts at boundaries**: data crossing layer boundaries uses typed Pydantic models; B2 records are validated into them on read.
 - **No cross-layer mutable state**: configuration is read-only after init. Intra-layer state is module-local and lock-guarded: the listing cache, connectivity cache and download counter in `repo/`, the job status mirror in `service/records.py`, the open `StreamingDataset` cache in `service/streaming.py`, rate-limit and metrics state in `runtime/`.
-- **Background work**: the kit's listing cache refresh thread, plus the single job worker in `service/jobs.py`. LitData `optimize` and `StreamingDataLoader` start their own spawned processes from that worker.
-- **Validated inputs**: every finite form field is a `Literal` on the request model (422 otherwise). File keys reject empty and path-traversal patterns; `SAMPLE_ROOT_PREFIX` must sit inside `ALLOWED_KEY_PREFIX` when that is set (checked at startup); an adopted raw prefix must sit inside `<root>raw/`.
+- **Background work**: the kit's listing cache refresh thread, plus the single job worker in `service/jobs.py`. The read benchmark can start `StreamingDataLoader` worker processes.
+- **Validated inputs**: every finite form field is a `Literal` on the request model (422 otherwise). File keys reject empty and path-traversal patterns; `SAMPLE_ROOT_PREFIX` must sit inside `ALLOWED_KEY_PREFIX` when that is set (checked at startup).
 
 ## LitData storage boundary
 
@@ -104,7 +104,7 @@ by the tests named below:
   is passed straight into `boto3.Session().client("s3", **storage_options)` in
   `litdata/streaming/client.py::S3Client._create_client`. A `config` key
   replaces LitData's default config, so the user agent and retries are ours.
-- The same `S3Client` serves both paths this sample uses: the `optimize`
+- The same `S3Client` serves LitData's `optimize`
   upload (`processing/data_processor.py::_put_files_remote` falls back to
   `streaming/fs_provider.py::S3FsProvider.upload_file`) and the
   `StreamingDataset` download (`streaming/downloader.py::S3Downloader`).
@@ -165,7 +165,7 @@ External provisioning and deployment remain explicit user-approved actions.
 ## Data Stores
 
 <!-- gen:begin arch-data-stores -->
-- **Backblaze B2 (S3-compatible API)** — the only data store; there is no application database
+- **Backblaze B2 (S3-compatible API)** - the only data store; there is no application database
   - Every object this app writes lives under the `litdata/` key prefix of one bucket
   - Listing, per-key metadata and presigned URLs all come from the S3 surface below
   - The primary entity is `Dataset`; one dataset is one object
@@ -174,15 +174,15 @@ External provisioning and deployment remain explicit user-approved actions.
 ## External Services
 
 <!-- gen:begin arch-external-services -->
-- **Backblaze B2 (S3-compatible API)** — reached only through `services/api/app/repo/`, using:
-  - `put_object` — store raw sensor files, dataset records, run reports and checkpoints
-  - `LitData optimize upload` — LitData writes chunks and index.json through boto3 configured with the B2 endpoint and user agent
-  - `LitData streaming download` — StreamingDataLoader epochs fetch whole chunks into the local cache, and random access fetches one item's bytes with ranged GETs, both through the same boto3 configuration
-  - `get_object` — one-request-per-file comparison and reading an existing raw prefix
-  - `list_objects_v2` — datasets, chunk explorer, raw files and the full-bucket listing
-  - `head_object` — file metadata and the /health connectivity probe
-  - `presigned GET` — frame previews, chunk and checkpoint downloads
-  - `delete_objects` — prefix-scoped removal of one dataset or one run
+- **Backblaze B2 (S3-compatible API)** - reached only through `services/api/app/repo/`, using:
+  - `put_object` - store raw sensor files, dataset records, run reports and checkpoints
+  - `packed chunk upload` - upload locally packed LitData chunks and index.json through the sample boto3 client
+  - `LitData streaming download` - StreamingDataLoader epochs fetch whole chunks into the local cache, and random access fetches one item's bytes with ranged GETs, both through the same boto3 configuration
+  - `get_object` - one-request-per-JPEG comparison and staging raw frames for a new version
+  - `list_objects_v2` - datasets, chunk explorer, raw files and the full-bucket listing
+  - `head_object` - file metadata and the /health connectivity probe
+  - `presigned GET` - frame previews, chunk and checkpoint downloads
+  - `delete_objects` - prefix-scoped removal of one dataset or one run
 <!-- gen:end arch-external-services -->
 
 ## Trust Boundaries
@@ -195,10 +195,10 @@ See [docs/SECURITY.md](docs/SECURITY.md) for full security documentation.
 
 ## Data Flows
 
-- **Create dataset**: Browser -> `POST /datasets` (202) -> job: generate items to local staging -> 32 parallel `put_object` to `raw/` -> `raw-manifest.jsonl` -> LitData `optimize` (boto3 uploads) -> `v1/chunk-*.bin` + `index.json` -> `version.json` -> `status.json` succeeded
-- **New version**: `POST /datasets/{id}/versions` -> job: LitData `optimize` whose `fn` reads each item's three raw files from B2 -> `v<n>/`
+- **Create dataset**: `POST /datasets` (202) -> discover BridgeData episodes -> stage and upload verified JPEGs -> write manifest -> write LitData chunks, index and ready version.
+- **New version**: `POST /datasets/{id}/versions` -> stage the original JPEGs from B2, verify digests and pack the next version.
 - **Inspect item**: `GET .../items/{position}` -> `StreamingDataset[position]` -> two ranged GETs on the chunk (the item's offset pair, then its bytes; nothing cached) -> re-hash against the manifest -> response carries the position and the stored item's own index
-- **Train**: `POST /runs` -> job: `StreamingDataLoader` (shuffled, N workers) streams chunks -> model on CUDA/MPS/CPU -> `metrics.jsonl`, `checkpoint.pt`, `report.json`
+- **Train**: `POST /runs` -> split episodes -> stream ordered pairs from a validated LitData index -> train on pixels and evaluate held-out pairs -> save loss, accuracy, counts and checkpoint.
 - **Benchmark**: `POST /runs` -> job: cold packed epoch over N items, then one `get_object` per raw file of those items -> `report.json`
 - **Bucket explorer**: unchanged from the kit (`GET /files`, presigned download/preview, delete by key)
 
@@ -222,7 +222,7 @@ See [docs/SECURITY.md](docs/SECURITY.md) for full security documentation.
 The FastAPI routers and Pydantic models are the single source of truth. The
 frontend's `API_CLIENT_ROUTES` registry, the `qk` query-key factory and the
 shared TypeScript types are **generated** from the exported artifact by
-`pnpm gen:api`, so the client cannot drift from the backend — there is no
+`pnpm gen:api`, so the client cannot drift from the backend - there is no
 hand-written copy left to disagree. The two contract tests are kept as a
 belt-and-braces check that the generated files and the committed artifact are
 still in step.
@@ -251,21 +251,21 @@ still in step.
 | `GET /files/stats/activity` | `DailyUploadCount[]` | `uploadActivity` |
 | `GET /folders` | `FolderList` | `folders` |
 | `GET /health` | `HealthStatus` | `health` |
-| `GET /metrics` | — | _server-only_ |
+| `GET /metrics` | - | _server-only_ |
 | `GET /runs` | `RunList` | `runs` |
 | `GET /runs/{run_id}` | `RunReport` | `run` |
 | `GET /runs/{run_id}/checkpoint` | `PresignedUrl` | `runCheckpoint` |
 | `GET /runs/device` | `DeviceInfo` | `runDevice` |
 | `PATCH /datasets/{dataset_id}` | `Dataset` | `datasetUpdate` |
-| `POST /datasets` | — | `datasetCreate` |
-| `POST /datasets/{dataset_id}/versions` | — | `versionCreate` |
-| `POST /runs` | — | `runCreate` |
+| `POST /datasets` | - | `datasetCreate` |
+| `POST /datasets/{dataset_id}/versions` | - | `versionCreate` |
+| `POST /runs` | - | `runCreate` |
 <!-- gen:end arch-api-contract -->
 
 ## Canonical Files
 
 <!-- gen:begin arch-canonical-files -->
-Hand-written — this is the file to edit:
+Hand-written - this is the file to edit:
 
 - Layered API handler: `services/api/app/runtime/`
 - Service orchestration: `services/api/app/service/`
@@ -274,41 +274,41 @@ Hand-written — this is the file to edit:
 - Config (pydantic-settings): `services/api/app/config/settings.py`
 - Structural tests: `services/api/tests/test_structure.py`
 - OpenAPI exporter: `services/api/scripts/export_openapi.py`
-- Frontend API client — error policy, transport, fallback: `apps/web/src/lib/api-client.ts`
-- Frontend data layer — caching, invalidation, polling: `apps/web/src/lib/queries.ts`
+- Frontend API client - error policy, transport, fallback: `apps/web/src/lib/api-client.ts`
+- Frontend data layer - caching, invalidation, polling: `apps/web/src/lib/queries.ts`
 - Shared type barrel: `packages/shared/src/types.ts`
 - Generator policy: `scripts/gen/api-gen.config.json`
 - Sample manifest behind the generated docs: `docs/exec-plans/sample.json`
 
-Generated — **never hand-edit**; change the source and re-run the command:
+Generated - **never hand-edit**; change the source and re-run the command:
 
-- `docs/api/openapi.json` — `pnpm contract:export` (source: the routers and models)
-- `packages/shared/src/generated/api-types.ts` — `pnpm gen:api`
-- `apps/web/src/lib/generated/api-routes.ts` — `pnpm gen:api`
-- `apps/web/src/lib/generated/query-keys.ts` — `pnpm gen:api`
-- The marker-delimited regions of this file, `AGENTS.md`, `README.md` and the 1 `infra/` runbooks — `pnpm gen:docs`
+- `docs/api/openapi.json` - `pnpm contract:export` (source: the routers and models)
+- `packages/shared/src/generated/api-types.ts` - `pnpm gen:api`
+- `apps/web/src/lib/generated/api-routes.ts` - `pnpm gen:api`
+- `apps/web/src/lib/generated/query-keys.ts` - `pnpm gen:api`
+- The marker-delimited regions of this file, `AGENTS.md`, `README.md` and the 1 `infra/` runbooks - `pnpm gen:docs`
 <!-- gen:end arch-canonical-files -->
 
 ## Core Features
 
 <!-- gen:begin arch-core-features -->
-- [Datasets](docs/features/datasets.md) — generate labeled sensor files and pack them into versioned LitData chunks
-- [Chunk Explorer](docs/features/chunk-explorer.md) — browse one dataset's chunks, index and raw files
-- [Item Inspector](docs/features/item-inspector.md) — read the item at any position through StreamingDataset
-- [Streaming Training](docs/features/streaming-training.md) — stream batches into a small PyTorch model on CUDA, MPS or CPU
-- [Read Comparison](docs/features/read-comparison.md) — time packed reads against one request per file
-- [Run Reports](docs/features/run-reports.md) — counts, timings, loss, checkpoint and exactly-once check per run
-- [Dashboard](docs/features/dashboard.md) — dataset totals, latest throughput and loss
-- [File Browser](docs/features/file-browser.md) — browse, preview, download and delete any object in the bucket
-- [Metadata Extraction](docs/features/metadata-extraction.md) — image dimensions and checksums in the file detail panel
-- [Settings](docs/features/settings.md) — theme and run-form defaults
+- [Datasets](docs/features/datasets.md) - import BridgeData V2 JPEGs and pack them into versioned LitData chunks
+- [Chunk Explorer](docs/features/chunk-explorer.md) - browse one dataset's chunks, index and raw files
+- [Item Inspector](docs/features/item-inspector.md) - read the item at any position through StreamingDataset
+- [Streaming Training](docs/features/streaming-training.md) - train a frame-order model on CUDA, MPS or CPU
+- [Read Comparison](docs/features/read-comparison.md) - time packed reads against one request per file
+- [Run Reports](docs/features/run-reports.md) - loss, held-out accuracy, sample counts, checkpoints and read comparisons
+- [Dashboard](docs/features/dashboard.md) - dataset totals, latest throughput and loss
+- [File Browser](docs/features/file-browser.md) - browse, preview, download and delete any object in the bucket
+- [Metadata Extraction](docs/features/metadata-extraction.md) - image dimensions and checksums in the file detail panel
+- [Settings](docs/features/settings.md) - theme and run-form defaults
 <!-- gen:end arch-core-features -->
 
 ## References
 
 <!-- gen:begin arch-references -->
-- [docs/SECURITY.md](docs/SECURITY.md) — security principles and implementation
-- [docs/RELIABILITY.md](docs/RELIABILITY.md) — reliability expectations
-- [AGENTS.md](AGENTS.md) — architectural invariants and agent instructions
-- [infra/railway/README.md](infra/railway/README.md) — Railway delivery contract
+- [docs/SECURITY.md](docs/SECURITY.md) - security principles and implementation
+- [docs/RELIABILITY.md](docs/RELIABILITY.md) - reliability expectations
+- [AGENTS.md](AGENTS.md) - architectural invariants and agent instructions
+- [infra/railway/README.md](infra/railway/README.md) - Railway delivery contract
 <!-- gen:end arch-references -->

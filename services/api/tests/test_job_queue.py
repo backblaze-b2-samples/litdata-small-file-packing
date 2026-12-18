@@ -6,13 +6,13 @@ UI never shows "waiting for the job worker" while the worker is busy on it.
 """
 
 import threading
-from pathlib import Path
 
 import pytest
 
 from app.repo import b2_bulk
-from app.service import jobs, packing, records
+from app.service import jobs, records
 from app.types.datasets import JobRef
+from tests.bridge_fixture import EPISODE
 from tests.fake_b2 import FakeBucket
 
 
@@ -60,7 +60,8 @@ def test_job_is_running_as_soon_as_the_worker_picks_it_up(bucket):
 
 
 def test_new_version_marks_its_version_running_before_downloading(bucket, monkeypatch, tmp_path):
-    manifest = ({"index": 0, "keys": ["litdata/raw/a.png"], "label": 0, "sha256": ""},)
+    path = f"{EPISODE}/images0/im_0.jpg"
+    manifest = ({"index": 0, "upstream_path": path, "raw_key": records.bridge_raw_prefix("fleet") + path},)
     monkeypatch.setattr(records, "read_manifest", lambda _did: manifest)
     monkeypatch.setattr(jobs, "cache_root", lambda: tmp_path)
     states: list[str] = []
@@ -76,22 +77,6 @@ def test_new_version_marks_its_version_running_before_downloading(bucket, monkey
     assert states[:2] == ["running", "download"]
 
 
-def test_optimize_progress_counts_items_packed_by_workers(tmp_path):
-    progress = tmp_path / "progress"
-    progress.mkdir()
-    staging = tmp_path / "staging"
-    (staging / "a").mkdir(parents=True)
-    for ext in ("png", "npy", "json"):
-        (staging / f"a/0.{ext}").write_bytes(b"{}")
-    entry = {"index": 0, "keys": [f"a/0.{e}" for e in ("png", "npy", "json")], "label": 0, "sha256": ""}
-    packing._packed_count = 0
-    for _ in range(53):
-        packing.pack_item(entry, "local", str(staging), progress_dir=str(progress))
-    # Every packed item counts at once, so the last items never sit unreported.
-    assert packing.items_packed(str(progress)) == 53
-    assert packing.items_packed(str(Path(tmp_path / "missing"))) == 0
-
-
 def test_pack_step_text_counts_items(bucket, monkeypatch, tmp_path):
     steps: list[str] = []
     real = records.set_status
@@ -103,8 +88,8 @@ def test_pack_step_text_counts_items(bucket, monkeypatch, tmp_path):
         return {"version": 1, "chunk_count": 2, "status": "succeeded"}
 
     monkeypatch.setattr(jobs, "optimize_version", fake_optimize)
-    jobs._pack("fleet", 1, [{}] * 2000, "16MB", 1, source="local", staging=tmp_path)
-    assert "packing v1 with LitData optimize: 1,000 of 2,000 items" in steps
+    jobs._pack("fleet", 1, [{}] * 2000, "16MB", 1, staging=tmp_path)
+    assert "packing v1 with LitData: 1,000 of 2,000 items" in steps
 
 
 def test_put_many_reports_each_uploaded_file(monkeypatch):
@@ -127,15 +112,15 @@ def test_throttled_progress_updates_memory_every_call_and_b2_rarely(bucket, monk
     assert len(writes) <= 1
 
 
-def test_generation_reports_every_item(bucket, monkeypatch, tmp_path):
-    steps: list[str] = []
-    real = records.set_status
-    monkeypatch.setattr(records, "set_status", lambda p, s, step, *a, **k: (steps.append(step), real(p, s, step, *a, **k))[1])
-    monkeypatch.setattr(b2_bulk, "put_many", lambda items, concurrency=32, on_done=None: len(list(items)))
-    record = {"dataset_id": "fleet", "item_count": 5, "robots": 1, "sessions_per_robot": 1, "seed": 7}
-    jobs.generate_synthetic(record, tmp_path)
-    assert "generating raw files: 1 of 5 items" in steps
-    assert "generating raw files: 5 of 5 items" in steps
+@pytest.mark.parametrize("source", ["synthetic", "b2"])
+async def test_retired_creation_modes_never_enter_queue(client, bucket, monkeypatch, source):
+    submitted = []
+    monkeypatch.setattr(jobs, "submit", lambda *args, **kwargs: submitted.append(args))
+    response = await client.post("/datasets", json={
+        "name": "Legacy demo", "source": source, "raw_prefix": "litdata/raw/existing/",
+    })
+    assert response.status_code == 422
+    assert not submitted and not bucket.objects
 
 
 def test_pack_step_says_so_when_every_item_is_packed(bucket, monkeypatch, tmp_path):
@@ -149,8 +134,8 @@ def test_pack_step_says_so_when_every_item_is_packed(bucket, monkeypatch, tmp_pa
         return {"version": 1, "chunk_count": 2, "status": "succeeded"}
 
     monkeypatch.setattr(jobs, "optimize_version", fake_optimize)
-    jobs._pack("fleet", 1, [{}] * 2000, "16MB", 1, source="local", staging=tmp_path)
-    assert any(s.startswith("packing v1 with LitData optimize: all 2,000 items packed") for s in steps), steps
+    jobs._pack("fleet", 1, [{}] * 2000, "16MB", 1, staging=tmp_path)
+    assert any(s.startswith("packing v1 with LitData: all 2,000 items packed") for s in steps), steps
 
 
 def test_put_many_counts_finished_uploads_even_while_an_earlier_one_is_slow(monkeypatch):

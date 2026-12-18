@@ -19,6 +19,9 @@ on:
 permissions:
   contents: read
 
+env:
+  NEXT_TELEMETRY_DISABLED: "1"
+
 # Skip CI on Dependabot's PRs: dependency bumps are reviewed manually, and
 # GitHub has no actor filter at the `on:` level, so each job guards on the
 # actor instead. The jobs report "skipped", not a failure. If any of these
@@ -32,6 +35,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install pnpm
         # Switch back to pnpm/action-setup once its publisher is verified on the Marketplace.
@@ -54,6 +59,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install pnpm
         # Switch back to pnpm/action-setup once its publisher is verified on the Marketplace.
@@ -83,7 +90,16 @@ jobs:
           .venv/bin/pip install -r requirements.lock
 
       - name: Backend lint, tests, structure boundaries
+        env:
+          PYTHON_DOTENV_DISABLED: "1"
+          AWS_EC2_METADATA_DISABLED: "true"
         run: pnpm verify:api
+
+      - name: Install Chromium for Playwright
+        run: pnpm --filter @litdata-small-file-packing/web exec playwright install --with-deps chromium
+
+      - name: Offline BridgeData browser workflow
+        run: pnpm test:e2e
 
   verify-web:
     name: Verify web (pnpm verify:web)
@@ -91,6 +107,8 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Install pnpm
         # Switch back to pnpm/action-setup once its publisher is verified on the Marketplace.

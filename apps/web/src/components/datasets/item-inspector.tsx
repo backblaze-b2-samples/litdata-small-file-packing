@@ -2,20 +2,15 @@
 
 import { useState } from "react";
 import { CheckCircle2, Shuffle, XCircle } from "lucide-react";
-import { CartesianGrid, Scatter, ScatterChart, XAxis, YAxis, ZAxis } from "recharts";
 
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { type ChartConfig, ChartContainer } from "@/components/ui/chart";
 import { ErrorState } from "@/components/ui/error-state";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Skeleton } from "@/components/ui/skeleton";
 import { parsePosition } from "@/lib/item-position";
 import { useItem } from "@/lib/queries";
-
-const lidarConfig = { points: { label: "Lidar points", color: "var(--chart-1)" } } satisfies ChartConfig;
 
 /**
  * Reads the item at any position through StreamingDataset random access and
@@ -83,46 +78,21 @@ export function ItemInspector({ datasetId, version, itemCount }: { datasetId: st
               {/* eslint-disable-next-line @next/next/no-img-element -- inline preview from the packed frame */}
               <img src={`data:image/png;base64,${data.frame_png_base64}`} alt={`Camera frame of item ${data.index} at position ${data.position}`}
                 className="h-auto w-full rounded-md border border-border" />
-              {data.label && <Badge variant="secondary">{data.label}</Badge>}
             </div>
             <div className="space-y-3 min-w-0">
-              {data.episode ? (
-                <>
-                  <dl className="space-y-2 text-sm">
-                    <div>
-                      <dt className="text-muted-foreground">Episode</dt>
-                      <dd className="break-all font-mono text-xs">{data.episode}</dd>
-                    </div>
-                    <div><dt className="text-muted-foreground">Step</dt><dd>{data.step}</dd></div>
-                    <div><dt className="text-muted-foreground">Task</dt><dd>{data.task}</dd></div>
-                  </dl>
-                  {data.source_url && data.license_url && (
-                    <p className="flex flex-wrap gap-x-3 text-xs">
-                      <a className="underline underline-offset-2" href={data.source_url}>BridgeData V2</a>
-                      <a className="underline underline-offset-2" href={data.license_url}>CC BY 4.0</a>
-                    </p>
-                  )}
-                </>
-              ) : (
-                <>
-                  <ChartContainer config={lidarConfig} className="h-48 w-full" aria-label="Top-down lidar scatter">
-                    <ScatterChart margin={{ top: 4, right: 8, left: -12, bottom: 0 }}>
-                      <CartesianGrid strokeDasharray="3 3" stroke="var(--border)" />
-                      <XAxis type="number" dataKey="x" domain={[-16, 16]} fontSize={10} tickLine={false} />
-                      <YAxis type="number" dataKey="y" domain={[-16, 16]} fontSize={10} tickLine={false} />
-                      <ZAxis range={[12, 12]} />
-                      <Scatter data={data.lidar_xy.map(([x, y]) => ({ x, y }))} fill="var(--color-points)" isAnimationActive={false} />
-                    </ScatterChart>
-                  </ChartContainer>
-                  <dl className="grid grid-cols-2 gap-x-4 gap-y-1 text-xs sm:grid-cols-3">
-                    {Object.entries(data.telemetry).map(([k, v]) => (
-                      <div key={k} className="flex justify-between gap-2">
-                        <dt className="text-muted-foreground">{k}</dt>
-                        <dd className="font-mono tabular-nums">{v.toFixed(3)}</dd>
-                      </div>
-                    ))}
-                  </dl>
-                </>
+              <dl className="space-y-2 text-sm">
+                <div>
+                  <dt className="text-muted-foreground">Episode</dt>
+                  <dd className="break-all font-mono text-xs">{data.episode}</dd>
+                </div>
+                <div><dt className="text-muted-foreground">Step</dt><dd>{data.step}</dd></div>
+                <div><dt className="text-muted-foreground">Task</dt><dd>{data.task}</dd></div>
+              </dl>
+              {data.source_url && data.license_url && (
+                <p className="flex flex-wrap gap-x-3 text-xs">
+                  <a className="underline underline-offset-2" href={data.source_url}>BridgeData V2</a>
+                  <a className="underline underline-offset-2" href={data.license_url}>CC BY 4.0</a>
+                </p>
               )}
               <p className={`flex items-center gap-1.5 text-sm ${data.checksum_ok ? "text-success" : "text-destructive"}`}>
                 {data.checksum_ok ? <CheckCircle2 aria-hidden className="h-4 w-4" /> : <XCircle aria-hidden className="h-4 w-4" />}

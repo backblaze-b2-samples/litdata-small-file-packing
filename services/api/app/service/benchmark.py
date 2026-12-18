@@ -13,8 +13,7 @@ from pathlib import Path
 
 from app.repo import b2_bulk
 from app.service import records
-from app.service.bridge_import import manifest_keys
-from app.service.sensors import item_sha256
+from app.service.bridge_import import manifest_key
 from app.service.streaming import (
     cache_dir_for,
     check_exactly_once,
@@ -104,28 +103,22 @@ def run_benchmark(
     selected_ids = {idx for idx, _, _ in pairs}
     selected = [entry for entry in manifest if limit is None or int(entry["index"]) in selected_ids]
     raw_prefix = records.bridge_raw_prefix(dataset_id)
-    objects = [(entry, manifest_keys(entry, raw_prefix)) for entry in selected]
-    total_keys = sum(len(keys) for _, keys in objects)
+    total_keys = len(selected)
     counter = b2_bulk.RequestCounter()
     report("per_object", 0.0)
     started = time.perf_counter()
     raw_pairs = []
     raw_bytes = offset = 0
-    for batch in batched(objects, concurrency):
-        keys = [key for _, entry_keys in batch for key in entry_keys]
+    for batch in batched(selected, concurrency):
+        keys = [manifest_key(entry, raw_prefix) for entry in batch]
         bodies = b2_bulk.get_many(
             keys, concurrency=concurrency, counter=counter,
             on_done=lambda n, done=offset: report("per_object", (done + n) / max(total_keys, 1)),
         )
         offset += len(keys)
         raw_bytes += sum(map(len, bodies))
-        cursor = 0
-        for entry, entry_keys in batch:
-            parts = bodies[cursor : cursor + len(entry_keys)]
-            cursor += len(entry_keys)
-            item_digest = item_sha256(*parts)
-            size = sum(map(len, parts))
-            raw_pairs.append((int(entry["index"]), item_digest, entry.get("byte_size", size) == size))
+        for entry, body in zip(batch, bodies, strict=True):
+            raw_pairs.append((int(entry["index"]), sha256(body).hexdigest(), entry["byte_size"] == len(body)))
     per_seconds = time.perf_counter() - started
     per_object = _side(
         "per_object", raw_pairs, raw_bytes, counter.requests, PER_OBJECT_METHOD, per_seconds, expected_digests,

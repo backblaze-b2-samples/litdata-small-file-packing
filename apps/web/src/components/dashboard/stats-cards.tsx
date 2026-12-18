@@ -27,7 +27,7 @@ export function StatsCards() {
   const counting = stats !== undefined && typeof stats.bytes !== "number";
   const cards = [
     { title: "Datasets", value: stats?.datasets.toLocaleString("en-US") ?? "0", icon: Database },
-    { title: "Items", value: stats?.items.toLocaleString("en-US") ?? "0", icon: Boxes, hint: stats ? `${(stats.items * 3).toLocaleString("en-US")} raw files` : undefined },
+    { title: "Items", value: stats?.items.toLocaleString("en-US") ?? "0", icon: Boxes },
     { title: "LitData chunks", value: stats?.chunks.toLocaleString("en-US") ?? "0", icon: Layers },
     {
       title: "Stored under sample root",
@@ -38,7 +38,7 @@ export function StatsCards() {
     },
     {
       title: "Last run throughput",
-      value: formatRate(run?.items_per_second),
+      value: formatRate(run?.items_per_second, run?.kind === "train" ? "samples/s" : "items/s"),
       icon: Gauge,
       hint: run ? `${run.kind} on ${(run.device ?? "n/a").toUpperCase()}` : "no runs yet",
     },

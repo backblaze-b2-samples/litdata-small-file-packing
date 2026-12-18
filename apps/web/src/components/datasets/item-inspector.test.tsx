@@ -7,7 +7,7 @@ import { ItemInspector } from "./item-inspector";
 vi.mock("@/lib/queries", () => ({
   useItem: () => ({
     data: {
-      position: 0, index: 2, label: null, frame_png_base64: "cG5n", lidar_xy: [], telemetry: {},
+      position: 0, index: 2, frame_png_base64: "cG5n",
       episode: "robot_desk/fold_cloth/episode", step: 0, task: "fold the cloth",
       source_url: "https://rail-berkeley.github.io/bridgedata/",
       license_url: "https://creativecommons.org/licenses/by/4.0/",
@@ -28,5 +28,4 @@ it("renders the frame, its provenance, and dataset-relative paths", () => {
   ]) {
     expect(markup).toContain(text);
   }
-  expect(markup).not.toContain("Top-down lidar scatter");
 });

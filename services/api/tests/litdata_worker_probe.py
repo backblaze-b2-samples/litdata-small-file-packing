@@ -2,16 +2,16 @@
 
 A spawned worker gets the dataset by unpickling it, which imports this module and,
 through it, `app.service.streaming`, the same import the production
-`SensorStreamingDataset` triggers in its workers.
+`BridgeStreamingDataset` triggers in its workers.
 """
 
 import os
 
-from app.service.streaming import SensorStreamingDataset
+from app.service.streaming import BridgeStreamingDataset
 
 
-class TransportProbeDataset(SensorStreamingDataset):
-    """`SensorStreamingDataset` that also reports, per item, the worker's obstore state and pid."""
+class TransportProbeDataset(BridgeStreamingDataset):
+    """`BridgeStreamingDataset` that also reports, per item, the worker's obstore state and pid."""
 
     def __getitem__(self, idx):
         from litdata.streaming import downloader

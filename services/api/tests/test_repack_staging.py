@@ -1,21 +1,15 @@
-"""Re-packing a version stages the raw files locally with concurrent GETs first.
-
-Packing straight from B2 made each LitData worker fetch one item's three files
-per call, serially: with 1 optimize worker, 2,000 items took about 19 minutes
-against about 10 seconds for v1 (packed from the local staging the generator
-wrote). Staging first makes a re-pack comparable to v1.
-"""
-
-from pathlib import Path
+"""BridgeData repacking stages verified raw JPEGs before writing new chunks."""
 
 import pytest
 
 from app.repo import b2_bulk
 from app.service import jobs, records
+from tests.bridge_fixture import EPISODE
 from tests.fake_b2 import FakeBucket
 
+RAW = "litdata/raw/bridgedata/fleet/"
 MANIFEST = [
-    {"index": i, "keys": [f"litdata/raw/fleet-r01/s001/{i:07d}.{e}" for e in ("png", "npy", "json")], "label": 0, "sha256": ""}
+    {"index": i, "upstream_path": f"{EPISODE}/images0/im_{i}.jpg", "raw_key": f"{RAW}{EPISODE}/images0/im_{i}.jpg"}
     for i in range(5)
 ]
 
@@ -24,8 +18,8 @@ MANIFEST = [
 def bucket(monkeypatch, tmp_path):
     fake = FakeBucket().install(monkeypatch)
     for entry in MANIFEST:
-        for key in entry["keys"]:
-            fake.put_bytes(key, key.encode())
+        key = entry["raw_key"]
+        fake.put_bytes(key, key.encode())
     monkeypatch.setattr(records, "read_manifest", lambda _did: tuple(MANIFEST))
     monkeypatch.setattr(jobs, "cache_root", lambda: tmp_path)
     monkeypatch.setattr(jobs, "_set_version", lambda *_a: None)
@@ -44,21 +38,20 @@ def test_new_version_packs_from_locally_staged_raw_files(bucket, monkeypatch):
     monkeypatch.setattr(b2_bulk, "get_many", fake_get_many)
     seen: dict = {}
 
-    def fake_optimize(did, version_no, manifest, *, source, staging_dir, chunk_bytes, num_workers, on_progress=None):
-        seen.update(source=source, staging_dir=staging_dir, workers=num_workers)
-        seen["bytes"] = {k: (Path(staging_dir) / k).read_bytes() for e in manifest for k in e["keys"]}
+    def fake_optimize(did, version_no, manifest, *, staging, chunk_bytes, num_workers, on_progress=None):
+        seen.update(staging=staging, workers=num_workers)
+        seen["bytes"] = {e["raw_key"]: (staging / e["raw_key"]).read_bytes() for e in manifest}
         return {"version": version_no, "chunk_count": 1, "status": "succeeded"}
 
     monkeypatch.setattr(jobs, "optimize_version", fake_optimize)
     jobs.new_version_job("fleet", 2, "16MB", 1)
 
-    assert seen["source"] == "local"
     assert seen["workers"] == 1
-    assert seen["bytes"] == {k: k.encode() for e in MANIFEST for k in e["keys"]}
+    assert seen["bytes"] == {e["raw_key"]: e["raw_key"].encode() for e in MANIFEST}
     assert concurrency and min(concurrency) >= 16
     assert records.get_status(records.dataset_prefix("fleet")).state == "succeeded"
     # Staging is temporary: nothing is left behind after the pack.
-    assert not Path(seen["staging_dir"]).exists()
+    assert not seen["staging"].exists()
 
 
 def test_staging_reports_progress_as_files_arrive(bucket, monkeypatch, tmp_path):
@@ -72,9 +65,9 @@ def test_staging_reports_progress_as_files_arrive(bucket, monkeypatch, tmp_path)
 
     monkeypatch.setattr(b2_bulk, "get_many", fake_get_many)
     fractions: list[float] = []
-    jobs.stage_raw_files(MANIFEST, tmp_path / "stage", fractions.append)
-    # 5 items, 15 files, one batch: progress moves with each file, not once per batch.
-    assert len(fractions) >= 15
+    jobs.stage_raw_files(MANIFEST, tmp_path / "stage", fractions.append, raw_prefix=RAW)
+    # Progress advances for each JPEG in the batch.
+    assert len(fractions) == 5
     assert fractions == sorted(fractions) and fractions[-1] == 1.0
 
 
@@ -95,10 +88,10 @@ def test_bridge_pack_refuses_modified_staged_jpeg(tmp_path):
     staged = tmp_path / key
     staged.parent.mkdir(parents=True)
     staged.write_bytes(original)
-    assert pack_item(entry, "local", str(tmp_path))["image"] == original
+    assert pack_item(entry, tmp_path)["image"] == original
     staged.write_bytes(jpeg(20))
     with pytest.raises(ValueError, match="SHA-256"):
-        pack_item(entry, "local", str(tmp_path))
+        pack_item(entry, tmp_path)
 
 
 def test_bridge_repack_checks_digest_and_preserves_ready_version(monkeypatch, tmp_path):

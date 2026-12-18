@@ -10,10 +10,6 @@ from app.types.bridgedata import BRIDGE_ITEM_SCHEMA, MAX_FRAMES
 
 MAX_INDEX_BYTES = 32 * 1024 * 1024
 _CHUNK_FILENAME = re.compile(r"chunk-[0-9]+-[0-9]+\.bin")
-_LEGACY_ITEM_SCHEMA = {
-    "index": "int", "frame_png": "bytes", "lidar_npy": "bytes",
-    "telemetry_json": "bytes", "label": "int", "sha256": "str",
-}
 _NULL_CONFIG_FIELDS = {
     "compression", "compression_level", "compression_batch_size",
     "ipc_compression", "chunk_size", "encryption",
@@ -39,21 +35,20 @@ def _json(body: str | bytes):
 
 
 def _valid_schema(config: dict) -> bool:
-    for schema in (BRIDGE_ITEM_SCHEMA, _LEGACY_ITEM_SCHEMA):
-        if config["types"] != schema or config["data_format"] != list(schema.values()):
-            continue
-        spec = _json(config["data_spec"])
-        if not isinstance(spec, list) or len(spec) != 2 or type(spec[0]) is not int or spec[0] != 1:
-            return False
-        tree = spec[1]
-        return (
-            isinstance(tree, dict)
-            and tree.keys() == _LEAF.keys()
-            and tree["type"] == "builtins.dict"
-            and _json(tree["context"]) == list(schema)
-            and tree["children_spec"] == [_LEAF] * len(schema)
-        )
-    return False
+    schema = BRIDGE_ITEM_SCHEMA
+    if config["types"] != schema or config["data_format"] != list(schema.values()):
+        return False
+    spec = _json(config["data_spec"])
+    if not isinstance(spec, list) or len(spec) != 2 or type(spec[0]) is not int or spec[0] != 1:
+        return False
+    tree = spec[1]
+    return (
+        isinstance(tree, dict)
+        and tree.keys() == _LEAF.keys()
+        and tree["type"] == "builtins.dict"
+        and _json(tree["context"]) == list(schema)
+        and tree["children_spec"] == [_LEAF] * len(schema)
+    )
 
 
 def _bounded_int(value: object, upper: int) -> bool:

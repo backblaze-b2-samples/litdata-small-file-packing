@@ -84,7 +84,7 @@ thing to go look at, not the boot.
 ## App verification specs
 
 `playwright.config.ts` declares two projects over one `e2e/` tree. `chromium`
-(`pnpm test:e2e`) is the kit's committed smoke suite. `verify`
+(`pnpm test:e2e`) is the committed offline BridgeData suite. It runs Next.js and a fixture API on loopback, imports deterministic JPEGs, inspects a frame, and trains a model. The API blocks external connections. `verify`
 (`pnpm test:verify`) runs the throwaway, app-specific specs that a verification
 pass writes into `apps/web/e2e/verify/`.
 
@@ -288,25 +288,14 @@ plain-language list here and in `AGENTS.md` §6 (see
 [Documentation Update](dev-workflows.md#documentation-update)), not a duplicated
 shell chain.
 
-Normal API tests deny socket connections and mock the B2 boundary in `/health`,
-so a populated developer `.env` cannot turn this gate into a live service test.
-To intentionally validate against a real bucket with approved non-production
-credentials, run `RUN_LIVE_B2_TESTS=1 pnpm test:live:b2`. Without that explicit
-flag the live tests skip, and they are never part of `pnpm verify` or CI.
+Normal API tests deny external connections and mock the B2 boundary. For a
+local credential-free run, set `PYTHON_DOTENV_DISABLED=1` to disable the API's
+dotenv readers. CI uses this setting and deterministic BridgeData fixtures.
 
-`pnpm test:live:b2` runs everything in `services/api/live_tests/`: the kit's
-connectivity check and `test_litdata_b2.py`, the end-to-end LitData flow
-(generate and upload 10,000 items = 30,000 small files, `optimize`, counts
-against `index.json`, 20 random-access reads, one full 2-worker epoch with the
-exactly-once check, a 200-step CPU training run, the report schema, a
-2,000-item read comparison, and the `User-Agent` on LitData's random-access
-downloads and on every `optimize` upload). `test_optimize_uploads_carry_user_agent`
-is a short check of the upload path alone (200 items, both LitData upload
-modes, a throwaway `ua-probe/` prefix it deletes). Set
-`LIVE_ITEMS=2000` for a shorter run. It deletes only its own `live-<timestamp>`
-dataset and run prefixes and writes its numbers to `.local/live-evidence.json`.
-Do not run it alongside another heavy ML job on the same machine: the timings
-would be meaningless and memory can run out.
+To validate against an approved real bucket, run
+`RUN_LIVE_B2_TESTS=1 pnpm test:live:b2`. Live tests check B2 connectivity,
+BridgeData JPEG integrity against the official archive, and LitData's real B2
+upload transport. These tests are excluded from `pnpm verify` and offline CI.
 
 The commands are deliberately composable: use the smaller commands while
 iterating, `pnpm verify` as the usual PR gate, and `pnpm verify:full` only when
@@ -384,18 +373,13 @@ available:
 - port 3000 is free, or already serving this app
 - Playwright Chromium has been installed
 
-This live E2E behavior is intentionally separate from `pnpm verify`: the
-non-live gate neither starts a server nor allocates a port. Playwright starts
-`pnpm dev` from `apps/web/playwright.config.ts` and waits on
-`http://localhost:3000`. Note that `next dev` falls back to the next free port
-when 3000 is taken, so an unrelated process on 3000 makes `pnpm test:e2e` time
-out waiting on a URL the app never claimed - `pnpm run doctor` warns about this
-but does not fail. The API starts at `localhost:8000` or the next free port chosen
-by `scripts/dev.sh`.
+The Playwright suite itself is offline. `pnpm test:e2e` starts the fixture API
+on loopback port 18080 and Next.js on loopback port 3000 by default. Reserve
+both ports for the test, or use `WEB_PORT` to move the frontend. The separate
+`pnpm test:verify` project can drive a live local stack for opt-in verification.
 
 `e2e/**` and `playwright.config.ts` are excluded from `apps/web/tsconfig.json`,
-so no gate in `pnpm verify` typechecks them; type errors there only surface
-when `pnpm test:e2e` runs.
+while `pnpm typecheck` checks them using `apps/web/tsconfig.e2e.json`.
 
 ## When to run
 - After behavior change: run relevant subset

@@ -23,18 +23,8 @@ export const datasetCreateSchema = z
       .max(50, "Name must be 50 characters or fewer")
       .refine((v) => /[a-z0-9].*[a-z0-9]/i.test(v), "Use at least two letters or digits"),
     description: z.string().max(500).optional(),
-    source: z.enum(["synthetic", "b2"]),
-    item_count: pick(["500", "2000", "10000", "50000"], "Pick an item count"),
-    robots: pick(["1", "2", "4", "8"], "Pick a robot count"),
-    sessions_per_robot: pick(["1", "2", "4"], "Pick sessions per robot"),
-    seed: z.string().regex(/^\d{1,9}$/, "Enter a whole number"),
-    raw_prefix: z.string().optional(),
     chunk_bytes: pick(["4MB", "16MB", "64MB"], "Pick a chunk size"),
     optimize_workers: pick(["1", "2", "4"], "Pick a worker count"),
-  })
-  .refine((v) => v.source !== "b2" || /^\S+$/.test(v.raw_prefix ?? ""), {
-    message: "Enter the raw prefix to pack",
-    path: ["raw_prefix"],
   });
 
 export type DatasetCreateValues = z.infer<typeof datasetCreateSchema>;
@@ -43,12 +33,6 @@ export type DatasetCreateValues = z.infer<typeof datasetCreateSchema>;
 export const DEFAULT_DATASET_FORM: DatasetCreateValues = {
   name: "",
   description: "",
-  source: "synthetic",
-  item_count: String(GUIDANCE.item_count),
-  robots: String(GUIDANCE.robots),
-  sessions_per_robot: String(GUIDANCE.sessions_per_robot),
-  seed: String(GUIDANCE.seed),
-  raw_prefix: "",
   chunk_bytes: GUIDANCE.chunk_bytes,
   optimize_workers: String(GUIDANCE.optimize_workers),
 };
@@ -57,12 +41,7 @@ export function toDatasetCreate(v: DatasetCreateValues): DatasetCreate {
   return {
     name: v.name.trim(),
     description: v.description?.trim() ?? "",
-    source: v.source,
-    item_count: Number(v.item_count),
-    robots: Number(v.robots),
-    sessions_per_robot: Number(v.sessions_per_robot),
-    seed: Number(v.seed),
-    raw_prefix: v.source === "b2" ? v.raw_prefix?.trim() : null,
+    source: "bridgedata",
     chunk_bytes: v.chunk_bytes,
     optimize_workers: Number(v.optimize_workers),
   };
@@ -147,11 +126,11 @@ export function toRunCreate(datasetId: string, version: number, v: RunCreateValu
     version,
     kind: v.kind,
     batch_size: Number(v.batch_size),
-    num_workers: Number(v.num_workers),
   };
   if (v.kind === "benchmark") {
     return {
       ...shared,
+      num_workers: Number(v.num_workers),
       per_object_concurrency: Number(v.per_object_concurrency),
       benchmark_items: v.benchmark_items,
     };

@@ -1,76 +1,46 @@
-# Walkthrough
+# BridgeData V2 walkthrough
 
 ## 1. Set up and start the app
 
-From a fresh clone, install the frontend and API dependencies.
-
-```bash
-pnpm run setup
-```
-
-Create the private bucket and sample key, then configure the app using the
-[B2 setup guide](setup-b2.md).
-
-```bash
-pnpm dev
-```
-
-**Expected:**
-
-- The dashboard opens at `http://localhost:3000` with the default ports.
-- The API's interactive documentation opens at `http://localhost:8000/docs` with the default ports.
+Follow the [quick start](../README.md#quick-start) and
+[B2 setup guide](setup-b2.md). Open the local web app.
 
 ## 2. Create and pack a dataset
 
-Open "Datasets", select "New dataset", and enter `sensor-demo` in "Name".
-Keep "Synthetic generator", set "Items" to "2,000 items (6,000 files)" and
-"Chunk size" to "16MB", then select "Create and pack".
-The generator supplies a camera frame, lidar sweep and telemetry record for
-each item.
+Open **Datasets**, choose **New dataset**, enter `bridge-fold-cloth`, and
+choose **Create and pack**. Keep the 16 MB chunk size for the default subset.
 
-**Expected:**
-
-- The dataset detail page shows a packed version with 2,000 items.
-- "Chunks" lists the version's chunk files and index.
-- B2 holds generated files under `litdata/raw/` and the packed version under `litdata/optimized/<dataset-id>/v1/`.
+- Expected: The overview shows episode discovery, JPEG import and packing.
+- Expected: The first version becomes ready and lists chunks. B2 holds both the
+  untouched JPEGs and the packed version.
 
 ## 3. Read a packed item
 
-In "Item inspector", enter position `0` and select "Read item" to retrieve
-one item through LitData.
+On the dataset page, enter position `0` in **Item inspector** and choose
+**Read item**.
 
-**Expected:**
-
-- The inspector shows the packed position and stored item index.
-- The camera frame, label, lidar plot and telemetry appear together.
+- Expected: The preview shows the frame with its episode, step, task and source
+  credit. The SHA-256 check matches the raw manifest.
 
 ## 4. Train from the packed version
 
-Select "Train" in the run panel, leave the default settings and select
-"Start run". The model uses camera, lidar and telemetry inputs to predict
-the generator's class label.
+Choose **Train on v1** and **Start run**. The model learns which of two frames
+from one episode came first; separate episodes supply the evaluation pairs.
 
-**Expected:**
-
-- The run page shows training loss and throughput after the run finishes.
-- The run writes `checkpoint.pt`, `metrics.jsonl` and `report.json` under `litdata/reports/<run-id>/`.
+- Expected: The training chart shows loss by step. The completed report shows
+  held-out accuracy, training and held-out pair counts, and **Download checkpoint.pt**.
 
 ## 5. Compare packed and per-file reads
 
-Return to the dataset, select "Benchmark reads", then select "Start run".
-The benchmark reads the same selected items through LitData and through one
-B2 GET per raw file.
+Return to the dataset, choose **Benchmark v1**, and start a read benchmark.
 
-**Expected:**
-
-- The run report shows read duration and request counts for both paths.
+- Expected: The report compares cold packed reads with one GET per original
+  JPEG for the same frames, including request counts, bytes and elapsed time.
 
 ## 6. Delete the demo dataset
 
-After the runs finish, return to the dataset page, open "Delete dataset" and
-confirm with "Delete".
+After both jobs finish, open **Danger zone** on the dataset page and confirm
+**Delete dataset**.
 
-**Expected:**
-
-- The dataset disappears from "Datasets".
-- The app removes the dataset's generated raw files, packed versions and run reports from B2.
+- Expected: The app removes the dataset's owned JPEGs, packed versions, and
+  run reports from B2.

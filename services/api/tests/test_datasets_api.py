@@ -18,12 +18,13 @@ def bucket(monkeypatch):
 
 
 def _create(client, **over):
-    body = {"name": "Warehouse Fleet A", "item_count": 500, "robots": 2, "sessions_per_robot": 2, **over}
+    body = {"name": "Warehouse Fleet A", "source": "bridgedata", **over}
     return client.post("/datasets", json=body)
 
 
 def _mark_ready(fake, did="warehouse-fleet-a"):
     def change(r):
+        r["item_count"] = 4
         r["versions"][0].update(status="succeeded", chunk_count=2, item_count=4)
     records.update_dataset(did, change)
     records.set_status(records.dataset_prefix(did), "succeeded", "ready", 1.0)
@@ -37,7 +38,7 @@ async def test_create_list_get_patch(client, bucket):
     data = resp.json()
     assert data["dataset_id"] == "warehouse-fleet-a"
     assert data["status"]["state"] == "queued"
-    assert data["raw_prefix"] == "litdata/raw/warehouse-fleet-a-r"
+    assert data["raw_prefix"] == "litdata/raw/bridgedata/warehouse-fleet-a/"
     assert data["versions"][0]["uri"].endswith("/litdata/optimized/warehouse-fleet-a/v1")
 
     listed = (await client.get("/datasets")).json()
@@ -58,22 +59,55 @@ async def test_finite_fields_reject_free_values(client, bucket):
     assert (await _create(client, chunk_bytes="1GB")).status_code == 422
 
 
-async def test_b2_source_raw_prefix_must_sit_inside_raw_root(client, bucket):
-    bad = await _create(client, source="b2", raw_prefix="other-app/raw/")
-    assert bad.status_code == 400
-    ok = await _create(client, name="adopted", source="b2", raw_prefix="litdata/raw/fleet-x-r01")
-    assert ok.status_code == 202 and ok.json()["raw_prefix"] == "litdata/raw/fleet-x-r01/"
+@pytest.mark.parametrize("body", [
+    {"source": "synthetic", "item_count": 500},
+    {"source": "b2", "raw_prefix": "litdata/raw/existing/"},
+])
+async def test_retired_creation_modes_rejected(client, bucket, body):
+    response = await client.post("/datasets", json={"name": "Legacy demo", **body})
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["msg"] == "Input should be 'bridgedata'"
+    assert not bucket.objects
 
 
-async def test_delete_is_prefix_scoped(client, bucket):
-    await _create(client)
+async def test_dataset_create_requires_explicit_bridge_source(client, bucket):
+    response = await client.post("/datasets", json={"name": "Legacy implicit source"})
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "source"]
+    assert response.json()["detail"][0]["msg"] == "Field required"
+    assert not bucket.objects
+
+
+@pytest.mark.parametrize("source", ["synthetic", "b2"])
+async def test_old_records_allow_only_owned_deletion(client, bucket, source):
+    did = "warehouse-fleet-a"
+    record = {
+        "dataset_id": did, "name": did, "description": "", "source": source,
+        "raw_prefix": f"litdata/raw/{did}-r" if source == "synthetic" else "litdata/raw/existing/",
+        "item_count": 2, "robots": 1, "sessions_per_robot": 1, "seed": 7, "labels": [],
+        "created_at": records.now().isoformat(),
+        "versions": [jobs.queued_version(did, 1, "16MB")],
+    }
+    records.write_dataset(record)
     _mark_ready(bucket)
-    bucket.put_bytes("litdata/raw/warehouse-fleet-a-r01/s001/0000000.png", b"p")
-    bucket.put_bytes("litdata/raw/warehouse-fleet-a-rover-r01/s001/0000000.png", b"keep")
-    bucket.put_bytes("other-app/file.txt", b"keep")
-    resp = await client.delete("/datasets/warehouse-fleet-a")
-    assert resp.status_code == 200 and resp.json()["deleted_objects"] >= 3
-    assert sorted(bucket.objects) == ["litdata/raw/warehouse-fleet-a-rover-r01/s001/0000000.png", "other-app/file.txt"]
+    owned = f"litdata/raw/{did}-r01/owned.png"
+    retained = [f"litdata/raw/{did}-r02/keep.png", "litdata/raw/existing/keep.png", "other-app/file.txt"]
+    for key in (owned, *retained):
+        bucket.put_bytes(key, b"fixture")
+    path = f"/datasets/{did}"
+    assert (await client.get(path)).status_code == 200
+    for method, endpoint, body in [
+        ("PATCH", path, {"description": "edit"}),
+        ("POST", path + "/versions", {}),
+        ("GET", path + "/versions/1/chunks", None),
+        ("GET", path + "/raw", None),
+        ("GET", path + "/versions/1/items/0", None),
+        ("POST", "/runs", {"dataset_id": did, "version": 1}),
+    ]:
+        assert (await client.request(method, endpoint, json=body)).status_code == 409
+    resp = await client.delete(path)
+    assert resp.status_code == 200
+    assert sorted(bucket.objects) == sorted(retained + ([owned] if source == "b2" else []))
 
 
 async def test_delete_refused_while_job_runs(client, bucket):
@@ -108,7 +142,7 @@ async def test_stats_totals(client, bucket):
     await _create(client)
     _mark_ready(bucket)
     stats = (await client.get("/datasets/stats")).json()
-    assert stats["datasets"] == 1 and stats["items"] == 500 and stats["chunks"] == 2
+    assert stats["datasets"] == 1 and stats["items"] == 4 and stats["chunks"] == 2
     assert stats["bytes"] > 0
 
 
@@ -147,22 +181,6 @@ def test_bulk_delete_retries_throttling(monkeypatch):
         b2_bulk._with_backoff(denied)
 
 
-async def test_failed_create_marks_v1_failed_too(client, bucket, monkeypatch):
-    """A create job that fails before packing must not leave v1 'queued' forever."""
-    await _create(client)
-    record = records.read_dataset("warehouse-fleet-a")
-
-    def boom(*_a, **_k):
-        raise RuntimeError("generator crashed")
-
-    monkeypatch.setattr(jobs, "generate_synthetic", boom)
-    with pytest.raises(RuntimeError):
-        jobs.create_dataset_job(record, "16MB", 1)
-    data = (await client.get("/datasets/warehouse-fleet-a")).json()
-    assert data["status"]["state"] == "failed"
-    assert [(v["version"], v["status"]) for v in data["versions"]] == [(1, "failed")]
-
-
 async def test_new_version_returns_202_before_its_b2_bookkeeping(client, bucket, monkeypatch):
     """The 'Pack version' dialog waited ~8 s on B2 writes made before the 202.
     The queued row is now written off the request path; a second click while
@@ -196,21 +214,6 @@ async def test_new_version_returns_202_before_its_b2_bookkeeping(client, bucket,
     assert [(v["version"], v["status"]) for v in versions] == [(1, "succeeded"), (2, "queued")]
 
 
-async def test_manifest_write_after_the_upload_has_its_own_stage(client, bucket, monkeypatch):
-    """After "uploading raw files to B2: 6,000 of 6,000 files" the job writes the
-    manifest (one B2 PUT) before packing; the line sat unchanged ~17 s there."""
-    await _create(client)
-    record = records.read_dataset("warehouse-fleet-a")
-    prefix = records.dataset_prefix("warehouse-fleet-a")
-    seen: list[str] = []
-
-    monkeypatch.setattr(jobs, "generate_synthetic", lambda *_a: [{"index": 0, "keys": [], "label": 0, "sha256": ""}])
-    monkeypatch.setattr(records, "write_manifest", lambda *_a: seen.append(records.get_status(prefix).step))
-    monkeypatch.setattr(jobs, "_pack", lambda *_a, **_k: None)
-    jobs.create_dataset_job(record, "16MB", 1)
-    assert seen == ["writing the item manifest to B2 (1 items)"]
-
-
 @pytest.mark.parametrize("failure", [None, "download", "digest", "index"])
 async def test_bridge_import_publishes_only_complete_versions(client, monkeypatch, tmp_path, failure):
     from hashlib import sha256
@@ -231,6 +234,15 @@ async def test_bridge_import_publishes_only_complete_versions(client, monkeypatc
     if failure == "digest":
         bridge.frames[second] = jpeg(201)
     published_types = {}
+    manifest_stages = []
+    write_manifest = records.write_manifest
+
+    def observe_manifest(dataset_id, manifest):
+        status = records.get_status(records.dataset_prefix(dataset_id))
+        manifest_stages.append(status.step)
+        write_manifest(dataset_id, manifest)
+
+    monkeypatch.setattr(records, "write_manifest", observe_manifest)
 
     def put_bytes(key, body, content_type):
         if failure == "index" and key.endswith("/index.json"):
@@ -258,6 +270,7 @@ async def test_bridge_import_publishes_only_complete_versions(client, monkeypatc
 
     assert result["status"]["state"] == result["versions"][0]["status"] == "succeeded"
     assert result["item_count"] == len(bridge.frames) == 5
+    assert manifest_stages == ["writing the item manifest to B2 (5 items)"]
     manifest = records.read_manifest("bridge-sample")
     first_entry = manifest[0]
     assert first_entry == {

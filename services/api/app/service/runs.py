@@ -15,7 +15,7 @@ from app.service.datasets import (
     DatasetConflictError,
     DatasetError,
     DatasetNotFoundError,
-    require_record,
+    require_bridge_record,
 )
 from app.types.datasets import DeleteResult, JobRef
 from app.types.runs import PresignedUrl, RunCreate, RunList, RunReport, RunSummary
@@ -33,7 +33,7 @@ def _ready_version(record: dict, version_no: int) -> dict:
 
 
 def create_run(req: RunCreate) -> RunSummary:
-    record = require_record(req.dataset_id)
+    record = require_bridge_record(req.dataset_id)
     ver = _ready_version(record, req.version)
     run_id = reports.new_run_id()
     report = {
@@ -44,7 +44,10 @@ def create_run(req: RunCreate) -> RunSummary:
         "host": reports.host_label(),
         "device": None,
         "created_at": records.now().isoformat(),
-        "config": req.model_dump(exclude={"dataset_id", "version", "kind"}),
+        "config": req.model_dump(
+            include={"batch_size", "max_steps", "full_epoch"} if req.kind == "train" else
+            {"batch_size", "num_workers", "per_object_concurrency", "benchmark_items"},
+        ),
         "item_count": ver.get("item_count"),
         "chunk_count": ver.get("chunk_count"),
     }
@@ -105,7 +108,7 @@ def _train(report: dict, manifest, prefix: str) -> None:
             report["dataset_id"], report["version"],
             cache_dir=cache_root() / "train" / report["dataset_id"] / f"v{report['version']}",
             workdir=workdir, manifest=manifest,
-            batch_size=cfg["batch_size"], num_workers=cfg["num_workers"],
+            batch_size=cfg["batch_size"],
             max_steps=cfg["max_steps"], full_epoch=cfg["full_epoch"],
             on_step=live, on_stage=live.stage,
         )
@@ -121,6 +124,8 @@ def _train(report: dict, manifest, prefix: str) -> None:
         loss_last=losses[-1][1] if losses else None,
         exactly_once=result["exactly_once"].model_dump(),
         item_count=result["dataset_len"],
+        held_out_accuracy=result["held_out_accuracy"],
+        train_samples=result["train_samples"], held_out_samples=result["held_out_samples"],
     )
     _finishing(prefix, "writing the loss metrics to B2", 0.96)
     reports.write_metrics(report["run_id"], losses)
@@ -171,7 +176,7 @@ class _LiveTrainWriter:
         records.set_status(self.prefix, "running", f"{self.label}: {text}", self.progress, persist=False)
         if device:
             self.report["device"] = device
-            reports.set_live(self.report["run_id"], self.report, [])
+            reports.set_live(self.report["run_id"], self.report)
 
     def __call__(self, snap: dict) -> None:
         losses, step, total = snap["losses"], snap["step"], snap["total"]

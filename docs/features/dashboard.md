@@ -2,6 +2,9 @@
 # Feature: Dashboard
 
 ## Purpose
+
+The Items card counts dataset items. Throughput uses samples per second for
+training and items per second for read comparisons.
 Show at a glance how much sensor data is packed, how fast the last run streamed it, and what the latest read comparison measured.
 
 ## Used By

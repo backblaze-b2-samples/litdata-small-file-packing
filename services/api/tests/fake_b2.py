@@ -2,6 +2,9 @@
 
 import json
 from datetime import UTC, datetime
+from io import BytesIO
+from pathlib import Path
+from types import SimpleNamespace
 
 from app.repo import b2_bulk
 
@@ -55,3 +58,42 @@ class FakeBucket:
         monkeypatch.setattr(b2_bulk, "stored_bytes", lambda prefix: sum(o["Size"] for o in self.list_prefix(prefix)))
         monkeypatch.setattr(b2_bulk, "invalidate_listing", lambda: None)
         return self
+
+
+def install_litdata_bucket(bucket, monkeypatch):
+    """Use the real LitData reader with offline ranged GETs and whole-chunk downloads."""
+    from litdata.streaming import downloader
+
+    from app.config import settings
+
+    requests = []
+
+    def get_object(*, Bucket, Key, Range=None):
+        assert Bucket == settings.b2_bucket_name
+        requests.append(("GET", Key))
+        b2_bulk._on_before_send()
+        body = bucket.objects[Key]
+        if Range is not None:
+            start, end = map(int, Range.removeprefix("bytes=").split("-"))
+            body = body[start : end + 1]
+        return {"Body": BytesIO(body), "ContentLength": len(body)}
+
+    def download_file(bucket_name, key, filename, Config):
+        assert not Config.use_threads
+        requests.append(("HEAD", key))
+        with get_object(Bucket=bucket_name, Key=key)["Body"] as body:
+            Path(filename).write_bytes(body.read())
+
+    monkeypatch.setattr(downloader, "S3Client", lambda **_: SimpleNamespace(
+        client=SimpleNamespace(get_object=get_object, download_file=download_file),
+    ))
+
+    def get_bytes(key, *, max_bytes=None):
+        if key not in bucket.objects:
+            return None
+        with get_object(Bucket=settings.b2_bucket_name, Key=key)["Body"] as body:
+            return body.read() if max_bytes is None else body.read(max_bytes + 1)
+
+    monkeypatch.setattr(b2_bulk, "get_bytes", get_bytes)
+    monkeypatch.setattr(b2_bulk, "_ensure_hook", lambda: None)
+    return requests

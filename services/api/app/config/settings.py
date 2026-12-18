@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 from pydantic import field_validator
@@ -154,4 +155,4 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.api_cors_origins.split(",") if o.strip()]
 
 
-settings = Settings()
+settings = Settings(_env_file=None) if os.environ.get("PYTHON_DOTENV_DISABLED") == "1" else Settings()

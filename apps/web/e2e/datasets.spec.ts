@@ -1,23 +1,47 @@
 import { test, expect } from "@playwright/test";
 
-test.describe("Smoke", () => {
-  test("dashboard renders", async ({ page }) => {
-    await page.goto("/");
-    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
+test.beforeEach(async ({ page }) => {
+  await page.route(/^https?:\/\//, (route) => {
+    const host = new URL(route.request().url()).hostname;
+    return host === "127.0.0.1" || host === "localhost" ? route.continue() : route.abort();
   });
+});
 
-  test("datasets page offers the create dialog with selectors", async ({ page }) => {
-    await page.goto("/datasets");
-    await expect(page.getByRole("heading", { name: "Datasets" })).toBeVisible();
-    await page.getByRole("button", { name: "New dataset" }).click();
-    await expect(page.getByRole("dialog")).toBeVisible();
-    await expect(page.getByText("Guidance: 2,000 items")).toBeVisible();
-  });
+test("imports, inspects, trains and benchmarks BridgeData frames", async ({ page }) => {
+  test.setTimeout(90_000);
+  await page.goto("/datasets");
+  await page.getByRole("button", { name: "New dataset" }).click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText(/default BridgeData V2/)).toBeVisible();
+  await dialog.getByLabel("Name", { exact: true }).fill("Bridge fixture");
+  await dialog.getByRole("button", { name: "Create and pack" }).click();
+  await expect(page.getByRole("heading", { name: "Bridge fixture" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Train on v1" })).toBeVisible({ timeout: 30_000 });
 
-  test("runs and files pages render", async ({ page }) => {
-    await page.goto("/runs");
-    await expect(page.getByRole("heading", { name: "Runs" })).toBeVisible();
-    await page.goto("/files");
-    await expect(page).toHaveURL(/files/);
-  });
+  await page.getByRole("button", { name: "Read item" }).click();
+  await expect(page.getByRole("img", { name: /Camera frame/ })).toBeVisible();
+  await expect(page.getByText("Checksum matches the raw manifest")).toBeVisible();
+  await expect(page.getByRole("link", { name: "CC BY 4.0" })).toBeVisible();
+
+  await page.getByRole("button", { name: "Train on v1" }).click();
+  await page.getByRole("button", { name: "Start run" }).click();
+  await expect(page.getByRole("heading", { name: "Training loss" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Held-out accuracy")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Held-out pairs", { exact: true })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Download checkpoint.pt" })).toBeEnabled();
+
+  await page.getByRole("link", { name: "bridge-fixture", exact: true }).click();
+  await page.getByRole("button", { name: "Benchmark v1" }).click();
+  await page.getByRole("combobox", { name: "DataLoader workers" }).click();
+  await page.getByRole("option", { name: /^0 / }).click();
+  await page.getByRole("button", { name: "Start run" }).click();
+  await expect(page.getByRole("heading", { name: "Packed vs per-object reads" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/96 unique of 96/)).toBeVisible();
+});
+
+test("dashboard, runs and generic file browser still render", async ({ page }) => {
+  for (const [url, name] of [["/", "Dashboard"], ["/runs", "Runs"], ["/files", "Files"]]) {
+    await page.goto(url);
+    await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+  }
 });

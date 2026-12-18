@@ -117,6 +117,9 @@ class RunReport(ResponseModel):
     packed: ReadSide | None = None
     per_object: ReadSide | None = None
     exactly_once: ExactlyOnce | None = None
+    held_out_accuracy: float | None = Field(default=None, ge=0.0, le=1.0)
+    train_samples: int | None = Field(default=None, ge=0, description="Training pair presentations across all steps.")
+    held_out_samples: int | None = Field(default=None, ge=0, description="Pairs evaluated once on held-out episodes.")
     checkpoint_key: str | None = None
     report_key: str
     loss: list[LossPoint]

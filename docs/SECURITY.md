@@ -39,7 +39,7 @@ same prefix. The app discards the provider's diagnostic message and metadata.
 - `repo/b2_bulk.py::delete_prefix` refuses an empty prefix, a prefix outside
   the sample root, and the sample root itself.
 - Deleting a dataset removes exactly `optimized/<id>/`, each of its runs'
-  `reports/<run-id>/`, and for synthetic datasets `raw/<id>-rNN/` for each of
+  `reports/<run-id>/`, its BridgeData prefix `raw/bridgedata/<id>/`, or for legacy synthetic datasets `raw/<id>-rNN/` for each of
   its own robots (trailing slash included, so a dataset named `fleet` never
   deletes `fleet-rover-r01/`). An adopted raw prefix (source `b2`) is never
   deleted.
@@ -53,7 +53,7 @@ same prefix. The app discards the provider's diagnostic message and metadata.
   the API cannot be asked for an unbounded corpus or an arbitrary worker count.
 - Dataset IDs are slugified names matching `^[a-z0-9][a-z0-9-]{0,48}[a-z0-9]$`;
   run IDs are server-generated. Both are checked before any key is built.
-- An adopted `raw_prefix` must sit inside `<root>raw/` and may not contain `..`.
+- BridgeData raw keys are derived from the dataset ID and validated archive-relative JPEG paths.
 - Packing re-hashes every raw item against its manifest line and fails the
   version on a mismatch.
 - Run reports record a hardware description (OS, architecture, CPU count),

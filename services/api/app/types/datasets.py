@@ -9,12 +9,10 @@ API stays stateless.
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from app.types.base import ResponseModel
 from app.types.errors import StorageAccessDeniedDetail
-
-LABELS: tuple[str, ...] = ("clear", "obstacle_left", "obstacle_ahead", "obstacle_right")
 
 JobState = Literal["queued", "running", "succeeded", "failed"]
 
@@ -43,19 +41,13 @@ class JobStatus(ResponseModel):
 
 
 class DatasetCreate(BaseModel):
-    """Create a dataset: Import BridgeData, generate synthetic files, or adopt an existing raw prefix and pack v1."""
+    """Import the default BridgeData V2 subset and pack it into LitData chunks."""
+
+    model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=2, max_length=50)
     description: str = Field(default="", max_length=500)
-    source: Literal["synthetic", "b2", "bridgedata"] = "synthetic"
-    item_count: Literal[500, 2000, 10000, 50000] = 2000
-    robots: Literal[1, 2, 4, 8] = 2
-    sessions_per_robot: Literal[1, 2, 4] = 2
-    seed: int = Field(default=7, ge=0, le=2**31 - 1)
-    raw_prefix: str | None = Field(
-        default=None,
-        description="Existing raw prefix to pack (source=b2 only). Must sit inside the sample root.",
-    )
+    source: Literal["bridgedata"]
     chunk_bytes: Literal["4MB", "16MB", "64MB"] = "16MB"
     optimize_workers: Literal[1, 2, 4] = 2
 
@@ -98,10 +90,6 @@ class Dataset(ResponseModel):
     source: Literal["synthetic", "b2", "bridgedata"]
     raw_prefix: str = Field(description="Key prefix holding this dataset's raw small files.")
     item_count: int
-    robots: int
-    sessions_per_robot: int
-    seed: int
-    labels: list[str]
     created_at: datetime
     versions: list[DatasetVersion]
     status: JobStatus
@@ -152,13 +140,10 @@ class ItemView(ResponseModel):
 
     position: int = Field(description="The requested LitData position (0 to item_count - 1), in packing order.")
     index: int = Field(
-        description="The stored item's own generated index. Chunks store items in packing order, "
+        description="The stored frame's manifest index. Chunks store items in packing order, "
         "so it can differ from the position."
     )
-    label: str | None = None
     frame_png_base64: str
-    lidar_xy: list[tuple[float, float]] = Field(default_factory=list)
-    telemetry: dict[str, float] = Field(default_factory=dict)
     episode: str | None = None
     step: int | None = None
     task: str | None = None

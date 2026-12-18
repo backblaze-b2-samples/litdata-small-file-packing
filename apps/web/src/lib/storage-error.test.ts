@@ -20,7 +20,7 @@ it("renders a 403 storage response with a fixed setup link and a literal prefix"
   );
   let error: unknown;
   try {
-    await createDataset({ name: "Access test" });
+    await createDataset({ name: "Access test", source: "bridgedata" });
   } catch (cause) {
     error = cause;
   } finally {

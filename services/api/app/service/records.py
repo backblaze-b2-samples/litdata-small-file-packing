@@ -16,7 +16,6 @@ import threading
 from datetime import UTC, datetime
 from functools import lru_cache
 
-from app.config import settings
 from app.repo import b2_bulk
 from app.repo.litdata_storage import key_prefix, version_prefix
 from app.types.datasets import JobRef, JobState, JobStatus
@@ -42,11 +41,6 @@ def now() -> datetime:
 
 def raw_root() -> str:
     return key_prefix("raw")
-
-
-def synthetic_raw_prefix(dataset_id: str) -> str:
-    """All robots of a synthetic dataset share `<root>raw/<dataset_id>-r`."""
-    return f"{raw_root()}{dataset_id}-r"
 
 
 def bridge_raw_prefix(dataset_id: str) -> str:
@@ -84,10 +78,6 @@ def optimized_root() -> str:
 def report_prefix(run_id: str) -> str:
     return key_prefix("reports", run_id)
 
-
-def inside_root(prefix: str) -> bool:
-    root = settings.sample_root
-    return prefix.startswith(root) and ".." not in prefix and len(prefix) > len(root)
 
 
 # --- dataset record and manifest -------------------------------------------

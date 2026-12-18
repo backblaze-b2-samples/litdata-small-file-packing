@@ -158,13 +158,6 @@
             "title": "Item Count",
             "type": "integer"
           },
-          "labels": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Labels",
-            "type": "array"
-          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -173,18 +166,6 @@
             "description": "Key prefix holding this dataset's raw small files.",
             "title": "Raw Prefix",
             "type": "string"
-          },
-          "robots": {
-            "title": "Robots",
-            "type": "integer"
-          },
-          "seed": {
-            "title": "Seed",
-            "type": "integer"
-          },
-          "sessions_per_robot": {
-            "title": "Sessions Per Robot",
-            "type": "integer"
           },
           "source": {
             "enum": [
@@ -213,10 +194,6 @@
           "source",
           "raw_prefix",
           "item_count",
-          "robots",
-          "sessions_per_robot",
-          "seed",
-          "labels",
           "created_at",
           "versions",
           "status"
@@ -225,7 +202,8 @@
         "type": "object"
       },
       "DatasetCreate": {
-        "description": "Create a dataset: Import BridgeData, generate synthetic files, or adopt an existing raw prefix and pack v1.",
+        "additionalProperties": false,
+        "description": "Import the default BridgeData V2 subset and pack it into LitData chunks.",
         "properties": {
           "chunk_bytes": {
             "default": "16MB",
@@ -243,17 +221,6 @@
             "title": "Description",
             "type": "string"
           },
-          "item_count": {
-            "default": 2000,
-            "enum": [
-              500,
-              2000,
-              10000,
-              50000
-            ],
-            "title": "Item Count",
-            "type": "integer"
-          },
           "name": {
             "maxLength": 50,
             "minLength": 2,
@@ -270,59 +237,15 @@
             "title": "Optimize Workers",
             "type": "integer"
           },
-          "raw_prefix": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Existing raw prefix to pack (source=b2 only). Must sit inside the sample root.",
-            "title": "Raw Prefix"
-          },
-          "robots": {
-            "default": 2,
-            "enum": [
-              1,
-              2,
-              4,
-              8
-            ],
-            "title": "Robots",
-            "type": "integer"
-          },
-          "seed": {
-            "default": 7,
-            "maximum": 2147483647.0,
-            "minimum": 0.0,
-            "title": "Seed",
-            "type": "integer"
-          },
-          "sessions_per_robot": {
-            "default": 2,
-            "enum": [
-              1,
-              2,
-              4
-            ],
-            "title": "Sessions Per Robot",
-            "type": "integer"
-          },
           "source": {
-            "default": "synthetic",
-            "enum": [
-              "synthetic",
-              "b2",
-              "bridgedata"
-            ],
+            "const": "bridgedata",
             "title": "Source",
             "type": "string"
           }
         },
         "required": [
-          "name"
+          "name",
+          "source"
         ],
         "title": "DatasetCreate",
         "type": "object"
@@ -997,20 +920,9 @@
             "type": "string"
           },
           "index": {
-            "description": "The stored item's own generated index. Chunks store items in packing order, so it can differ from the position.",
+            "description": "The stored frame's manifest index. Chunks store items in packing order, so it can differ from the position.",
             "title": "Index",
             "type": "integer"
-          },
-          "label": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Label"
           },
           "license_url": {
             "anyOf": [
@@ -1022,23 +934,6 @@
               }
             ],
             "title": "License Url"
-          },
-          "lidar_xy": {
-            "items": {
-              "maxItems": 2,
-              "minItems": 2,
-              "prefixItems": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "number"
-                }
-              ],
-              "type": "array"
-            },
-            "title": "Lidar Xy",
-            "type": "array"
           },
           "manifest_sha256": {
             "title": "Manifest Sha256",
@@ -1108,22 +1003,12 @@
               }
             ],
             "title": "Task"
-          },
-          "telemetry": {
-            "additionalProperties": {
-              "type": "number"
-            },
-            "title": "Telemetry",
-            "type": "object"
           }
         },
         "required": [
           "position",
           "index",
-          "label",
           "frame_png_base64",
-          "lidar_xy",
-          "telemetry",
           "episode",
           "step",
           "task",
@@ -1612,6 +1497,32 @@
             ],
             "title": "Gpu Utilization"
           },
+          "held_out_accuracy": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Held Out Accuracy"
+          },
+          "held_out_samples": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Pairs evaluated once on held-out episodes.",
+            "title": "Held Out Samples"
+          },
           "host": {
             "title": "Host",
             "type": "string"
@@ -1739,6 +1650,19 @@
             ],
             "title": "Torch Version"
           },
+          "train_samples": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Training pair presentations across all steps.",
+            "title": "Train Samples"
+          },
           "training_epoch_seconds": {
             "anyOf": [
               {
@@ -1779,6 +1703,9 @@
           "packed",
           "per_object",
           "exactly_once",
+          "held_out_accuracy",
+          "train_samples",
+          "held_out_samples",
           "checkpoint_key",
           "report_key",
           "loss"
@@ -2016,7 +1943,7 @@
     }
   },
   "info": {
-    "description": "Local API for the LitData Small File Packing sample: generate small sensor files, pack them into LitData chunks on Backblaze B2, inspect items, stream batches into training and compare packed reads against one request per file. This contract documents the sample's local API, not a hosted public endpoint.",
+    "description": "Local API for the LitData Small File Packing sample: import BridgeData V2 JPEGs, pack them into LitData chunks on Backblaze B2, inspect items, learn frame order from pixels and compare packed reads against one request per file. This contract documents the sample's local API, not a hosted public endpoint.",
     "title": "LitData Small File Packing API",
     "version": "0.1.0"
   },

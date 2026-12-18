@@ -6,11 +6,11 @@ prints JSON. Results land in the same bucket, so a run started here shows up
 in the web UI and vice versa.
 
     cd services/api
-    .venv/bin/python scripts/litpack.py generate --dataset fleet-a --items 2000
-    .venv/bin/python scripts/litpack.py inspect --dataset fleet-a --version 1 --position 42
-    .venv/bin/python scripts/litpack.py train --dataset fleet-a --version 1 --max-steps 200
-    .venv/bin/python scripts/litpack.py benchmark --dataset fleet-a --version 1 --items 2000
-    .venv/bin/python scripts/litpack.py optimize --dataset fleet-a --chunk-bytes 64MB
+    .venv/bin/python scripts/litpack.py import-bridge --dataset bridge-demo
+    .venv/bin/python scripts/litpack.py inspect --dataset bridge-demo --version 1 --position 42
+    .venv/bin/python scripts/litpack.py train --dataset bridge-demo --version 1 --max-steps 200
+    .venv/bin/python scripts/litpack.py benchmark --dataset bridge-demo --version 1 --items 2000
+    .venv/bin/python scripts/litpack.py optimize --dataset bridge-demo --chunk-bytes 64MB
 """
 
 from __future__ import annotations
@@ -45,14 +45,14 @@ def _fail_if_failed(status) -> int:
     return 0
 
 
-def cmd_generate(a: argparse.Namespace) -> int:
+def cmd_import_bridge(a: argparse.Namespace) -> int:
     from app.service import datasets, jobs
     from app.types.datasets import DatasetCreate
 
     created = datasets.create_dataset(
         DatasetCreate(
-            name=a.dataset, description=a.description, item_count=a.items or 2000, robots=a.robots,
-            sessions_per_robot=a.sessions, seed=a.seed, chunk_bytes=a.chunk_bytes, optimize_workers=a.num_workers or 2,
+            name=a.dataset, description=a.description, source="bridgedata",
+            chunk_bytes=a.chunk_bytes, optimize_workers=a.num_workers or 2,
         )
     )
     jobs.drain()
@@ -79,7 +79,6 @@ def cmd_inspect(a: argparse.Namespace) -> int:
     # Chunks store items in packing order, so the position can hold another item index.
     sys.stderr.write(f"position {item['position']} -> item {item['index']}\n")
     item["frame_png_base64"] = f"<{len(item['frame_png_base64'])} base64 chars>"
-    item["lidar_xy"] = f"<{len(item['lidar_xy'])} points>"
     emit(item)
     return 0 if item["checksum_ok"] else 1
 
@@ -89,15 +88,15 @@ def _run(a: argparse.Namespace, kind: str) -> int:
     from app.service import jobs, records, runs
     from app.types.runs import RunCreate
 
-    body = {"dataset_id": a.dataset, "version": a.version, "kind": kind, "full_epoch": a.full_epoch}
-    for field, value in (
-        ("batch_size", a.batch_size), ("num_workers", a.num_workers), ("max_steps", a.max_steps),
-        ("per_object_concurrency", a.concurrency),
-    ):
+    body = {"dataset_id": a.dataset, "version": a.version, "kind": kind}
+    options = {"batch_size": a.batch_size}
+    if kind == "train":
+        options.update(full_epoch=a.full_epoch, max_steps=a.max_steps)
+    else:
+        options.update(num_workers=a.num_workers, per_object_concurrency=a.concurrency, benchmark_items=a.items)
+    for field, value in options.items():
         if value is not None:
             body[field] = value
-    if a.items is not None:
-        body["benchmark_items"] = str(a.items)
     summary = runs.create_run(RunCreate(**body))
     jobs.drain()
     report = runs.get_run(summary.run_id).model_dump(mode="json")
@@ -179,28 +178,29 @@ def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="litpack", description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--dataset", required=True, help="dataset name (generate) or ID")
-    common.add_argument("--version", type=int, default=1)
-    common.add_argument("--items", type=int, choices=[500, 2000, 10000, 50000], help="generate: item count; benchmark: items to read")
-    common.add_argument("--chunk-bytes", choices=["4MB", "16MB", "64MB"], default="16MB")
-    common.add_argument("--num-workers", type=int, choices=[0, 1, 2, 4], help="optimize workers or DataLoader workers")
-    common.add_argument("--batch-size", type=int, choices=[32, 64, 128])
-    common.add_argument("--max-steps", type=int, choices=[50, 200, 1000])
-    common.add_argument("--concurrency", type=int, choices=[8, 32, 64], help="benchmark: parallel per-object GETs")
-    common.add_argument("--full-epoch", action="store_true", help="train exactly one epoch (exactly-once check)")
-    common.add_argument("--report", action=argparse.BooleanOptionalAction, default=True,
-                        help="keep the run report in B2 (--no-report deletes it after printing)")
-    gen = sub.add_parser("generate", parents=[common], help="generate synthetic raw files and pack v1")
-    gen.add_argument("--description", default="")
-    gen.add_argument("--robots", type=int, choices=[1, 2, 4, 8], default=2)
-    gen.add_argument("--sessions", type=int, choices=[1, 2, 4], default=2)
-    gen.add_argument("--seed", type=int, default=7)
-    sub.add_parser("optimize", parents=[common], help="pack a new version from the raw files in B2")
-    ins = sub.add_parser("inspect", parents=[common], help="read the item at one position through StreamingDataset")
+    common.add_argument("--dataset", required=True, help="dataset name or ID")
+    versioned = argparse.ArgumentParser(add_help=False, parents=[common])
+    versioned.add_argument("--version", type=int, default=1)
+    pack = argparse.ArgumentParser(add_help=False, parents=[common])
+    pack.add_argument("--chunk-bytes", choices=["4MB", "16MB", "64MB"], default="16MB")
+    pack.add_argument("--num-workers", type=int, choices=[1, 2, 4], help="packing workers")
+    run = argparse.ArgumentParser(add_help=False, parents=[versioned])
+    run.add_argument("--batch-size", type=int, choices=[32, 64, 128])
+    run.add_argument("--report", action=argparse.BooleanOptionalAction, default=True,
+                     help="keep the run report in B2 (--no-report deletes it after printing)")
+    importer = sub.add_parser("import-bridge", parents=[pack], help="import the default BridgeData V2 subset and pack v1")
+    importer.add_argument("--description", default="")
+    sub.add_parser("optimize", parents=[pack], help="pack a new version from the original JPEGs in B2")
+    ins = sub.add_parser("inspect", parents=[versioned], help="read the item at one position through StreamingDataset")
     ins.add_argument("--position", "--index", dest="position", type=int, required=True,
                      help="LitData position in packing order (0 to items - 1); the output reports the stored item index too")
-    sub.add_parser("train", parents=[common], help="stream batches into the model (CUDA, MPS or CPU)")
-    sub.add_parser("benchmark", parents=[common], help="packed epoch vs one GET per raw file")
+    train = sub.add_parser("train", parents=[run], help="learn frame order and evaluate on held-out episodes")
+    train.add_argument("--max-steps", type=int, choices=[50, 200, 1000])
+    train.add_argument("--full-epoch", action="store_true", help="train for one complete pass over the training pairs")
+    bench = sub.add_parser("benchmark", parents=[run], help="packed epoch vs one GET per raw JPEG")
+    bench.add_argument("--items", choices=["500", "2000", "all"], help="items to read")
+    bench.add_argument("--num-workers", type=int, choices=[0, 2, 4], help="DataLoader workers")
+    bench.add_argument("--concurrency", type=int, choices=[8, 32, 64], help="parallel per-object GETs")
     probe = sub.add_parser("bridge-probe", help="download whole BridgeData episodes, upload and pack them")
     probe.add_argument("--frames", type=int, required=True, help="maximum number of frames")
     probe.add_argument("--report", type=Path, required=True, help="local JSON report path")
@@ -213,7 +213,7 @@ def main(argv: list[str] | None = None) -> int:
         load_dotenv(API_ROOT.parents[1] / ".env")
     handlers = {
         "bridge-probe": cmd_bridge_probe,
-        "generate": cmd_generate,
+        "import-bridge": cmd_import_bridge,
         "optimize": cmd_optimize,
         "inspect": cmd_inspect,
         "train": lambda ns: _run(ns, "train"),

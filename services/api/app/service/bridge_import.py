@@ -85,10 +85,8 @@ def measure_upload(
     return StageTiming(time.perf_counter() - started, total_bytes, count)
 
 
-def manifest_keys(entry: dict, raw_prefix: str | None = None) -> list[str]:
-    if "raw_key" not in entry:
-        return entry["keys"]
+def manifest_key(entry: dict, raw_prefix: str) -> str:
     path = entry["upstream_path"]
-    if not raw_prefix or not FRAME_PATH.fullmatch(path) or entry["raw_key"] != raw_prefix + path:
+    if not FRAME_PATH.fullmatch(path) or entry["raw_key"] != raw_prefix + path:
         raise ValueError("BridgeData raw manifest contains an invalid frame key")
-    return [entry["raw_key"]]
+    return entry["raw_key"]

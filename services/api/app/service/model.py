@@ -1,9 +1,8 @@
-"""A small fused sensor model (well under 1M parameters) and runtime device selection."""
+"""A small frame-order model and runtime device selection."""
 
 import torch
 from torch import nn
 
-from app.types.datasets import LABELS
 from app.types.runs import DeviceInfo
 
 
@@ -22,38 +21,28 @@ def detected_device() -> DeviceInfo:
     return DeviceInfo(device=pick_device().type)
 
 
-class FusedSensorNet(nn.Module):
-    """Tiny CNN (frame) + PointNet-style shared MLP and max-pool (lidar) + MLP (telemetry)."""
+class FrameOrderNet(nn.Module):
+    """Score two images with the same encoder and predict whether the left frame came first."""
 
-    def __init__(self, telemetry_dim: int = 11, num_classes: int = len(LABELS)):
+    def __init__(self):
         super().__init__()
-        self.frame = nn.Sequential(
+        self.encoder = nn.Sequential(
             nn.Conv2d(3, 16, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
-            nn.Conv2d(16, 32, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
-            nn.Conv2d(32, 32, 3, padding=1), nn.ReLU(), nn.AdaptiveAvgPool2d(1),
-            nn.Flatten(),
+            nn.Conv2d(16, 24, 3, padding=1), nn.ReLU(), nn.AdaptiveAvgPool2d(4),
+            nn.Flatten(), nn.Linear(24 * 4 * 4, 32), nn.ReLU(),
         )
-        self.lidar = nn.Sequential(nn.Linear(4, 32), nn.ReLU(), nn.Linear(32, 64), nn.ReLU())
-        self.telemetry = nn.Sequential(nn.Linear(telemetry_dim, 32), nn.ReLU())
-        self.head = nn.Sequential(nn.Linear(32 + 64 + 32, 64), nn.ReLU(), nn.Linear(64, num_classes))
+        self.head = nn.Linear(32, 1, bias=False)
 
-    def forward(self, frame: torch.Tensor, lidar: torch.Tensor, telemetry: torch.Tensor) -> torch.Tensor:
-        f = self.frame(frame.permute(0, 3, 1, 2).float() / 255.0)
-        pts = self.lidar(lidar.float() / 10.0).max(dim=1).values
-        t = self.telemetry(telemetry.float())
-        return self.head(torch.cat([f, pts, t], dim=1))
-
-
-def parameter_count(model: nn.Module) -> int:
-    return sum(p.numel() for p in model.parameters())
+    def forward(self, left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
+        return self.head(self.encoder(right) - self.encoder(left)).squeeze(-1)
 
 
 def save_checkpoint(model: nn.Module, path: str, config: dict) -> None:
     torch.save({"state_dict": model.state_dict(), "config": config}, path)
 
 
-def load_checkpoint(path: str) -> tuple[FusedSensorNet, dict]:
+def load_checkpoint(path: str) -> tuple[FrameOrderNet, dict]:
     payload = torch.load(path, map_location="cpu", weights_only=True)
-    model = FusedSensorNet()
+    model = FrameOrderNet()
     model.load_state_dict(payload["state_dict"])
     return model, payload["config"]

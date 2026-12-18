@@ -86,7 +86,7 @@ export function EditDatasetForm({ dataset }: { dataset: Dataset }) {
 export function DatasetDangerZone({ dataset }: { dataset: Dataset }) {
   const router = useRouter();
   const remove = useDeleteDataset();
-  const adopted = dataset.source !== "synthetic";
+  const ownsRaw = dataset.source !== "b2";
   const onConfirm = () =>
     remove.mutate(dataset.dataset_id, {
       onSuccess: (r) => {
@@ -107,8 +107,7 @@ export function DatasetDangerZone({ dataset }: { dataset: Dataset }) {
           <AlertTitle>Deletes from your bucket</AlertTitle>
           <AlertDescription>
             Removes <code>optimized/{dataset.dataset_id}/</code>, every run report of this dataset
-            {adopted ? "" : `, and the raw files under raw/${dataset.dataset_id}-r01/ and its sibling robots`}.
-            {adopted ? " The adopted raw prefix is left untouched." : ""} There is no undo.
+            {ownsRaw ? ", and the raw files owned by this dataset" : ""}. There is no undo.
           </AlertDescription>
         </Alert>
         <AlertDialog>

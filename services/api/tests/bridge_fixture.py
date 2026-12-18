@@ -23,13 +23,16 @@ def listing(*children):
 
 
 class BridgeFixture:
-    def __init__(self, manifest_path, *, sizes=(3, 2)):
+    def __init__(self, manifest_path, *, sizes=(3, 2), brightness_step=1):
         self.manifest_path = manifest_path
         self.requests = []
         self.statuses = {}
+        extra = tuple(f"{DATE}/raw/traj_group2/traj{n}" for n in range(11, 11 + len(sizes) - 2))
+        episodes = (EPISODE, OTHER_EPISODE, *extra)
+        offsets = (0, 100) if brightness_step == 1 else tuple(5 * i for i in range(len(sizes)))
         self.frames = {
-            f"{episode}/images0/im_{step}.jpg": jpeg(step + offset)
-            for episode, count, offset in zip((EPISODE, OTHER_EPISODE), sizes, (0, 100), strict=True)
+            f"{episode}/images0/im_{step}.jpg": jpeg(step * brightness_step + offset)
+            for episode, count, offset in zip(episodes, sizes, offsets, strict=True)
             for step in range(count)
         }
         self.pages = {
@@ -39,9 +42,9 @@ class BridgeFixture:
             f"{TASK}/25/": listing("2023-02-13_14-51-28/"),
             f"{DATE}/": listing("raw/"),
             f"{DATE}/raw/": listing("traj_group2/"),
-            f"{DATE}/raw/traj_group2/": listing("traj10/", "traj2/"),
+            f"{DATE}/raw/traj_group2/": listing(*(path.rsplit("/", 1)[1] + "/" for path in reversed(episodes))),
         }
-        for episode in (EPISODE, OTHER_EPISODE):
+        for episode in episodes:
             self.pages[f"{episode}/"] = listing("images0/", "lang.txt", "obs_dict.pkl", "policy_out.pkl", "images1/")
             self.pages[f"{episode}/images0/"] = listing(
                 *(path.rsplit("/", 1)[1] for path in reversed(self.frames) if path.startswith(episode + "/")),

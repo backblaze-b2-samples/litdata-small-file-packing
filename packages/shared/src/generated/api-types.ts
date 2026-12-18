@@ -54,37 +54,21 @@ export interface Dataset {
   dataset_id: string;
   description: string;
   item_count: number;
-  labels: string[];
   name: string;
   /** Key prefix holding this dataset's raw small files. */
   raw_prefix: string;
-  robots: number;
-  seed: number;
-  sessions_per_robot: number;
   source: string;
   status: JobStatus;
   versions: DatasetVersion[];
 }
 
-/**
- * Create a dataset: Import BridgeData, generate synthetic files, or adopt
- * an existing raw prefix and pack v1.
- */
+/** Import the default BridgeData V2 subset and pack it into LitData chunks. */
 export interface DatasetCreate {
   chunk_bytes?: string;
   description?: string;
-  item_count?: number;
   name: string;
   optimize_workers?: number;
-  /**
-   * Existing raw prefix to pack (source=b2 only). Must sit inside the
-   * sample root.
-   */
-  raw_prefix?: string | null;
-  robots?: number;
-  seed?: number;
-  sessions_per_robot?: number;
-  source?: string;
+  source: string;
 }
 
 export interface DatasetList {
@@ -258,13 +242,11 @@ export interface ItemView {
   episode: string | null;
   frame_png_base64: string;
   /**
-   * The stored item's own generated index. Chunks store items in packing
+   * The stored frame's manifest index. Chunks store items in packing
    * order, so it can differ from the position.
    */
   index: number;
-  label: string | null;
   license_url: string | null;
-  lidar_xy: unknown[][];
   manifest_sha256: string;
   packed_uri: string | null;
   /**
@@ -278,7 +260,6 @@ export interface ItemView {
   source_url: string | null;
   step: number | null;
   task: string | null;
-  telemetry: Record<string, number>;
 }
 
 /**
@@ -375,6 +356,9 @@ export interface RunReport {
   epoch_read_seconds: number | null;
   exactly_once: ExactlyOnce | null;
   gpu_utilization: number | null;
+  held_out_accuracy: number | null;
+  /** Pairs evaluated once on held-out episodes. */
+  held_out_samples: number | null;
   host: string;
   item_count: number | null;
   items_per_second: number | null;
@@ -390,6 +374,8 @@ export interface RunReport {
   status: JobStatus;
   steps: number | null;
   torch_version: string | null;
+  /** Training pair presentations across all steps. */
+  train_samples: number | null;
   training_epoch_seconds: number | null;
   version: number;
 }

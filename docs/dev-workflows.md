@@ -24,7 +24,7 @@ and the release process. Two companion docs carry the reference material:
 - Frontend half only: `pnpm verify:web`
 - Full local suite: `pnpm verify:full`
 - Quick (backend): `pnpm test:api`
-- Live B2 tests (opt-in, real bucket): `RUN_LIVE_B2_TESTS=1 pnpm test:live:b2` (`LIVE_ITEMS=2000` for a shorter run)
+- Live B2 tests (opt-in, real bucket): `RUN_LIVE_B2_TESTS=1 pnpm test:live:b2`
 - Sample CLI on any host: `cd services/api && .venv/bin/python scripts/litpack.py --help`
 - Frontend unit: `pnpm test:web` (vitest, excludes e2e)
 - Structure: `pnpm check:structure`

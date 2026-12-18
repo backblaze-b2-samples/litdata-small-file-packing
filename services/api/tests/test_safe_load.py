@@ -6,11 +6,9 @@ import pickle
 import numpy as np
 import pytest
 import torch
-from PIL import Image
 
 from app.service import benchmark, streaming, training
 from app.service.model import load_checkpoint
-from app.service.sensors import decode_files
 
 _sentinel_calls: list[bool] = []
 
@@ -40,15 +38,13 @@ def test_checkpoint_rejects_pickled_payload(tmp_path, sentinel):
     assert not sentinel
 
 
-def test_sensor_decoder_rejects_pickled_numpy_object_array(tmp_path, sentinel):
-    """Exercise the existing sensor decoder's NumPy load boundary."""
+def test_safe_numpy_load_rejects_pickled_object_array(tmp_path, sentinel):
+    """Retain the safe NumPy load regression for object arrays."""
     path = tmp_path / "objects.npy"
     np.save(path, np.array([_SentinelPayload()], dtype=object), allow_pickle=True)
-    frame_path = tmp_path / "frame.png"
-    Image.new("RGB", (1, 1)).save(frame_path)
 
     with pytest.raises(ValueError, match="Object arrays cannot be loaded when allow_pickle=False"):
-        decode_files(frame_path.read_bytes(), path.read_bytes(), b"{}")
+        np.load(path, allow_pickle=False)
 
     assert not sentinel
 

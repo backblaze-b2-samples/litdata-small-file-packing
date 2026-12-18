@@ -17,7 +17,7 @@ const filled: DatasetCreateValues = { ...DEFAULT_DATASET_FORM, name: "Warehouse 
 describe("datasetCreateSchema", () => {
   it("pre-selects the guidance values, so only the name is left to fill", () => {
     expect(DEFAULT_DATASET_FORM).toMatchObject({
-      name: "", item_count: "2000", robots: "2", sessions_per_robot: "2", seed: "7", chunk_bytes: "16MB", optimize_workers: "2",
+      name: "", description: "", chunk_bytes: "16MB", optimize_workers: "2",
     });
     const result = datasetCreateSchema.safeParse(DEFAULT_DATASET_FORM);
     expect(result.success).toBe(false);
@@ -31,14 +31,9 @@ describe("datasetCreateSchema", () => {
 
   it("converts a filled form to the API body", () => {
     expect(datasetCreateSchema.safeParse(filled).success).toBe(true);
-    expect(toDatasetCreate(filled)).toMatchObject({ item_count: 2000, robots: 2, seed: 7, raw_prefix: null });
-  });
-
-  it("requires a raw prefix only for the b2 source", () => {
-    expect(datasetCreateSchema.safeParse({ ...filled, source: "b2" }).success).toBe(false);
-    expect(
-      datasetCreateSchema.safeParse({ ...filled, source: "b2", raw_prefix: "litdata/raw/fleet-r01/" }).success
-    ).toBe(true);
+    expect(toDatasetCreate(filled)).toEqual({
+      name: filled.name, description: "", source: "bridgedata", chunk_bytes: "16MB", optimize_workers: 2,
+    });
   });
 });
 
@@ -58,7 +53,7 @@ describe("default form values", () => {
   it("the run form prefers Settings defaults, including 0 workers", () => {
     const v = defaultRunForm({ batch_size: 128, num_workers: 0, max_steps: 1000, per_object_concurrency: 8, benchmark_items: "all" });
     expect(v).toMatchObject({ batch_size: "128", num_workers: "0", max_steps: "1000", per_object_concurrency: "8", benchmark_items: "all" });
-    expect(toRunCreate("fleet", 1, v)).toMatchObject({ batch_size: 128, num_workers: 0, max_steps: 1000 });
+    expect(toRunCreate("fleet", 1, v)).toMatchObject({ batch_size: 128, max_steps: 1000 });
   });
 });
 
@@ -102,7 +97,7 @@ describe("runCreateSchema", () => {
     const steps = { ...base, kind: "train" as const, max_steps: "200" };
     expect(issuePaths(steps)).toEqual([]);
     expect(toRunCreate("fleet", 1, steps)).toEqual({
-      dataset_id: "fleet", version: 1, kind: "train", batch_size: 64, num_workers: 0, full_epoch: false, max_steps: 200,
+      dataset_id: "fleet", version: 1, kind: "train", batch_size: 64, full_epoch: false, max_steps: 200,
     });
     const epoch = { ...base, kind: "train" as const, full_epoch: true };
     expect(issuePaths(epoch)).toEqual([]);
