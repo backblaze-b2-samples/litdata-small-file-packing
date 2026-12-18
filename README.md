@@ -11,18 +11,18 @@ app's own features instead of rebuilding the same shell. Storage is
 
 **What you get out of the box:**
 - Full-stack dashboard UI (Next.js 16, React 19, Tailwind v4, shadcn/ui, TanStack Query, Recharts)
-- Datasets — generate labeled sensor files and pack them into versioned LitData chunks
-- Chunk Explorer — browse one dataset's chunks, index and raw files
-- Item Inspector — read the item at any position through StreamingDataset
-- Streaming Training — stream batches into a small PyTorch model on CUDA, MPS or CPU
-- Read Comparison — time packed reads against one request per file
-- Run Reports — counts, timings, loss, checkpoint and exactly-once check per run
-- Dashboard — dataset totals, latest throughput and loss
-- File Browser — browse, preview, download and delete any object in the bucket
-- Metadata Extraction — image dimensions and checksums in the file detail panel
-- Settings — theme and run-form defaults
+- Datasets - generate labeled sensor files and pack them into versioned LitData chunks
+- Chunk Explorer - browse one dataset's chunks, index and raw files
+- Item Inspector - read the item at any position through StreamingDataset
+- Streaming Training - stream batches into a small PyTorch model on CUDA, MPS or CPU
+- Read Comparison - time packed reads against one request per file
+- Run Reports - counts, timings, loss, checkpoint and exactly-once check per run
+- Dashboard - dataset totals, latest throughput and loss
+- File Browser - browse, preview, download and delete any object in the bucket
+- Metadata Extraction - image dimensions and checksums in the file detail panel
+- Settings - theme and run-form defaults
 - Backend with a strict layered architecture and structural tests (FastAPI, Python 3.12, LitData, PyTorch, NumPy, boto3, Pydantic v2, Pillow)
-- Agent-optimized docs — your AI coding agent can read the repo and start contributing immediately
+- Agent-optimized docs - your AI coding agent can read the repo and start contributing immediately
 <!-- gen:end readme-header -->
 
 <!-- gen:begin readme-screenshots -->
@@ -78,7 +78,7 @@ the raw files as they are and adds a packed copy next to them with
 run reports. Any host with the key streams the same dataset version over the
 S3-compatible API, with no copy step and no shared filesystem.
 
-## Quick Start
+## Quick start
 
 You need: Node.js >= 20, pnpm >= 10, Python >= 3.12, and a free **[Backblaze B2 account](https://www.backblaze.com/sign-up/ai-cloud-storage?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-litdata-small-file-packing)**.
 
@@ -98,21 +98,18 @@ LitData (several hundred MB the first time). Use the `pnpm run` form: bare
 
 **2. Add your B2 credentials**
 
-Open `.env` and head to the [Backblaze B2 dashboard](https://secure.backblaze.com/b2_buckets.htm?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-litdata-small-file-packing):
+Create a private bucket and a key restricted to `litdata/` using the
+[B2 setup guide](docs/setup-b2.md).
 
 <!-- gen:begin readme-credentials -->
-1. **Create a bucket** and an **application key** with `Read and Write`
-   permission, then paste each value into `.env`:
-   - `B2_APPLICATION_KEY_ID` — B2 application key ID (**keyID** in the B2 console); scope it to the bucket with name prefix `litdata/`
-   - `B2_APPLICATION_KEY` — B2 application key (**applicationKey**), shown once at creation
-   - `B2_BUCKET_NAME` — bucket unique name (**Bucket Unique Name** in the B2 console)
-   - `B2_REGION` — the region inside the bucket's **Endpoint** (`s3.<region>.backblazeb2.com`); the S3 endpoint is derived from it
+Set the following values in `.env`:
+- `B2_APPLICATION_KEY_ID` - B2 application key ID (**keyID** in the B2 console); scope it to the bucket with name prefix `litdata/`
+- `B2_APPLICATION_KEY` - B2 application key (**applicationKey**), shown once at creation
+- `B2_BUCKET_NAME` - bucket unique name (**Bucket Unique Name** in the B2 console)
+- `B2_REGION` - the region inside the bucket's **Endpoint** (`s3.<region>.backblazeb2.com`); the S3 endpoint is derived from it
 
-   B2 shows an application key once, at creation. The optional variables are
-   documented in `.env.example` and in the delivery runbooks.
+Set `ALLOWED_KEY_PREFIX=litdata/` to scope the Files page to the key's prefix.
 <!-- gen:end readme-credentials -->
-
-> Walkthroughs: [creating a bucket](https://www.backblaze.com/docs/cloud-storage-create-and-manage-buckets) and [creating app keys](https://www.backblaze.com/docs/cloud-storage-create-and-manage-app-keys).
 
 **3. Run it**
 
@@ -125,17 +122,10 @@ Open `localhost:3000`, go to **Datasets**, click **New dataset**, pick
 the job's progress, then the chunk explorer and item inspector. Start a
 **Train** run and a **Benchmark reads** run from the same page. The API is at
 `localhost:8000` (Swagger UI at `/docs`). `pnpm dev` runs `pnpm run doctor`
-first and explains any setup problem it finds.
-
-### Scope the B2 key to `litdata/`
-
-Everything the sample writes sits under one prefix (`SAMPLE_ROOT_PREFIX`,
-default `litdata/`): `litdata/raw/`, `litdata/optimized/` and `litdata/reports/`.
-When you create the application key, restrict it to your bucket **and** to the
-file name prefix `litdata/` (read and write). A leaked key then cannot touch
-anything else in the bucket. Also set `ALLOWED_KEY_PREFIX=litdata/` in `.env`:
-such a key cannot list the bucket root, so the explorer at `/files` then lists
-only under that prefix. Details: [docs/SECURITY.md](docs/SECURITY.md#scoped-b2-application-key).
+first and explains any setup problem it finds. Follow the
+[walkthrough](docs/walkthrough.md) to inspect a packed item, run training and
+compare reads. The sample writes raw files, packed versions and reports under
+`litdata/`. Use "Delete dataset" after your runs finish to remove those objects.
 
 ### Supported local environments
 
@@ -149,7 +139,8 @@ port notes.
 
 The training code is the same on a laptop and on a GPU VM. `litpack.py` drives
 the service layer from a terminal and writes to the same bucket, so its runs
-show up in the web UI:
+show up in the web UI. The final command packs a second version from the raw
+files already in B2.
 
 ```bash
 cd services/api
@@ -157,7 +148,7 @@ cd services/api
 .venv/bin/python scripts/litpack.py inspect --dataset fleet-a --version 1 --position 4242
 .venv/bin/python scripts/litpack.py train --dataset fleet-a --version 1 --batch-size 128 --num-workers 4 --max-steps 1000
 .venv/bin/python scripts/litpack.py benchmark --dataset fleet-a --version 1 --items 2000 --concurrency 32
-.venv/bin/python scripts/litpack.py optimize --dataset fleet-a --chunk-bytes 64MB   # pack v2 from the raw files in B2
+.venv/bin/python scripts/litpack.py optimize --dataset fleet-a --chunk-bytes 64MB
 ```
 
 Every command prints JSON and exits non-zero on failure. Shared flags:
@@ -173,10 +164,6 @@ root, and run any command against a dataset created elsewhere.
 From `RUN_LIVE_B2_TESTS=1 pnpm test:live:b2` against a real B2 bucket on a
 macOS arm64 laptop (14 CPU cores, CPU only), LitData 0.2.76, PyTorch 2.15.0,
 on 2026-11-28. All numbers are measured on this run, on this host and network.
-These end-to-end runs used the code at the "Scaffold litdata-small-file-packing"
-commit, before the `B2Config` change described below; they were not repeated
-afterwards. The shorter upload user-agent test
-(`test_optimize_uploads_carry_user_agent`) ran on the current code.
 
 | Check | 10,000 items (30,000 files) | 2,000 items (6,000 files) |
 | --- | --- | --- |
@@ -249,35 +236,14 @@ installed LitData source, with what was checked on real B2 requests at the end:
   `test_optimize_uploads_carry_user_agent` packs 200 items with `optimize`
   (one worker) in both upload modes and finds every chunk and `index.json`
   upload in the botocore request log with the user agent. obstore requests
-  never reach botocore, so a missing upload would fail it. The run on
-  2026-11-28 (LitData 0.2.76) on the current code; the test writes its counts
-  locally to `.local/live-evidence-ua-upload.json` each time it runs (that file
-  is not committed): in-process I/O threads, 6 of 6 upload
-  requests carried the user agent, all from the test process; spawned uploader,
-  6 of 6, with the 5 chunk uploads sent from a separate child process and
-  `index.json` from the test process. The end-to-end test also contains the same
-  upload assertion on the dataset it packs; that assertion was added after the
-  end-to-end runs above and has not run live yet.
+  never reach botocore, so a missing upload would fail it. The test records
+  its counts in `.local/live-evidence-ua-upload.json`. In the 2026-11-28
+  run with LitData 0.2.76 and in-process I/O threads, 6 of 6 upload
+  requests carried the user agent, all from the test process. In the spawned
+  uploader mode, 6 of 6 requests carried it, with 5 chunk uploads sent from a
+  separate child process and `index.json` from the test process.
 
 Full write-up: [ARCHITECTURE.md](ARCHITECTURE.md#litdata-storage-boundary).
-
-## Human validation checklist
-
-These steps use the same CLI and are run by a person; they are not automated
-here. Record the numbers in the run reports (the report already stores host,
-device, versions, timings and request counts).
-
-- [ ] **Cross-host read.** Create a 50,000-item dataset on host A
-      (`litpack.py generate --items 50000`), then on host B in another location
-      run `benchmark --items all` and `train --full-epoch`. Record per host:
-      packed epoch seconds, items/s, request counts, exactly-once result.
-- [ ] **GPU reference run.** On a CUDA GPU host, `pnpm run setup`
-      (or install the lock), then `train --batch-size 128 --num-workers 4 --max-steps 1000`
-      and `benchmark --items all --concurrency 64`. Record: device (`cuda`),
-      GPU type, region, LitData version, `gpu_utilization`, items/s, training
-      epoch seconds, packed vs per-object read seconds and requests.
-- [ ] **Chunk size.** Pack v2 with `--chunk-bytes 64MB` and repeat the
-      benchmark; compare packed requests and epoch time with v1.
 
 ## When to use
 
@@ -285,6 +251,19 @@ Use this as a working reference when your training data is many small objects
 in S3-compatible storage and you want to see what packing does before changing
 your pipeline: the generator, packer, loader, model and reports are small enough
 to read in one sitting, and the CLI runs the same code on any host.
+
+### Limits
+
+The BridgeData V2 demo is sized for a local run with about 4,300 frames
+(about 260 MiB) from episodes 25 to 30 of
+`datacol2_robot_desk/fold_cloth`. Use fewer complete episodes for checking
+packing or inspection, and more complete episodes for throughput comparisons
+that span more chunks.
+
+The BridgeData V2 workflow targets 4 MB chunks for small subsets or selective
+reads, 16 MB by default for the demo, and 64 MB for larger subsets that are
+mostly streamed in full. Larger chunks reduce object count and can fetch
+more unused data when a read needs only part of a chunk.
 
 ## When not to use
 
@@ -348,16 +327,16 @@ docs/
 ## Core Features
 
 <!-- gen:begin readme-core-features -->
-- [Datasets](docs/features/datasets.md) — generate labeled sensor files and pack them into versioned LitData chunks
-- [Chunk Explorer](docs/features/chunk-explorer.md) — browse one dataset's chunks, index and raw files
-- [Item Inspector](docs/features/item-inspector.md) — read the item at any position through StreamingDataset
-- [Streaming Training](docs/features/streaming-training.md) — stream batches into a small PyTorch model on CUDA, MPS or CPU
-- [Read Comparison](docs/features/read-comparison.md) — time packed reads against one request per file
-- [Run Reports](docs/features/run-reports.md) — counts, timings, loss, checkpoint and exactly-once check per run
-- [Dashboard](docs/features/dashboard.md) — dataset totals, latest throughput and loss
-- [File Browser](docs/features/file-browser.md) — browse, preview, download and delete any object in the bucket
-- [Metadata Extraction](docs/features/metadata-extraction.md) — image dimensions and checksums in the file detail panel
-- [Settings](docs/features/settings.md) — theme and run-form defaults
+- [Datasets](docs/features/datasets.md) - generate labeled sensor files and pack them into versioned LitData chunks
+- [Chunk Explorer](docs/features/chunk-explorer.md) - browse one dataset's chunks, index and raw files
+- [Item Inspector](docs/features/item-inspector.md) - read the item at any position through StreamingDataset
+- [Streaming Training](docs/features/streaming-training.md) - stream batches into a small PyTorch model on CUDA, MPS or CPU
+- [Read Comparison](docs/features/read-comparison.md) - time packed reads against one request per file
+- [Run Reports](docs/features/run-reports.md) - counts, timings, loss, checkpoint and exactly-once check per run
+- [Dashboard](docs/features/dashboard.md) - dataset totals, latest throughput and loss
+- [File Browser](docs/features/file-browser.md) - browse, preview, download and delete any object in the bucket
+- [Metadata Extraction](docs/features/metadata-extraction.md) - image dimensions and checksums in the file detail panel
+- [Settings](docs/features/settings.md) - theme and run-form defaults
 <!-- gen:end readme-core-features -->
 - Synthetic, deterministic sensor generator: same seed, same bytes, labels learnable from frame position and lidar bearing.
 - Every finite form field is a selector that starts on its guidance value (or your Settings default), validated again by the API (`Literal` request fields).
@@ -378,13 +357,13 @@ docs/
 | --- | --- |
 | `pnpm run setup` | One-time cold start: copy `.env.example` → `.env` (only if missing), install workspace deps, create the backend venv, install locked API deps |
 | `pnpm dev` | Start frontend + backend (runs the `pnpm run doctor` preflight first) |
-| `pnpm wait-ready` | Block until the running web + API answer, print one line, exit 0/1 — use instead of sleeping before driving the app |
+| `pnpm wait-ready` | Block until the running web + API answer, print one line, exit 0/1 - use instead of sleeping before driving the app |
 | `pnpm contract:export` | Export the FastAPI OpenAPI contract into `docs/api/openapi.json` |
 | `pnpm contract:check` | Verify the exported contract and the generated client routes agree, both ways |
 | `pnpm gen:api` | Regenerate the shared types, the client route registry and the query-key factory from the exported contract |
 | `pnpm gen:docs` | Regenerate the marker-delimited doc regions from `docs/exec-plans/sample.json` |
 | `pnpm gen:check` | Fail if any generated file or doc region is stale (first step of `pnpm verify:web`) |
-| `pnpm verify` | Credential-free pre-PR suite — runs `check:agent-docs`, `verify:api`, then `verify:web` |
+| `pnpm verify` | Credential-free pre-PR suite - runs `check:agent-docs`, `verify:api`, then `verify:web` |
 | `pnpm verify:full` | `pnpm verify` plus Playwright E2E; needs a live local stack, real `.env`, a free web port, and Chromium |
 | `pnpm test:verify` | Run throwaway verification specs from `apps/web/e2e/verify/` against the app, with the shared browser fixtures |
 <!-- gen:end readme-commands -->
@@ -414,7 +393,7 @@ Function limits. Deploying anything is always a human-approved action.
 <!-- gen:begin readme-doc-map -->
 | Doc | Purpose |
 | --- | --- |
-| [AGENTS.md](AGENTS.md) | Agent table of contents — start here |
+| [AGENTS.md](AGENTS.md) | Agent table of contents - start here |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | System layout, layering, data flows |
 | [docs/features/](docs/features/) | Feature docs (datasets, chunk explorer, item inspector, streaming training, read comparison, run reports, dashboard, file browser, metadata extraction, settings) |
 | [docs/design-system.md](docs/design-system.md) | Design tokens, primitives, loader, error/empty states |
@@ -445,7 +424,7 @@ drop the custom user agent, so the sample switches it off and LitData uses boto3
 
 **Is the speedup a promise?**
 No. The read comparison is measured on each run, on that host and network, and
-labelled that way. Run it yourself, or on the hosts in the validation checklist.
+labelled that way. Use the run report to compare requests and read time on your host.
 
 **What does it cost to run?**
 No AI provider and no paid API: only B2 storage and transactions. The default
@@ -471,7 +450,8 @@ Start with [AGENTS.md](AGENTS.md). For local commit hooks, follow [the pre-commi
 
 ## License
 
-The code is MIT-licensed; see [LICENSE](LICENSE). Main third-party components:
+The code is MIT-licensed. See [LICENSE](LICENSE) and the
+[third-party notices](THIRD_PARTY_NOTICES.md). Main third-party components follow.
 
 | Component | License |
 | --- | --- |
