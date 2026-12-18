@@ -6,18 +6,18 @@ fastapi>=0.115.0
 uvicorn[standard]>=0.34.0
 python-multipart>=0.0.18
 python-dotenv>=1.0.0
-pydantic>=2.10.0
+pydantic>=2.14.4
 pydantic-settings>=2.7.0
 boto3>=1.35.0
 Pillow>=13.0.0
-pypdf>=6.0.0
+pypdf>=7.2.0
 # LitData packing/streaming and the small training model (CPU, MPS or CUDA wheels).
 litdata>=0.2.76
 torch>=2.4
-numpy>=1.26
+numpy>=2.5.5
 
 # Dev / quality
-ruff>=0.8.0
+ruff>=0.17.6
 pytest>=8.0.0
 pytest-asyncio>=0.24.0
-httpx>=0.27.0
+httpx>=0.29.0
