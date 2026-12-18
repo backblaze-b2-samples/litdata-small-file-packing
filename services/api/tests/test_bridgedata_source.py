@@ -1,3 +1,6 @@
+import random
+from types import SimpleNamespace
+
 import httpx
 import pytest
 
@@ -52,27 +55,119 @@ def test_rejects_unsafe_responses(tmp_path, case):
         source.download(selected.episodes[0].frames[0])
 
 
-@pytest.mark.parametrize("statuses, success, delays", [([429, 503], True, [0.25, 0.5]), ([503] * 4, False, [0.25, 0.5, 1.0])])
-def test_retry_policy(tmp_path, monkeypatch, statuses, success, delays):
+@pytest.fixture
+def retry_source(tmp_path, monkeypatch):
     from app.repo import bridgedata
+    from app.types.bridgedata import BridgeFrame
 
     fixture = BridgeFixture(tmp_path / "digest")
-    path = next(iter(fixture.frames))
-    fixture.statuses[path] = statuses.copy()
+    frame = BridgeFrame(next(iter(fixture.frames)), 0)
+    now = 0.0
     sleeps = []
+    calls = []
+
     async def sleep(delay):
+        nonlocal now
         sleeps.append(delay)
+        now += delay
 
     monkeypatch.setattr(bridgedata.asyncio, "sleep", sleep)
-    with bridgedata.BridgeDataSource(transport=fixture.transport, manifest_path=fixture.manifest_path) as source:
-        frame = source.select().episodes[0].frames[0]
-        if success:
-            assert source.download(frame) == fixture.frames[path]
-        else:
-            with pytest.raises(bridgedata.BridgeDataError, match=r"^BridgeData"):
-                source.download(frame)
-    assert sleeps == delays
-    assert fixture.statuses[path] == []
+    monkeypatch.setattr(bridgedata, "time", SimpleNamespace(monotonic=lambda: now))
+
+    def make_source(responses, **options):
+        steps = iter(responses)
+
+        def respond(request):
+            calls.append(request)
+            step = next(steps)
+            if isinstance(step, Exception):
+                raise step
+            if step == 200:
+                return fixture.respond(request)
+            status, headers = step
+            return httpx.Response(status, headers=headers, content=b"private upstream text")
+
+        return bridgedata.BridgeDataSource(
+            transport=httpx.MockTransport(respond), manifest_path=fixture.manifest_path, **options,
+        )
+
+    return make_source, frame, fixture.frames[frame.path], sleeps, calls
+
+
+def test_retry_after_seconds_are_honored_and_capped(retry_source):
+    make_source, frame, jpeg, sleeps, calls = retry_source
+    responses = [(429, {"Retry-After": "12"}), (503, {"Retry-After": "300"}), (429, {"Retry-After": "0"}), 200]
+    with make_source(responses) as source:
+        assert source.download(frame) == jpeg
+    assert sleeps == [12, 120, 0]
+    assert len(calls) == 4
+
+
+@pytest.mark.parametrize("fraction", [0.1, 0.9])
+def test_seven_throttled_responses_use_full_jitter_then_succeed(retry_source, monkeypatch, fraction):
+    make_source, frame, jpeg, sleeps, calls = retry_source
+    ranges = []
+
+    def uniform(low, high):
+        ranges.append((low, high))
+        return low + (high - low) * fraction
+
+    monkeypatch.setattr(random, "uniform", uniform)
+    # Both missing and invalid Retry-After values use full jitter.
+    responses = [(429, {}), (503, {"Retry-After": "invalid"})] * 3
+    responses.extend([(429, {}), 200])
+    with make_source(responses) as source:
+        assert source.download(frame) == jpeg
+    limits = [2, 4, 8, 16, 32, 60, 60]
+    assert ranges == [(0, limit) for limit in limits]
+    assert sleeps == pytest.approx([limit * fraction for limit in limits])
+    assert len(calls) == 8
+
+
+@pytest.mark.parametrize("status", [429, 503])
+def test_eighth_throttled_response_fails_with_opaque_rate_limit_message(retry_source, status):
+    from app.repo.bridgedata import BridgeDataError
+
+    make_source, frame, _, sleeps, calls = retry_source
+    with make_source([(status, {})] * 8) as source, pytest.raises(BridgeDataError) as error:
+        source.download(frame)
+    assert str(error.value) == "BridgeData is rate limiting requests; try again later"
+    assert len(calls) == 8
+    assert len(sleeps) == 7
+
+
+def test_retry_deadline_stops_before_unusable_wait(retry_source):
+    from app.repo.bridgedata import BridgeDataError
+
+    make_source, frame, _, sleeps, calls = retry_source
+    responses = [(429, {"Retry-After": "2"}), (503, {"Retry-After": "3"})] + [(429, {})] * 6
+    with make_source(responses, total_seconds=4) as source, pytest.raises(BridgeDataError, match="timed out"):
+        source.download(frame)
+    assert sleeps == [2]
+    assert len(calls) == 2
+
+
+def test_transport_errors_share_the_attempt_budget(retry_source):
+    from app.repo.bridgedata import BridgeDataError
+
+    make_source, frame, _, sleeps, calls = retry_source
+    responses = [(429, {"Retry-After": "0"}), httpx.ReadError("private transport text")] * 4
+    with make_source(responses) as source, pytest.raises(BridgeDataError) as error:
+        source.download(frame)
+    assert str(error.value) == "BridgeData request failed or timed out"
+    assert len(calls) == 8
+    assert len(sleeps) == 7
+
+
+def test_nonretryable_status_is_refused_without_waiting(retry_source):
+    from app.repo.bridgedata import BridgeDataError
+
+    make_source, frame, _, sleeps, calls = retry_source
+    with make_source([(404, {"Retry-After": "8"})]) as source, pytest.raises(BridgeDataError) as error:
+        source.download(frame)
+    assert str(error.value) == "BridgeData request was refused"
+    assert len(calls) == 1
+    assert sleeps == []
 
 
 def test_pinned_default_manifest_rejects_mismatched_and_missing_frames(tmp_path):
