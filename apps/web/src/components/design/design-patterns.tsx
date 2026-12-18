@@ -1,13 +1,12 @@
 "use client";
 
 import { Inbox, FileIcon } from "lucide-react";
-import type { ColumnDef } from "@tanstack/react-table";
 
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 import { ErrorState } from "@/components/ui/error-state";
-import { DataTable } from "@/components/ui/data-table";
+import { DataTable, type DataTableColumn } from "@/components/ui/data-table";
 import { ApiError } from "@/lib/api-client";
 import { Section } from "./section";
 
@@ -33,7 +32,7 @@ const sampleRows: Row[] = [
   { name: "spec.md", size: "11 KB", type: "Text" },
 ];
 
-const columns: ColumnDef<Row>[] = [
+const columns: DataTableColumn<Row>[] = [
   {
     accessorKey: "name",
     header: "Filename",
