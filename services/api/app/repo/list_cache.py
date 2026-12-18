@@ -39,6 +39,9 @@ _list_cache_lock = Lock()  # guards _list_cache, _list_generation, _refreshing
 _list_scan_lock = Lock()  # single-flight: one bucket scan at a time
 _list_generation = 0  # bumped on invalidation to void in-flight scans
 _refreshing: set[str] = set()  # prefixes with a background refresh in flight
+# Last completed scan per prefix. invalidate() leaves it alone: it is only
+# for readers that accept an approximate answer (see `snapshot`).
+_last_known: dict[str, list[dict]] = {}
 
 Fetch = Callable[[str], list[dict]]
 
@@ -66,6 +69,7 @@ def _reset_state() -> None:
     invalidate()
     with _list_cache_lock:
         _refreshing.clear()
+        _last_known.clear()
 
 
 def _entry(prefix: str) -> tuple[float, list[dict]] | None:
@@ -120,11 +124,32 @@ def _scan(prefix: str, fetch: Fetch) -> list[dict]:
         contents = fetch(prefix)  # scan under the single-flight lock
 
         with _list_cache_lock:
+            _last_known[prefix] = contents
             # Only store if nothing invalidated the cache mid-scan, else we'd
             # cache a pre-mutation snapshot.
             if generation == _list_generation:
                 _list_cache[prefix] = (time.monotonic(), contents)
         return contents
+
+
+def snapshot(prefix: str, fetch: Fetch) -> list[dict] | None:
+    """The listing without ever blocking, for approximate totals (the dashboard's stored bytes).
+
+    Returns the cached listing (fresh or stale), else the last completed scan
+    from before an invalidation, else None (nothing scanned yet). Whenever
+    what it returns is not fresh, it starts the background refresh, so the
+    next call gets a current answer. A job finishing invalidates the cache,
+    so a blocking read here would hand the next dashboard visit a full cold
+    scan (tens of seconds on a ~65k-object bucket).
+    """
+    entry = _entry(prefix)
+    if entry is not None and _is_fresh(entry):
+        return entry[1]
+    _start_background_refresh(prefix, fetch)
+    if entry is not None:
+        return entry[1]
+    with _list_cache_lock:
+        return _last_known.get(prefix)
 
 
 def _start_background_refresh(prefix: str, fetch: Fetch) -> None:

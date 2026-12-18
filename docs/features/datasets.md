@@ -7,6 +7,7 @@ Turn a small-file sensor corpus (synthetic, or an existing raw prefix in B2) int
 ## Used By
 - UI: `/datasets` (list and "New dataset" dialog), `/datasets/[id]` (overview, versions, edit, delete)
 - API: `GET/POST /datasets`, `GET/PATCH/DELETE /datasets/{dataset_id}`, `POST /datasets/{dataset_id}/versions`
+- `POST /datasets/{dataset_id}/versions` returns 202 after one record read: the queued status is set in memory and the queued version row is written to `dataset.json` on a background thread (`service/datasets.py::_add_queued_version`, idempotent against the job's own row), so the dialog does not wait on B2 writes
 - Job: `service/jobs.py::create_dataset_job`, `new_version_job` (in-process worker thread)
 - CLI: `services/api/scripts/litpack.py generate | optimize`
 
@@ -33,7 +34,7 @@ Turn a small-file sensor corpus (synthetic, or an existing raw prefix in B2) int
 ## Flow
 - The API validates the form, writes `dataset.json` with v1 `queued`, and returns 202.
 - The job worker generates each item (one PNG, one NPY, one JSON) into local staging and uploads them with 32 parallel `put_object` calls, or scans an existing prefix for complete triplets.
-- It writes the raw manifest (index, keys, label, sha256 over the three files).
+- It writes the raw manifest (index, keys, label, sha256 over the three files), with its own step "writing the item manifest to B2 (N items)": the single PUT can take seconds after the last upload.
 - LitData `optimize` packs the original bytes into chunks under `v1/` and uploads them through boto3 with the sample's user agent (obstore stays off in every LitData process, see [ARCHITECTURE.md](../../ARCHITECTURE.md#litdata-storage-boundary)), then `version.json` records chunk and item counts.
 - Progress text carries counts: "generating raw files: N of M items", "uploading raw files to B2: N of M files", "downloading raw files from B2: N of M items" and, while `optimize` runs, "packing vN with LitData optimize: N of M items" (each optimize worker writes its own item count to a temporary file after every item, which the job thread sums once a second; LitData's quiet mode has no progress hook). Once every item is packed the step reads "all M items packed, writing the last chunk and index" while optimize finishes. Generation reports every item and uploads and downloads report every finished file; the polled in-memory status takes each update, and `status.json` in B2 is rewritten at most every 5 seconds (`jobs._Throttle`), so no B2 round trip lands on each item.
 - The version row turns `running` as soon as the worker picks the job up, so it never says `queued` while the Overview says `running`.

@@ -19,6 +19,11 @@ def deny_external_network(monkeypatch):
     loopback_hosts = {"127.0.0.1", "::1", "localhost", ""}
 
     def blocked_connect(self, address, *args, **kwargs):
+        # Unix-domain sockets are local IPC, never network: on Linux, PyTorch's
+        # DataLoader workers hand tensors back over one (multiprocessing's
+        # resource sharer), so blocking them breaks multi-worker tests on CI.
+        if getattr(socket, "AF_UNIX", None) is not None and self.family == socket.AF_UNIX:
+            return real_connect(self, address, *args, **kwargs)
         host = address[0] if isinstance(address, (tuple, list)) else address
         if host in loopback_hosts:
             return real_connect(self, address, *args, **kwargs)

@@ -49,5 +49,12 @@
   ],
   "attribution_token": "b2ai-litdata-small-file-packing",
   "repo": { "org": "backblaze-b2-samples", "name": "litdata-small-file-packing" },
-  "screenshots": []
+  "screenshots": [
+    {"path": "docs/images/dashboard.png", "alt": "Dashboard with dataset totals, throughput, read comparison and the latest training loss", "caption": "**Dashboard**: dataset, item and chunk totals, the latest throughput and packed-vs-per-file read time, the latest loss curve and recent runs."},
+    {"path": "docs/images/datasets.png", "alt": "Datasets list with source, item count, versions and status", "caption": "**Datasets**: every sensor corpus in the bucket with its source, item count, packed versions and status."},
+    {"path": "docs/images/dataset-detail.png", "alt": "Dataset detail with versions, chunk explorer and an item read through StreamingDataset", "caption": "**Dataset detail**: packed versions, the chunk explorer, and the item inspector reading one camera frame, lidar sweep and telemetry record by position with a checksum check."},
+    {"path": "docs/images/runs.png", "alt": "Runs list with kind, device, throughput and final loss", "caption": "**Runs**: every training and read-comparison run with its device, throughput and final loss."},
+    {"path": "docs/images/run-train.png", "alt": "Training run report with exactly-once check and loss curve", "caption": "**Training run**: throughput, the exactly-once check and the loss curve of a model trained by streaming batches from B2."},
+    {"path": "docs/images/run-benchmark.png", "alt": "Benchmark run comparing packed LitData reads with one GET per file", "caption": "**Read comparison**: a cold packed epoch against one GET per raw file on the same 2,000 items, with request counts and read times."}
+  ]
 }

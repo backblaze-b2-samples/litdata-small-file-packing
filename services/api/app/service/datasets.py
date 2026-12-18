@@ -2,6 +2,7 @@
 
 import logging
 import shutil
+import threading
 from concurrent.futures import ThreadPoolExecutor
 
 from app.repo import b2_bulk
@@ -130,16 +131,38 @@ def update_dataset(dataset_id: str, req: DatasetUpdate) -> Dataset:
     return to_model(updated)
 
 
+# Enqueue bookkeeping written off the request path (see create_version).
+_bookkeeping = ThreadPoolExecutor(max_workers=1, thread_name_prefix="enqueue-write")
+_enqueue_lock = threading.Lock()
+
+
+def _add_queued_version(dataset_id: str, queued: dict) -> None:
+    """Show the queued row in dataset.json. Idempotent: the job may already have written its own row."""
+    def change(record: dict) -> None:
+        if not any(v["version"] == queued["version"] for v in record["versions"]):
+            record["versions"].append(queued)
+
+    try:
+        records.update_dataset(dataset_id, change)
+    except Exception:  # the job writes its own version row when it starts
+        logger.warning("Could not record queued v%d of %s", queued["version"], dataset_id, exc_info=True)
+
+
 def create_version(dataset_id: str, req: VersionCreate) -> DatasetVersion:
+    """Validate, mark queued in memory, return 202. The B2 writes (the queued
+    version row; the status the job persists when it starts) happen off the
+    request path: under bulk load each B2 PUT took seconds, and the dialog sat
+    on a disabled "Queuing..." button for ~8 s waiting for them."""
     record = require_record(dataset_id)
-    _ensure_idle(dataset_id)
-    if not any(v["status"] == "succeeded" for v in record["versions"]) and not records.read_manifest(dataset_id):
-        raise DatasetConflictError("The dataset has no raw manifest yet")
-    version_no = max((v["version"] for v in record["versions"]), default=0) + 1
-    queued = jobs.queued_version(dataset_id, version_no, req.chunk_bytes)
-    records.update_dataset(dataset_id, lambda r: r["versions"].append(queued))
     prefix = records.dataset_prefix(dataset_id)
-    records.set_status(prefix, "queued", f"v{version_no} waiting for the job worker", 0.0)
+    with _enqueue_lock:  # two fast clicks must not both pass the idle check
+        _ensure_idle(dataset_id)
+        if not any(v["status"] == "succeeded" for v in record["versions"]) and not records.read_manifest(dataset_id):
+            raise DatasetConflictError("The dataset has no raw manifest yet")
+        version_no = max((v["version"] for v in record["versions"]), default=0) + 1
+        queued = jobs.queued_version(dataset_id, version_no, req.chunk_bytes)
+        records.set_status(prefix, "queued", f"v{version_no} waiting for the job worker", 0.0, persist=False)
+    _bookkeeping.submit(_add_queued_version, dataset_id, queued)
     ref = JobRef(kind="dataset", id=dataset_id, label=f"pack {dataset_id} v{version_no}")
     jobs.submit(jobs.new_version_job, dataset_id, version_no, req.chunk_bytes, req.optimize_workers, prefix=prefix, ref=ref)
     return DatasetVersion.model_validate(queued)

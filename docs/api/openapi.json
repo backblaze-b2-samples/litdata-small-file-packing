@@ -357,8 +357,15 @@
         "description": "Totals behind the dashboard cards, scoped to the sample root prefix.",
         "properties": {
           "bytes": {
-            "title": "Bytes",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bytes"
           },
           "chunks": {
             "title": "Chunks",

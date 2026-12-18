@@ -161,3 +161,51 @@ async def test_failed_create_marks_v1_failed_too(client, bucket, monkeypatch):
     data = (await client.get("/datasets/warehouse-fleet-a")).json()
     assert data["status"]["state"] == "failed"
     assert [(v["version"], v["status"]) for v in data["versions"]] == [(1, "failed")]
+
+
+async def test_new_version_returns_202_before_its_b2_bookkeeping(client, bucket, monkeypatch):
+    """The 'Pack version' dialog waited ~8 s on B2 writes made before the 202.
+    The queued row is now written off the request path; a second click while
+    queued still conflicts."""
+    import threading
+    import time
+
+    from app.service import datasets
+
+    await _create(client)
+    _mark_ready(bucket)
+    release = threading.Event()
+    real_update = records.update_dataset
+
+    def slow_update(*args):
+        release.wait(5)
+        return real_update(*args)
+
+    monkeypatch.setattr(records, "update_dataset", slow_update)
+    started = time.monotonic()
+    resp = await client.post("/datasets/warehouse-fleet-a/versions", json={})
+    assert resp.status_code == 202 and resp.json()["version"] == 2
+    assert time.monotonic() - started < 2
+    got = (await client.get("/datasets/warehouse-fleet-a")).json()
+    assert got["status"]["state"] == "queued"
+    assert (await client.post("/datasets/warehouse-fleet-a/versions", json={})).status_code == 409
+
+    release.set()
+    datasets._bookkeeping.submit(lambda: None).result(timeout=5)
+    versions = records.read_dataset("warehouse-fleet-a")["versions"]
+    assert [(v["version"], v["status"]) for v in versions] == [(1, "succeeded"), (2, "queued")]
+
+
+async def test_manifest_write_after_the_upload_has_its_own_stage(client, bucket, monkeypatch):
+    """After "uploading raw files to B2: 6,000 of 6,000 files" the job writes the
+    manifest (one B2 PUT) before packing; the line sat unchanged ~17 s there."""
+    await _create(client)
+    record = records.read_dataset("warehouse-fleet-a")
+    prefix = records.dataset_prefix("warehouse-fleet-a")
+    seen: list[str] = []
+
+    monkeypatch.setattr(jobs, "generate_synthetic", lambda *_a: [{"index": 0, "keys": [], "label": 0, "sha256": ""}])
+    monkeypatch.setattr(records, "write_manifest", lambda *_a: seen.append(records.get_status(prefix).step))
+    monkeypatch.setattr(jobs, "_pack", lambda *_a, **_k: None)
+    jobs.create_dataset_job(record, "16MB", 1)
+    assert seen == ["writing the item manifest to B2 (1 items)"]

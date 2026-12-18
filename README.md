@@ -26,7 +26,31 @@ app's own features instead of rebuilding the same shell. Storage is
 <!-- gen:end readme-header -->
 
 <!-- gen:begin readme-screenshots -->
+## What it looks like
 
+**Dashboard**: dataset, item and chunk totals, the latest throughput and packed-vs-per-file read time, the latest loss curve and recent runs.
+
+![Dashboard with dataset totals, throughput, read comparison and the latest training loss](docs/images/dashboard.png)
+
+**Datasets**: every sensor corpus in the bucket with its source, item count, packed versions and status.
+
+![Datasets list with source, item count, versions and status](docs/images/datasets.png)
+
+**Dataset detail**: packed versions, the chunk explorer, and the item inspector reading one camera frame, lidar sweep and telemetry record by position with a checksum check.
+
+![Dataset detail with versions, chunk explorer and an item read through StreamingDataset](docs/images/dataset-detail.png)
+
+**Runs**: every training and read-comparison run with its device, throughput and final loss.
+
+![Runs list with kind, device, throughput and final loss](docs/images/runs.png)
+
+**Training run**: throughput, the exactly-once check and the loss curve of a model trained by streaming batches from B2.
+
+![Training run report with exactly-once check and loss curve](docs/images/run-train.png)
+
+**Read comparison**: a cold packed epoch against one GET per raw file on the same 2,000 items, with request counts and read times.
+
+![Benchmark run comparing packed LitData reads with one GET per file](docs/images/run-benchmark.png)
 <!-- gen:end readme-screenshots -->
 
 ## How it works

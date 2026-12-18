@@ -24,11 +24,18 @@ export function StatsCards() {
 
   const run = stats?.latest_run;
   const bench = stats?.latest_benchmark;
+  const counting = stats !== undefined && typeof stats.bytes !== "number";
   const cards = [
     { title: "Datasets", value: stats?.datasets.toLocaleString("en-US") ?? "0", icon: Database },
     { title: "Items", value: stats?.items.toLocaleString("en-US") ?? "0", icon: Boxes, hint: stats ? `${(stats.items * 3).toLocaleString("en-US")} raw files` : undefined },
     { title: "LitData chunks", value: stats?.chunks.toLocaleString("en-US") ?? "0", icon: Layers },
-    { title: "Stored under sample root", value: humanizeBytes(stats?.bytes ?? 0), icon: HardDrive },
+    {
+      title: "Stored under sample root",
+      // null until the API's first full bucket listing finishes; the query re-polls until it lands.
+      value: counting ? "Counting…" : humanizeBytes(stats?.bytes ?? 0),
+      icon: HardDrive,
+      hint: counting ? "listing the bucket in the background" : undefined,
+    },
     {
       title: "Last run throughput",
       value: formatRate(run?.items_per_second),
@@ -45,8 +52,8 @@ export function StatsCards() {
 
   return (
     <div className="space-y-3">
-      {/* The totals sum every object under the sample root (a full listing): say so while it runs. */}
-      {isLoading && <LoadingNotice subject="dashboard totals" />}
+      {/* Stored bytes come from a cached listing and never block this read (null until it is ready). */}
+      {isLoading && <LoadingNotice subject="dashboard totals" bucketListing={false} />}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3" aria-busy={isLoading}>
         {cards.map((card, i) => (
           <Card key={card.title} className={`card-hover animate-fade-in-up stagger-${Math.min(i + 1, 4)}`}>

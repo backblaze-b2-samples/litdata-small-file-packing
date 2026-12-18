@@ -120,7 +120,7 @@ def get_stats() -> DatasetStats:
     # The three reads are independent B2 round trips: overlap them.
     with ThreadPoolExecutor(max_workers=3) as pool:
         page_f = pool.submit(list_datasets, None, 1000)
-        stored_f = pool.submit(lambda: sum(o["Size"] for o in b2_bulk.cached_prefix_listing(settings.sample_root)))
+        stored_f = pool.submit(b2_bulk.stored_bytes, settings.sample_root)
         recent_f = pool.submit(lambda: reports.read_reports(reports.list_run_ids()[:RECENT_REPORTS]))
         page, stored, recent = page_f.result(), stored_f.result(), recent_f.result()
     items = sum(d.item_count for d in page.items)
