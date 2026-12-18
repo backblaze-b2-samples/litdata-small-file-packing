@@ -225,6 +225,9 @@ See `/design` route for live examples. Authoring rules:
   kit's existing primitives).
 - Shared non-shadcn primitives like `EmptyState` and `DataTable` also live
   in `src/components/ui/`; treat them the same way.
+- Use `DataTableColumn<Row>` for column definitions passed to `DataTable`.
+  The wrapper registers the TanStack Table v9 features for sorting, pagination,
+  column sizing, and column visibility.
 - shadcn's base stylesheet (accordion keyframes and the custom variants and
   utilities the primitives use) is vendored as
   `src/app/shadcn-tailwind.css` and imported by `globals.css`, so the app has

@@ -1,15 +1,20 @@
 "use client";
 
 import {
+  columnSizingFeature,
+  columnVisibilityFeature,
+  createColumnHelper,
+  createPaginatedRowModel,
+  createSortedRowModel,
   flexRender,
-  getCoreRowModel,
-  getPaginationRowModel,
-  getSortedRowModel,
-  useReactTable,
+  rowPaginationFeature,
+  rowSortingFeature,
+  sortFns,
+  tableFeatures,
+  useTable,
   type ColumnDef,
-  type SortingState,
+  type RowData,
 } from "@tanstack/react-table";
-import { useState } from "react";
 import { ChevronDown, ChevronUp, ChevronsUpDown } from "lucide-react";
 
 import {
@@ -23,8 +28,21 @@ import {
 import { Button } from "@/components/ui/button";
 import { EmptyState } from "@/components/ui/empty-state";
 
-interface DataTableProps<TData, TValue> {
-  columns: ColumnDef<TData, TValue>[];
+const features = tableFeatures({
+  columnSizingFeature,
+  columnVisibilityFeature,
+  rowSortingFeature,
+  sortedRowModel: createSortedRowModel(),
+  sortFns,
+  rowPaginationFeature,
+  paginatedRowModel: createPaginatedRowModel(),
+});
+
+export type DataTableColumn<TData extends RowData, TValue = unknown> =
+  ColumnDef<typeof features, TData, TValue>;
+
+interface DataTableProps<TData extends RowData, TValue> {
+  columns: DataTableColumn<TData, TValue>[];
   data: TData[];
   pageSize?: number;
   emptyTitle?: string;
@@ -36,32 +54,22 @@ interface DataTableProps<TData, TValue> {
  * Use for any list with > ~25 rows. For small static lists, stick with the
  * bare <Table> primitive.
  */
-export function DataTable<TData, TValue>({
+export function DataTable<TData extends RowData, TValue>({
   columns,
   data,
   pageSize = 10,
   emptyTitle = "No results",
   emptyDescription,
 }: DataTableProps<TData, TValue>) {
-  const [sorting, setSorting] = useState<SortingState>([]);
-  // TanStack Table v8 returns mutable functions that the React Compiler
-  // can't memoize safely; the team is aware and this is the documented
-  // workaround. Re-evaluate when migrating to a future Compiler-friendly
-  // version of @tanstack/react-table.
-  // eslint-disable-next-line react-hooks/incompatible-library
-  const table = useReactTable({
+  const table = useTable({
+    features,
     data,
-    columns,
-    getCoreRowModel: getCoreRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getPaginationRowModel: getPaginationRowModel(),
-    onSortingChange: setSorting,
-    state: { sorting },
-    initialState: { pagination: { pageSize } },
+    columns: createColumnHelper<typeof features, TData>().columns(columns),
+    initialState: { pagination: { pageIndex: 0, pageSize } },
   });
 
   const totalRows = data.length;
-  const { pageIndex, pageSize: ps } = table.getState().pagination;
+  const { pageIndex, pageSize: ps } = table.state.pagination;
   const from = totalRows === 0 ? 0 : pageIndex * ps + 1;
   const to = Math.min((pageIndex + 1) * ps, totalRows);
 
