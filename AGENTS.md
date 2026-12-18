@@ -3,7 +3,7 @@
 
 This is the authoritative control surface for all coding agents. Read this first.
 
-This sample packs small robot sensor files into LitData chunks on Backblaze B2 and streams them into PyTorch training. Keep changes inside that story; build a different use case as its own sample.
+This sample packs BridgeData V2 camera frames into LitData chunks on Backblaze B2 and streams them into PyTorch training. Keep changes inside that story and build a different use case as its own sample.
 
 ## Instruction Authority
 
@@ -92,7 +92,7 @@ These pieces are shared scaffolding rather than app-specific code: keep them, an
 | Agent shims stay thin pointers to AGENTS.md (non-empty, ≤ 1 KB, ≤ 20 lines) | `pnpm check:agent-docs` |
 | The instruction-trust boundary names authoritative sources and untrusted embedded content | `pnpm check:agent-docs` |
 | Secret-handling rule stays in the "Secret Handling" section, phrased as a prohibition, and `docs/SECURITY.md` links to that heading by anchor | `pnpm check:agent-docs` |
-| Every setup/verify command is named in AGENTS.md, README, and dev-workflows; `setup`, `doctor`, and `check:agent-docs` still point at their scripts; and `package.json` still composes the expected gates | `pnpm check:agent-docs` |
+| Every setup/verify command is named in AGENTS.md and dev-workflows; `setup`, `doctor`, and `check:agent-docs` still point at their scripts; and `package.json` still composes the expected gates | `pnpm check:agent-docs` |
 | CI runs the three verify gates it claims to | `pnpm check:agent-docs` |
 | `docs/api/openapi.json` matches the FastAPI app | `tests/test_openapi_contract.py` (also `pnpm contract:check`) |
 | Frontend `API_CLIENT_ROUTES` and the OpenAPI artifact agree in both directions | `apps/web/src/lib/api-contract.test.ts` (also `pnpm contract:check`) |
@@ -119,6 +119,8 @@ no git work tree, the whole group) that git cannot answer for is reported as
 Commands are grouped below by setup and local development, generation, and verification. Choose the commands for your task.
 
 ```bash
+pnpm gpu:setup
+pnpm gpu:verify
 pnpm run setup
 pnpm run doctor
 pnpm dev

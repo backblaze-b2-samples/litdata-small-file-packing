@@ -5,7 +5,7 @@
   "slug": "litdata-small-file-packing",
   "package_scope": "@litdata-small-file-packing",
   "purpose": "Pack BridgeData V2 camera frames into LitData chunks on Backblaze B2. Inspect frames by position, train a PyTorch model to predict frame order, and compare packed and per-file reads.",
-  "tagline": "Turn a small-file sensor bucket into streamable LitData chunks and train from it anywhere.",
+  "tagline": "Stream packed robot camera frames from object storage into PyTorch training.",
   "primary_entity": { "schema": "Dataset", "singular": "dataset", "plural": "datasets" },
   "features": [
     { "title": "Datasets", "route": "/datasets", "doc": "docs/features/datasets.md", "summary": "import BridgeData V2 JPEGs and pack them into versioned LitData chunks", "workflow_heading": "Create and Pack a Dataset" },
@@ -15,12 +15,12 @@
     { "title": "Read Comparison", "route": "/runs", "doc": "docs/features/read-comparison.md", "summary": "time packed reads against one request per file", "workflow_heading": "Compare Packed and Per-File Reads" },
     { "title": "Run Reports", "route": "/runs/[id]", "doc": "docs/features/run-reports.md", "summary": "loss, held-out accuracy, sample counts, checkpoints and read comparisons" },
     { "title": "Dashboard", "route": "/", "doc": "docs/features/dashboard.md", "summary": "dataset totals, latest throughput and loss", "workflow_heading": "View Dashboard" },
-    { "title": "File Browser", "route": "/files", "doc": "docs/features/file-browser.md", "summary": "browse, preview, download and delete any object in the bucket", "workflow_heading": "Browse the Bucket" },
+    { "title": "File Browser", "route": "/files", "doc": "docs/features/file-browser.md", "summary": "browse, preview, download and delete objects within the configured key prefix", "workflow_heading": "Browse the Bucket" },
     { "title": "Metadata Extraction", "route": null, "doc": "docs/features/metadata-extraction.md", "summary": "image dimensions and checksums in the file detail panel" },
     { "title": "Settings", "route": "/settings", "doc": "docs/features/settings.md", "summary": "theme and run-form defaults", "workflow_heading": "Change Preferences" }
   ],
   "b2_surface": [
-    { "operation": "put_object", "why": "store raw sensor files, dataset records, run reports and checkpoints" },
+    { "operation": "put_object", "why": "store original BridgeData V2 JPEGs, dataset records, run reports and checkpoints" },
     { "operation": "packed chunk upload", "why": "upload locally packed LitData chunks and index.json through the sample boto3 client" },
     { "operation": "LitData streaming download", "why": "StreamingDataLoader epochs fetch whole chunks into the local cache, and random access fetches one item's bytes with ranged GETs, both through the same boto3 configuration" },
     { "operation": "get_object", "why": "one-request-per-JPEG comparison and staging raw frames for a new version" },

@@ -14,7 +14,7 @@ Pack BridgeData V2 camera frames into LitData chunks on Backblaze B2. Inspect fr
   - Read Comparison (`/runs`) - time packed reads against one request per file
   - Run Reports (`/runs/[id]`) - loss, held-out accuracy, sample counts, checkpoints and read comparisons
   - Dashboard (`/`) - dataset totals, latest throughput and loss
-  - File Browser (`/files`) - browse, preview, download and delete any object in the bucket
+  - File Browser (`/files`) - browse, preview, download and delete objects within the configured key prefix
   - Settings (`/settings`) - theme and run-form defaults
 - **services/api/** - FastAPI, Python 3.12, LitData, PyTorch, NumPy, boto3, Pydantic v2, Pillow
   - REST API for every operation the frontend consumes, exported to `docs/api/openapi.json`
@@ -29,15 +29,15 @@ Pack BridgeData V2 camera frames into LitData chunks on Backblaze B2. Inspect fr
 The API follows a strict layered architecture:
 
 ```
-types/     Pydantic models — no logic, no imports from other layers
+types/     Pydantic models - no logic, no imports from other layers
   |
-config/    Settings (pydantic-settings) — depends only on types
+config/    Settings (pydantic-settings) - depends only on types
   |
-repo/      Data access (boto3 B2 client) — no business logic
+repo/      Data access (boto3 B2 client) - no business logic
   |
-service/   Business logic — calls repo, returns types
+service/   Business logic - calls repo, returns types
   |
-runtime/   FastAPI routes — calls service, never repo directly
+runtime/   FastAPI routes - calls service, never repo directly
 ```
 
 ### Layering Rules
@@ -175,7 +175,7 @@ External provisioning and deployment remain explicit user-approved actions.
 
 <!-- gen:begin arch-external-services -->
 - **Backblaze B2 (S3-compatible API)** - reached only through `services/api/app/repo/`, using:
-  - `put_object` - store raw sensor files, dataset records, run reports and checkpoints
+  - `put_object` - store original BridgeData V2 JPEGs, dataset records, run reports and checkpoints
   - `packed chunk upload` - upload locally packed LitData chunks and index.json through the sample boto3 client
   - `LitData streaming download` - StreamingDataLoader epochs fetch whole chunks into the local cache, and random access fetches one item's bytes with ranged GETs, both through the same boto3 configuration
   - `get_object` - one-request-per-JPEG comparison and staging raw frames for a new version
@@ -299,7 +299,7 @@ Generated - **never hand-edit**; change the source and re-run the command:
 - [Read Comparison](docs/features/read-comparison.md) - time packed reads against one request per file
 - [Run Reports](docs/features/run-reports.md) - loss, held-out accuracy, sample counts, checkpoints and read comparisons
 - [Dashboard](docs/features/dashboard.md) - dataset totals, latest throughput and loss
-- [File Browser](docs/features/file-browser.md) - browse, preview, download and delete any object in the bucket
+- [File Browser](docs/features/file-browser.md) - browse, preview, download and delete objects within the configured key prefix
 - [Metadata Extraction](docs/features/metadata-extraction.md) - image dimensions and checksums in the file detail panel
 - [Settings](docs/features/settings.md) - theme and run-form defaults
 <!-- gen:end arch-core-features -->

@@ -10,29 +10,39 @@ and the release process. Two companion docs carry the reference material:
 | You're building or restyling a screen, or wiring data fetching | [frontend-conventions.md](frontend-conventions.md) |
 
 ## Commands
-- Agent docs health: `pnpm check:agent-docs`
-- Cold-start setup: `pnpm run setup`
-- Preflight environment check: `pnpm run doctor`
-- Wait for the running stack: `pnpm wait-ready`
-- API contract export: `pnpm contract:export`
-- API contract drift check: `pnpm contract:check`
-- Regenerate the client seam (types, routes, query keys): `pnpm gen:api`
-- Regenerate the doc regions from `docs/exec-plans/sample.json`: `pnpm gen:docs`
-- Generated-file drift gate: `pnpm gen:check`
-- Canonical pre-PR suite: `pnpm verify`
-- Backend half only: `pnpm verify:api`
-- Frontend half only: `pnpm verify:web`
-- Full local suite: `pnpm verify:full`
-- Quick (backend): `pnpm test:api`
-- Live B2 tests (opt-in, real bucket): `RUN_LIVE_B2_TESTS=1 pnpm test:live:b2`
-- Sample CLI on any host: `cd services/api && .venv/bin/python scripts/litpack.py --help`
-- Frontend unit: `pnpm test:web` (vitest, excludes e2e)
-- Structure: `pnpm check:structure`
-- Frontend typecheck: `pnpm typecheck`
-- Frontend lint: `pnpm lint`
-- Backend lint: `pnpm lint:api`
-- E2E: `pnpm test:e2e` (run `pnpm --filter @litdata-small-file-packing/web exec playwright install chromium` once first)
-- App verification specs: `pnpm test:verify` (specs in the gitignored `apps/web/e2e/verify/`)
+
+<!-- gen:begin dev-commands -->
+| Command | What it does |
+| --- | --- |
+| `pnpm gpu:setup` | install locked workspace dependencies and check CUDA on the GPU host |
+| `pnpm gpu:verify` | run scoped BridgeData preparation, read comparison and CUDA training |
+| `pnpm run setup` | One-time cold start: copy `.env.example` → `.env` (only if missing), install workspace deps, create the backend venv, install locked API deps |
+| `pnpm run doctor` | preflight environment check (also runs before pnpm dev) |
+| `pnpm dev` | Start frontend + backend (runs the `pnpm run doctor` preflight first) |
+| `pnpm dev:web` | frontend only |
+| `pnpm dev:api` | backend only |
+| `pnpm wait-ready` | Block until the running web + API answer, print one line, exit 0/1 - use instead of sleeping before driving the app |
+| `pnpm contract:export` | Export the FastAPI OpenAPI contract into `docs/api/openapi.json` |
+| `pnpm contract:check` | Verify the exported contract and the generated client routes agree, both ways |
+| `pnpm gen:api` | Regenerate the shared types, the client route registry and the query-key factory from the exported contract |
+| `pnpm gen:docs` | Regenerate the marker-delimited doc regions from `docs/exec-plans/sample.json` |
+| `pnpm gen:check` | Fail if any generated file or doc region is stale (first step of `pnpm verify:web`) |
+| `pnpm check:agent-docs` | agent instruction/documentation drift check |
+| `pnpm verify` | Credential-free pre-PR suite - runs `check:agent-docs`, `verify:api`, then `verify:web` |
+| `pnpm verify:api` | backend half of verify (lint, tests, structure) |
+| `pnpm verify:web` | frontend half of verify (generator drift, lint, unit tests, typecheck + build) |
+| `pnpm verify:full` | `pnpm verify` plus Playwright E2E; needs a live local stack, real `.env`, a free web port, and Chromium |
+| `pnpm lint` | frontend lint (eslint) |
+| `pnpm typecheck` | frontend TypeScript check without producing a build |
+| `pnpm build` | frontend type check + build |
+| `pnpm test:web` | frontend unit tests (vitest) |
+| `pnpm lint:api` | backend lint (ruff) |
+| `pnpm test:api` | backend tests (pytest) |
+| `pnpm test:live:b2` | opt-in real B2 connectivity test (requires explicit flag) |
+| `pnpm check:structure` | structural boundary tests |
+| `pnpm test:e2e` | this app's own Playwright smoke suite (project: chromium) |
+| `pnpm test:verify` | Run throwaway verification specs from `apps/web/e2e/verify/` against the app, with the shared browser fixtures |
+<!-- gen:end dev-commands -->
 
 What each gate checks, its prerequisites, and how to recover when one fails:
 [verification.md](verification.md).

@@ -2,6 +2,8 @@
   "name": "litdata-small-file-packing",
   "private": true,
   "scripts": {
+    "gpu:setup": "bash infra/gpu-vm/setup.sh setup",
+    "gpu:verify": "bash infra/gpu-vm/setup.sh verify",
     "setup": "node scripts/setup.mjs",
     "doctor": "node scripts/doctor.mjs",
     "predev": "node scripts/doctor.mjs",

@@ -1,17 +1,28 @@
 /**
  * The command index, declared once.
  *
- * Three surfaces have to name the same commands - AGENTS.md, README.md and
- * docs/dev-workflows.md - and `scripts/agent-docs/workflow.mjs` fails the
- * build when one of them forgets. Two of those three are generated from this
- * list, so the duplication is mechanical rather than remembered.
+ * AGENTS.md and docs/dev-workflows.md use this list. README.md links to
+ * the command index instead of repeating it.
  *
  * `script` must be a real key in package.json `scripts`; the generator checks.
- * `group` buckets the AGENTS.md fence. `readme` is the longer description the
- * README's table wants, and its presence is also what puts the command in
- * that table - the README lists the handful reached for daily, not all of them.
+ * `group` buckets the AGENTS.md fence. `readme` supplies a longer description
+ * for the command table when needed.
  */
+import { table } from "./context.mjs";
+
 export const COMMANDS = [
+  {
+    script: "gpu:setup",
+    invoke: "pnpm gpu:setup",
+    group: "Run",
+    short: "install locked workspace dependencies and check CUDA on the GPU host",
+  },
+  {
+    script: "gpu:verify",
+    invoke: "pnpm gpu:verify",
+    group: "Run",
+    short: "run scoped BridgeData preparation, read comparison and CUDA training",
+  },
   {
     script: "setup",
     invoke: "pnpm run setup",
@@ -182,10 +193,14 @@ export function commandFence() {
   ].join("\n");
 }
 
-/** The README table: only the commands reached for day to day. */
-export function commandTable() {
-  return COMMANDS.filter((command) => command.readme).map((command) => [
+function commandIndex() {
+  return table(["Command", "What it does"], COMMANDS.map((command) => [
     `\`${command.invoke}\``,
-    command.readme,
-  ]);
+    command.readme ?? command.short,
+  ]));
 }
+
+export const commandDoc = {
+  file: "docs/dev-workflows.md",
+  regions: { "dev-commands": commandIndex },
+};
