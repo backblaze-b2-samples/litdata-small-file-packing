@@ -6,16 +6,16 @@ For bucket and key settings, see [Set up Backblaze B2](setup-b2.md).
 ## Import, inspect, compare and train
 
 These commands use the same services as the web app. The first imports and
-packs the default BridgeData V2 subset. The last packs another version using
+packs the default BridgeData V2 RLDS shard selection. The last packs another version using
 the original JPEGs already in B2. Use a dataset name unique to your prefix.
 
 ```bash
 cd services/api
-.venv/bin/python scripts/litpack.py import-bridge --dataset bridge-fold-cloth --chunk-bytes 16MB
-.venv/bin/python scripts/litpack.py inspect --dataset bridge-fold-cloth --version 1 --position 0
-.venv/bin/python scripts/litpack.py benchmark --dataset bridge-fold-cloth --version 1 --items 2000
-.venv/bin/python scripts/litpack.py train --dataset bridge-fold-cloth --version 1 --max-steps 200
-.venv/bin/python scripts/litpack.py optimize --dataset bridge-fold-cloth --chunk-bytes 64MB
+.venv/bin/python scripts/litpack.py import-bridge --dataset bridge-rlds --chunk-bytes 16MB
+.venv/bin/python scripts/litpack.py inspect --dataset bridge-rlds --version 1 --position 0
+.venv/bin/python scripts/litpack.py benchmark --dataset bridge-rlds --version 1 --items 2000
+.venv/bin/python scripts/litpack.py train --dataset bridge-rlds --version 1 --max-steps 200
+.venv/bin/python scripts/litpack.py optimize --dataset bridge-rlds --chunk-bytes 64MB
 ```
 
 The commands print JSON. The training report includes held-out accuracy,

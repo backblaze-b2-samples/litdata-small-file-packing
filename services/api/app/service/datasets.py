@@ -6,10 +6,11 @@ import threading
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 
-from app.repo import b2_bulk
+from app.repo import b2_bulk, bridgedata
 from app.repo.litdata_storage import cache_root
 from app.service import jobs, records, reports, streaming
-from app.service.bridge_import import BridgeImport, BridgePreparation
+from app.service.bridge_import import BridgePreparation
+from app.types.bridgedata import BridgeShard
 from app.types.datasets import (
     Dataset,
     DatasetCreate,
@@ -66,21 +67,44 @@ def require_bridge_record(dataset_id: str) -> dict:
     return record
 
 
+def read_step_manifest(dataset_id: str) -> tuple[dict, ...]:
+    try:
+        return records.read_manifest(dataset_id)
+    except records.UnsupportedManifest as error:
+        raise DatasetConflictError(str(error)) from None
+
+
+def select_shards(count: int) -> tuple[BridgeShard, ...]:
+    catalog = bridgedata.load_shard_catalog()
+    if not 1 <= count <= len(catalog):
+        raise DatasetError(f"BridgeData shard count must be between 1 and {len(catalog)}")
+    return catalog[:count]
+
+
 def create_dataset(req: DatasetCreate) -> Dataset:
-    dataset, _ = queue_bridge_dataset(req, BridgeImport())
+    dataset, _ = queue_bridge_dataset(req)
     return dataset
 
 
-def queue_bridge_dataset(req: DatasetCreate, options: BridgeImport) -> tuple[Dataset, Future[BridgePreparation | None]]:
-    """Queue an explicitly selected BridgeData import for preparation or verification."""
-    return _queue_creation(req, jobs.bridge_dataset_job, req.optimize_workers, options)
+def queue_bridge_dataset(
+    req: DatasetCreate, *, force_fresh: bool = False, upload_concurrency: int = 16,
+) -> tuple[Dataset, Future[BridgePreparation | None]]:
+    """Queue a verified RLDS import and pack the first version."""
+    def finish(dataset_id, manifest, staging):
+        return jobs.pack_version(dataset_id, 1, manifest, req.chunk_bytes, req.optimize_workers, staging=staging)
+
+    return queue_rlds_dataset(
+        req, finish, allow_download=True, force_fresh=force_fresh, upload_concurrency=upload_concurrency,
+    )
 
 
 def queue_rlds_dataset(
     req: DatasetCreate, finish: jobs.RldsCompletion, *, allow_download: bool = False,
-) -> tuple[Dataset, Future[None]]:
-    """Queue the opt-in RLDS import with a caller-supplied version completion operation."""
-    return _queue_creation(req, jobs.rlds_dataset_job, finish, allow_download)
+    force_fresh: bool = False, upload_concurrency: int = 16,
+) -> tuple[Dataset, Future[BridgePreparation | None]]:
+    """Queue raw RLDS staging with a caller-supplied version completion operation."""
+    shards = select_shards(req.shard_count)
+    return _queue_creation(req, jobs.bridge_dataset_job, finish, shards, allow_download, force_fresh, upload_concurrency)
 
 
 def _queue_creation(req: DatasetCreate, job: Callable, *job_args) -> tuple[Dataset, Future]:
@@ -176,7 +200,8 @@ def create_version(dataset_id: str, req: VersionCreate) -> DatasetVersion:
     prefix = records.dataset_prefix(dataset_id)
     with _enqueue_lock:  # two fast clicks must not both pass the idle check
         _ensure_idle(dataset_id)
-        if not any(v["status"] == "succeeded" for v in record["versions"]) and not records.read_manifest(dataset_id):
+        manifest = read_step_manifest(dataset_id)
+        if not manifest and not any(v["status"] == "succeeded" for v in record["versions"]):
             raise DatasetConflictError("The dataset has no raw manifest yet")
         version_no = max((v["version"] for v in record["versions"]), default=0) + 1
         queued = jobs.queued_version(dataset_id, version_no, req.chunk_bytes)

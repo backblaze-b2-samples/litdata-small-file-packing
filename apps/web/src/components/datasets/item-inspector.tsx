@@ -70,14 +70,21 @@ export function ItemInspector({ datasetId, version, itemCount }: { datasetId: st
         {error && <ErrorState error={error} onRetry={() => refetch()} />}
         {isFetching && <Skeleton className="h-48 w-full" />}
         {data && !isFetching && (
-          <div className="grid gap-4 sm:grid-cols-[160px_1fr]">
-            <p className="sm:col-span-2 font-mono text-sm tabular-nums" data-testid="item-position-line">
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1fr)]">
+            <p className="lg:col-span-2 font-mono text-sm tabular-nums" data-testid="item-position-line">
               Position {data.position.toLocaleString("en-US")} → item {data.index.toLocaleString("en-US")}
             </p>
-            <div className="space-y-2">
-              {/* eslint-disable-next-line @next/next/no-img-element -- inline preview from the packed frame */}
-              <img src={`data:image/png;base64,${data.frame_png_base64}`} alt={`Camera frame of item ${data.index} at position ${data.position}`}
-                className="h-auto w-full rounded-md border border-border" />
+            <div className="grid content-start gap-3 grid-cols-2">
+              {data.cameras.map((camera) => (
+                <figure key={camera.slot} className="min-w-0 space-y-1">
+                  {/* eslint-disable-next-line @next/next/no-img-element -- inline preview from the packed step */}
+                  <img src={`data:image/png;base64,${camera.frame_png_base64}`}
+                    alt={`Camera ${camera.slot} view of step ${data.step}`}
+                    className="h-auto w-full rounded-md border border-border" />
+                  <figcaption className="text-sm">Camera {camera.slot}</figcaption>
+                  {camera.raw_uri && <p className="break-all font-mono text-xs text-muted-foreground">{camera.raw_uri}</p>}
+                </figure>
+              ))}
             </div>
             <div className="space-y-3 min-w-0">
               <dl className="space-y-2 text-sm">
@@ -86,7 +93,11 @@ export function ItemInspector({ datasetId, version, itemCount }: { datasetId: st
                   <dd className="break-all font-mono text-xs">{data.episode}</dd>
                 </div>
                 <div><dt className="text-muted-foreground">Step</dt><dd>{data.step}</dd></div>
-                <div><dt className="text-muted-foreground">Task</dt><dd>{data.task}</dd></div>
+                <div><dt className="text-muted-foreground">Language instruction</dt><dd>{data.instruction || "Unavailable"}</dd></div>
+                <div><dt className="text-muted-foreground">State</dt><dd className="break-words font-mono text-xs">{data.state.join(", ")}</dd></div>
+                <div><dt className="text-muted-foreground">Action</dt><dd className="break-words font-mono text-xs">{data.action.join(", ")}</dd></div>
+                <div><dt className="text-muted-foreground">Source shard</dt><dd className="break-all font-mono text-xs">{data.shard}</dd></div>
+                <div><dt className="text-muted-foreground">Source record</dt><dd>{data.record}</dd></div>
               </dl>
               {data.source_url && data.license_url && (
                 <p className="flex flex-wrap gap-x-3 text-xs">
@@ -107,7 +118,7 @@ export function ItemInspector({ datasetId, version, itemCount }: { datasetId: st
                     <div><dt className="text-muted-foreground">Packed object</dt><dd className="break-all font-mono">{data.packed_uri}</dd></div>
                   )}
                   {data.raw_uri && (
-                    <div><dt className="text-muted-foreground">Raw object</dt><dd className="break-all font-mono">{data.raw_uri}</dd></div>
+                    <div><dt className="text-muted-foreground">Raw step JSON</dt><dd className="break-all font-mono">{data.raw_uri}</dd></div>
                   )}
                 </dl>
               )}

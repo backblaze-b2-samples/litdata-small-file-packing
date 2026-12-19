@@ -9,7 +9,7 @@ from litdata import StreamingDataLoader
 from app.service import streaming
 from tests.litdata_worker_probe import TransportProbeDataset
 
-ITEMS = 5
+ITEMS = 4
 
 
 @pytest.fixture
@@ -35,7 +35,9 @@ def test_bridge_pack_emits_allowed_index_and_streams_original_jpeg(packed_bridge
     body = fixture.bucket.objects[fixture.index_key]
     path = tmp_path / "index.json"
     path.write_bytes(body)
-    expected_formats = ["bytes", "int", "str", "str", "int", "str", "str", "int", "str"]
+    expected_formats = (
+        ["bytes"] * 4 + ["int", "str", "int", "str", "int", "str"] + ["int"] * 3 + ["float"] * 14 + ["str"] * 2
+    )
     assert json.loads(body)["config"]["data_format"] == expected_formats
     assert streaming.validate_index(path)["config"]["data_format"] == expected_formats
 
@@ -44,9 +46,9 @@ def test_bridge_pack_emits_allowed_index_and_streams_original_jpeg(packed_bridge
     fixture.bucket.put_json(fixture.index_key, {"config": {"data_format": ["pickle"]}})
     entry = fixture.manifest[-1]
     item = ds[0]
-    assert item["image"] == fixture.frames[entry["upstream_path"]]
+    assert item["image_0"] == fixture.bucket.objects[entry["cameras"][0]["key"]]
     assert item["index"] == entry["index"]
-    assert item["sha256"] == entry["sha256"]
+    assert item["sha256"] == entry["checksum"]
     assert fixture.requests.count(("GET", fixture.index_key)) == 1
 
 
@@ -66,8 +68,8 @@ def test_random_access_returns_item_with_matching_checksum(packed):
     for i in (0, ITEMS // 2, ITEMS - 1):
         item = ds[i]
         assert item["checksum_ok"]
-        assert item["sha256"] == by_index[item["index"]]["sha256"]
-        assert bytes(item["image"][:2]) == b"\xff\xd8"
+        assert item["sha256"] == by_index[item["index"]]["checksum"]
+        assert bytes(item["image_0"][:2]) == b"\xff\xd8"
     # Positions and stored frame indices can differ.
     assert sorted(ds[i]["index"] for i in range(ITEMS)) == list(range(ITEMS))
 
@@ -103,7 +105,39 @@ def test_obstore_is_off_inside_spawned_dataloader_workers(packed):
 
 def test_exactly_once_detects_duplicates_and_bad_checksums(packed):
     m = packed["manifest"]
-    pairs = [(e["index"], e["sha256"], True) for e in m]
+    pairs = [(e["index"], e["checksum"], True) for e in m]
     assert not streaming.check_exactly_once([*pairs, pairs[0]], m).passed
     bad = [(pairs[0][0], "0" * 64, True), *pairs[1:]]
     assert streaming.check_exactly_once(bad, m).checksum_mismatches == 1
+
+
+def test_rlds_step_roundtrip_preserves_float32_bits_and_canonical_json(staged_rlds, monkeypatch, tmp_path):
+    from struct import pack
+
+    from app.config import settings
+    from app.repo import rlds
+    from app.service import packing, records
+    from tests.fake_b2 import FakeBucket, install_litdata_bucket
+
+    monkeypatch.setattr(settings, "b2_bucket_name", "fixture-bucket")
+    bucket = FakeBucket().install(monkeypatch)
+    install_litdata_bucket(bucket, monkeypatch)
+    fixture = staged_rlds
+    entry = fixture.manifest[0]
+    assert "checksum" in entry, "RLDS staging must record an aggregate step checksum"
+    packing.optimize_version("rlds-sample", 1, fixture.manifest, staging=fixture.staging,
+                             chunk_bytes="4MB", num_workers=1)
+    index = bucket.get_json(records.index_key("rlds-sample", 1))
+    formats = index["config"]["types"]
+    assert set(formats.values()) == {"bytes", "int", "str", "float"}
+    assert "step_json" not in formats
+    dataset = streaming.open_dataset("rlds-sample", 1, tmp_path / "read")
+    source_steps = [step for episode in rlds.iter_shard(fixture.path) for step in episode.steps]
+    for position, (entry, source) in enumerate(zip(fixture.manifest, source_steps, strict=True)):
+        item = dataset[position]
+        assert pack("<7f", *item["state"]) == pack("<7f", *source.state)
+        assert pack("<7f", *item["action"]) == pack("<7f", *source.action)
+        assert item["step_json"] == (fixture.staging / entry["step_json"]["key"]).read_bytes()
+        assert item["checksum_ok"] and item["sha256"] == entry["checksum"]
+        images = {camera["slot"]: (fixture.staging / camera["key"]).read_bytes() for camera in entry["cameras"]}
+        assert [item[f"image_{slot}"] for slot in range(4)] == [images.get(slot, b"") for slot in range(4)]

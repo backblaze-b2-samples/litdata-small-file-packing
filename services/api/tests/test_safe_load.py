@@ -49,11 +49,12 @@ def test_safe_numpy_load_rejects_pickled_object_array(tmp_path, sentinel):
     assert not sentinel
 
 
-@pytest.fixture
-def pickle_index(packed_bridge):
+@pytest.fixture(params=["pickle", "graph", "unknown"])
+def pickle_index(packed_bridge, request):
     bucket, key = packed_bridge.bucket, packed_bridge.index_key
     index = json.loads(bucket.objects[key])
-    index["config"]["data_format"][0] = "pickle"
+    index["config"]["data_format"][13] = request.param
+    index["config"]["types"]["state_0"] = request.param
     bucket.put_json(key, index)
     return packed_bridge
 
@@ -92,7 +93,7 @@ def test_index_guard_fails_closed(packed_bridge, change, tmp_path):
         tree[1]["children_spec"][0]["type"] = "other.CustomType"
         index["config"]["data_spec"] = json.dumps(tree)
     elif change == "fields":
-        del index["config"]["types"]["image"]
+        del index["config"]["types"]["image_0"]
     elif change == "path":
         index["chunks"][0]["filename"] = "../chunk-0-0.bin"
     if change not in ("missing", "oversize", "malformed"):
@@ -104,3 +105,9 @@ def test_index_guard_fails_closed(packed_bridge, change, tmp_path):
         path.write_text("{")
     with pytest.raises(RuntimeError, match="LitData index"):
         streaming.validate_index(path)
+
+
+def test_rlds_index_schema_explicitly_allows_scalar_float():
+    from app.types.bridgedata import BRIDGE_ITEM_SCHEMA
+
+    assert BRIDGE_ITEM_SCHEMA.get("state_0") == BRIDGE_ITEM_SCHEMA.get("action_6") == "float"

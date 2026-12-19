@@ -12,14 +12,15 @@ import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
+from itertools import batched
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from app.repo import b2_bulk, bridgedata
 from app.repo.litdata_storage import cache_root, dataset_uri
-from app.service import bridge_import, records
+from app.service import bridge_import, bridge_steps, records
 from app.service.packing import optimize_version
-from app.types.bridgedata import DEFAULT_SHARD_COUNT, BridgeStepManifestItem
+from app.types.bridgedata import BridgeShard, BridgeStepManifestItem
 from app.types.datasets import JobRef
 from app.types.errors import StorageAccessDenied
 
@@ -84,7 +85,7 @@ def _of(done: int, total: int, unit: str) -> str:
 
 # --- dataset creation ------------------------------------------------------
 
-type RldsCompletion = Callable[[str, list[BridgeStepManifestItem], Path], None]
+type RldsCompletion = Callable[[str, list[BridgeStepManifestItem], Path], dict | None]
 
 
 def _set_version(dataset_id: str, info: dict) -> None:
@@ -102,56 +103,14 @@ def _fail_bridge_import(dataset_id: str, chunk_bytes: str, error: Exception, sel
 
 
 def bridge_dataset_job(
-    record: dict, chunk_bytes: str, workers: int, options: bridge_import.BridgeImport,
+    record: dict, chunk_bytes: str, finish: RldsCompletion, shards: tuple[BridgeShard, ...],
+    allow_download: bool, force_fresh: bool, upload_concurrency: int,
 ) -> bridge_import.BridgePreparation | None:
+    """Stage the selected RLDS shards and complete the queued packed version."""
     did = record["dataset_id"]
     prefix = records.dataset_prefix(did)
-    staging = cache_root() / "staging" / did
-    selected_count = 0
+    selected_count = sum(shard.steps for shard in shards)
     try:
-        started = time.perf_counter()
-        records.set_status(prefix, "running", "discovering BridgeData episodes", persist=False)
-        with bridgedata.BridgeDataSource() as source:
-            inventory = source.select(options.selection, frame_budget=options.frame_budget)
-            selected_count = inventory.frame_count
-            if not selected_count:
-                raise bridgedata.BridgeDataError("BridgeData selection contains no complete episodes within the budget")
-            records.set_job_starting(prefix)
-            _set_version(did, {**queued_version(did, 1, chunk_bytes), "status": "running"})
-            downloading = _Throttle(prefix, "downloading BridgeData JPEGs")
-            manifest = bridge_import.stage_frames(
-                source, inventory, records.bridge_raw_prefix(did), staging,
-                lambda n: downloading(0.45 * n / selected_count),
-            )
-        total_bytes = sum(entry["byte_size"] for entry in manifest)
-        download = bridge_import.StageTiming(time.perf_counter() - started, total_bytes, selected_count)
-        upload = bridge_import.measure_upload(manifest, staging, total_bytes, _Throttle(prefix, "uploading BridgeData JPEGs to B2"))
-        records.update_dataset(did, lambda r: r.update(item_count=selected_count))
-        records.set_status(prefix, "running", f"writing the item manifest to B2 ({selected_count} items)", 0.6)
-        records.write_manifest(did, manifest)
-        started = time.perf_counter()
-        info = _pack(did, 1, manifest, chunk_bytes, workers, staging=staging)
-        pack = bridge_import.StageTiming(time.perf_counter() - started, info["bytes"], info["chunk_count"])
-        return bridge_import.BridgePreparation(inventory, download, upload, pack)
-    except Exception as e:
-        _fail_bridge_import(did, chunk_bytes, e, selected_count)
-        raise
-    finally:
-        shutil.rmtree(staging, ignore_errors=True)
-
-
-def rlds_dataset_job(
-    record: dict, chunk_bytes: str, finish: RldsCompletion, allow_download: bool,
-) -> None:
-    """Prepare the raw step layout and hand it to the version completion operation."""
-    did = record["dataset_id"]
-    prefix = records.dataset_prefix(did)
-    selected_count = 0
-    try:
-        shards = bridgedata.load_shard_catalog()[:DEFAULT_SHARD_COUNT]
-        selected_count = sum(shard.steps for shard in shards)
-        if not selected_count:
-            raise bridgedata.BridgeDataError("BridgeData shard selection contains no steps")
         records.set_job_starting(prefix)
         _set_version(did, {**queued_version(did, 1, chunk_bytes), "status": "running"})
         staging_root = cache_root() / "staging"
@@ -160,15 +119,39 @@ def rlds_dataset_job(
             staging = Path(directory)
             progress = _Throttle(prefix, "staging BridgeData RLDS steps")
             progress(0.0)
-            local_shards = ((shard, bridgedata.download_shard(shard, allow_download=allow_download)) for shard in shards)
+            local_shards: list[tuple[BridgeShard, Path]] = []
+            decode_seconds = 0.0
+
+            def decoded(seconds: float) -> None:
+                nonlocal decode_seconds
+                decode_seconds += seconds
+
+            def fetch_shards():
+                for shard in shards:
+                    path = bridgedata.download_shard(shard, allow_download=allow_download, force_fresh=force_fresh)
+                    local_shards.append((shard, path))
+                    yield shard, path
+
+            started = time.perf_counter()
             manifest = bridge_import.stage_rlds_steps(
-                local_shards, did, staging, lambda n: progress(0.45 * n / selected_count),
+                fetch_shards(), did, staging, lambda n: progress(0.45 * n / selected_count), on_decode=decoded,
             )
-            bridge_import.upload_rlds_steps(manifest, did, staging, _Throttle(prefix, "uploading BridgeData RLDS objects to B2"))
+            download = bridge_import.StageTiming(
+                time.perf_counter() - started, sum(shard.size_bytes for shard in shards), len(shards),
+            )
+            upload = bridge_import.upload_rlds_steps(
+                manifest, did, staging, _Throttle(prefix, "uploading BridgeData RLDS objects to B2"),
+                concurrency=upload_concurrency,
+            )
             records.set_status(prefix, "running", f"writing the step manifest to B2 ({selected_count} steps)", 0.6)
             records.write_manifest(did, manifest)
             records.update_dataset(did, lambda r: r.update(item_count=selected_count))
-            finish(did, manifest, staging)
+            started = time.perf_counter()
+            info = finish(did, manifest, staging)
+            if info is None:
+                return None
+            pack = bridge_import.StageTiming(time.perf_counter() - started, info["bytes"], info["chunk_count"] + 1)
+            return bridge_import.BridgePreparation(tuple(local_shards), download, decode_seconds, upload, pack)
     except Exception as e:
         _fail_bridge_import(did, chunk_bytes, e, selected_count)
         raise
@@ -177,12 +160,20 @@ def rlds_dataset_job(
 def stage_raw_files(
     manifest: list[dict], staging: Path, status: Callable[[float], None], *, raw_prefix: str,
 ) -> None:
-    """Download the original JPEGs to local staging in bounded concurrent batches."""
-    for start in range(0, len(manifest), 500):
-        keys = [bridge_import.manifest_key(entry, raw_prefix) for entry in manifest[start : start + 500]]
-        bodies = b2_bulk.get_many(
-            keys, concurrency=32, on_done=lambda n, offset=start: status((offset + n) / len(manifest)),
-        )
+    """Fetch each raw step object once, checking object and aggregate digests."""
+    for entry in manifest:
+        bridge_steps.validate_objects(entry, raw_prefix)
+    total = sum(1 + len(entry["cameras"]) for entry in manifest)
+    offset = 0
+    for batch in batched(manifest, 100):
+        keys = [obj["key"] for entry in batch for _, obj in bridge_steps.step_objects(entry)]
+        bodies = b2_bulk.get_many(keys, concurrency=32, on_done=lambda n, done=offset: status((done + n) / total))
+        offset += len(keys)
+        cursor = 0
+        for entry in batch:
+            end = cursor + 1 + len(entry["cameras"])
+            bridge_steps.verify_bodies(entry, bodies[cursor:end], strict=True)
+            cursor = end
         for key, body in zip(keys, bodies, strict=True):
             path = staging / key
             path.parent.mkdir(parents=True, exist_ok=True)
@@ -198,14 +189,14 @@ def new_version_job(
         manifest = list(records.read_manifest(dataset_id))
         selected_count = len(manifest)
         _set_version(dataset_id, {**queued_version(dataset_id, version_no, chunk_bytes), "status": "running"})
-        step = f"v{version_no}: downloading raw files from B2"
+        step = f"v{version_no}: downloading raw step objects from B2"
         status = _Throttle(prefix, step)
         status(0.0)
         stage_raw_files(
-            manifest, staging, lambda f: status(0.6 * f, f"{step}: {_of(round(f * len(manifest)), len(manifest), 'items')}"),
+            manifest, staging, lambda f: status(0.6 * f, f"{step}: {f:.0%}"),
             raw_prefix=records.bridge_raw_prefix(dataset_id),
         )
-        _pack(dataset_id, version_no, manifest, chunk_bytes, workers, staging=staging)
+        pack_version(dataset_id, version_no, manifest, chunk_bytes, workers, staging=staging)
     except Exception as e:
         record_failure(prefix, f"v{version_no} failed", e, selected_count)
         _set_version(dataset_id, {**queued_version(dataset_id, version_no, chunk_bytes), "status": "failed"})
@@ -221,7 +212,7 @@ def queued_version(dataset_id: str, version_no: int, chunk_bytes: str) -> dict:
     }
 
 
-def _pack(did: str, version_no: int, manifest: list[dict], chunk_bytes: str, workers: int, *, staging: Path) -> dict:
+def pack_version(did: str, version_no: int, manifest: list[dict], chunk_bytes: str, workers: int, *, staging: Path) -> dict:
     prefix, total = records.dataset_prefix(did), len(manifest)
     step = f"packing v{version_no} with LitData"
     records.set_status(prefix, "running", step, 0.6)

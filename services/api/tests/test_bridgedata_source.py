@@ -674,10 +674,11 @@ def test_shard_download_deadline_stops_before_retry_delay(shard_download):
 
 
 def test_rlds_placeholder_pin_matches_release():
-    from app.service import bridge_import
 
-    assert getattr(bridge_import, "PLACEHOLDER_JPEG_BYTES", None) == 1651
-    assert bridge_import.PLACEHOLDER_JPEG_SHA256 == (
+    from app.service import bridge_steps
+
+    assert bridge_steps.PLACEHOLDER_JPEG_BYTES == 1651
+    assert bridge_steps.PLACEHOLDER_JPEG_SHA256 == (
         "4e207474f920185432bbf3c9a1701c25fba703ebbaabc4aabf4c7c2ca0609309"
     )
 
@@ -734,7 +735,10 @@ def test_rlds_stage_inventory_and_canonical_step_objects(tmp_path, monkeypatch):
             body = rlds_jpeg(value)
             assert (staging / camera_key).read_bytes() == body
             camera_entries.append({"slot": slot, "key": camera_key, "size": len(body), "sha256": sha256(body).hexdigest()})
+        roles = [f"step.json:{sha256(step_json).hexdigest()}\n"]
+        roles.extend(f"image_{camera['slot']}:{camera['sha256']}\n" for camera in camera_entries)
         assert entry == {
+            "checksum": sha256("".join(roles).encode()).hexdigest(),
             **{field: expected[field] for field in ("episode", "step", "shard", "record", "instruction")},
             "index": index, "step_json": {"key": json_key, "size": len(step_json), "sha256": sha256(step_json).hexdigest()},
             "cameras": camera_entries,

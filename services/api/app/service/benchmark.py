@@ -12,8 +12,7 @@ from itertools import batched
 from pathlib import Path
 
 from app.repo import b2_bulk
-from app.service import records
-from app.service.bridge_import import manifest_key
+from app.service import bridge_steps, records
 from app.service.streaming import (
     cache_dir_for,
     check_exactly_once,
@@ -97,35 +96,43 @@ def run_benchmark(
     )
     pairs = digest["pairs"]
     p_requests, p_bytes, chunk_files = packed_requests(cache_dir)
-    expected_digests = {int(entry["index"]): entry["sha256"] for entry in manifest}
+    expected_digests = {int(entry["index"]): entry["checksum"] for entry in manifest}
     packed = _side("packed", pairs, p_bytes, p_requests, PACKED_METHOD, digest["seconds"], expected_digests)
 
     selected_ids = {idx for idx, _, _ in pairs}
     selected = [entry for entry in manifest if limit is None or int(entry["index"]) in selected_ids]
     raw_prefix = records.bridge_raw_prefix(dataset_id)
-    total_keys = len(selected)
+    for entry in selected:
+        bridge_steps.validate_objects(entry, raw_prefix)
+    total_keys = sum(1 + len(entry["cameras"]) for entry in selected)
     counter = b2_bulk.RequestCounter()
     report("per_object", 0.0)
     started = time.perf_counter()
     raw_pairs = []
     raw_bytes = offset = 0
     for batch in batched(selected, concurrency):
-        keys = [manifest_key(entry, raw_prefix) for entry in batch]
+        keys = [obj["key"] for entry in batch for _, obj in bridge_steps.step_objects(entry)]
         bodies = b2_bulk.get_many(
             keys, concurrency=concurrency, counter=counter,
             on_done=lambda n, done=offset: report("per_object", (done + n) / max(total_keys, 1)),
         )
         offset += len(keys)
         raw_bytes += sum(map(len, bodies))
-        for entry, body in zip(batch, bodies, strict=True):
-            raw_pairs.append((int(entry["index"]), sha256(body).hexdigest(), entry["byte_size"] == len(body)))
+        body_offset = 0
+        for entry in batch:
+            end = body_offset + 1 + len(entry["cameras"])
+            value, ok = bridge_steps.verify_bodies(entry, bodies[body_offset:end])
+            raw_pairs.append((int(entry["index"]), value, ok))
+            body_offset = end
     per_seconds = time.perf_counter() - started
     per_object = _side(
         "per_object", raw_pairs, raw_bytes, counter.requests, PER_OBJECT_METHOD, per_seconds, expected_digests,
     )
+    raw_integrity = check_exactly_once(raw_pairs, selected)
     raw_ok = {idx: ok and value == expected_digests[idx] for idx, value, ok in raw_pairs}
     verified_pairs = [(idx, value, ok and raw_ok.get(idx, False)) for idx, value, ok in pairs]
     exactly_once = check_exactly_once(verified_pairs, selected)
+    exactly_once.passed &= raw_integrity.passed and digest["dataset_len"] == len(manifest)
     if limit is not None:
         exactly_once.note = f"Benchmark selected {len(selected)} of {len(manifest)} manifest items."
         exactly_once.passed &= len(selected) == limit

@@ -9,9 +9,10 @@ API stays stateless.
 from datetime import datetime
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, FiniteFloat
 
 from app.types.base import ResponseModel
+from app.types.bridgedata import DEFAULT_SHARD_COUNT
 from app.types.errors import StorageAccessDeniedDetail
 
 JobState = Literal["queued", "running", "succeeded", "failed"]
@@ -41,13 +42,14 @@ class JobStatus(ResponseModel):
 
 
 class DatasetCreate(BaseModel):
-    """Import the default BridgeData V2 subset and pack it into LitData chunks."""
+    """Import leading BridgeData V2 RLDS train shards and pack their steps into LitData chunks."""
 
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=2, max_length=50)
     description: str = Field(default="", max_length=500)
     source: Literal["bridgedata"]
+    shard_count: int = Field(default=DEFAULT_SHARD_COUNT, ge=1, strict=True, description="Number of leading catalog shards.")
     chunk_bytes: Literal["4MB", "16MB", "64MB"] = "16MB"
     optimize_workers: Literal[1, 2, 4] = 2
 
@@ -135,23 +137,30 @@ class RawFileList(ResponseModel):
     next_cursor: str | None = None
 
 
+class CameraView(ResponseModel):
+    slot: int = Field(ge=0, le=3)
+    frame_png_base64: str
+    raw_uri: str | None = None
+
+
 class ItemView(ResponseModel):
-    """One item read by position through StreamingDataset random access (`ds[position]`)."""
+    """One RLDS step read by position through StreamingDataset random access."""
 
     position: int = Field(description="The requested LitData position (0 to item_count - 1), in packing order.")
-    index: int = Field(
-        description="The stored frame's manifest index. Chunks store items in packing order, "
-        "so it can differ from the position."
-    )
-    frame_png_base64: str
-    episode: str | None = None
-    step: int | None = None
-    task: str | None = None
-    source_url: str | None = None
-    license_url: str | None = None
+    index: int = Field(description="The stored step manifest index, which can differ from packing position.")
+    cameras: list[CameraView]
+    episode: str
+    step: int
+    shard: str
+    record: int
+    instruction: str
+    state: list[FiniteFloat] = Field(min_length=7, max_length=7)
+    action: list[FiniteFloat] = Field(min_length=7, max_length=7)
+    source_url: str
+    license_url: str
     raw_uri: str | None = None
     packed_uri: str | None = None
-    sha256: str = Field(description="SHA-256 recomputed from the streamed original file bytes.")
+    sha256: str = Field(description="Aggregate SHA-256 recomputed from packed metadata and camera bytes.")
     manifest_sha256: str
     checksum_ok: bool
     chunk_filename: str | None = None

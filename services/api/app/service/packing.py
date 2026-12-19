@@ -1,4 +1,4 @@
-"""Pack verified BridgeData JPEGs into LitData chunks in manifest order."""
+"""Pack verified BridgeData RLDS steps into LitData chunks in manifest order."""
 
 import functools
 import json
@@ -10,22 +10,48 @@ from concurrent.futures import ThreadPoolExecutor
 from itertools import batched
 from pathlib import Path
 
-from litdata.streaming.serializers import BytesSerializer, IntegerSerializer, StringSerializer
+from litdata.streaming.serializers import (
+    BytesSerializer,
+    FloatSerializer,
+    IntegerSerializer,
+    StringSerializer,
+)
 from litdata.streaming.writer import BinaryWriter
 
 from app.repo import b2_bulk
 from app.repo.litdata_storage import dataset_uri, litdata_version, version_prefix
-from app.service import records
-from app.service.bridge_import import verified_frame
-from app.types.bridgedata import BRIDGE_ITEM_SCHEMA
+from app.service import bridge_steps, records
+from app.service.packed_index import validate_index
+from app.types.bridgedata import BRIDGE_ITEM_SCHEMA, CAMERA_SLOTS, STEP_FLAGS, STEP_PROVENANCE
 
 logger = logging.getLogger(__name__)
 CHUNK_BYTES = {f"{size}MB": size * 1024 * 1024 for size in (4, 16, 64)}
 
 
 def pack_item(entry: dict, staging: Path) -> dict:
-    body = verified_frame(entry, staging)
-    return {field: body if field == "image" else entry[field] for field in BRIDGE_ITEM_SCHEMA}
+    objects = bridge_steps.step_objects(entry)
+    bodies = [(staging / obj["key"]).read_bytes() for _, obj in objects]
+    bridge_steps.verify_bodies(entry, bodies, strict=True)
+    raw_json, *jpegs = bodies
+    metadata = json.loads(raw_json)
+    slots = [camera["slot"] for camera in entry["cameras"]]
+    images = dict(zip(slots, jpegs, strict=True))
+    item = {
+        **{f"image_{slot}": images.get(slot, b"") for slot in CAMERA_SLOTS},
+        "index": entry["index"],
+        **{field: entry[field] for field in STEP_PROVENANCE},
+        **{field: int(metadata[field]) for field in STEP_FLAGS},
+        **{f"{vector}_{i}": float(value) for vector in ("state", "action")
+           for i, value in enumerate(metadata[vector])},
+        "cameras": ",".join(map(str, slots)),
+        "checksum": entry["checksum"],
+    }
+    if (
+        item.keys() != BRIDGE_ITEM_SCHEMA.keys()
+        or bridge_steps.canonical_step_json(bridge_steps.packed_metadata(item)) != raw_json
+    ):
+        raise ValueError(f"BridgeData step {entry['index']} has inconsistent canonical metadata")
+    return item
 
 
 def optimize_version(
@@ -35,11 +61,17 @@ def optimize_version(
     """Serialize locally, then publish chunks before the index through the B2 boundary."""
     started = time.perf_counter()
     prefix = version_prefix(dataset_id, version_no)
+    raw_prefix = records.bridge_raw_prefix(dataset_id)
+    for entry in manifest:
+        bridge_steps.validate_objects(entry, raw_prefix)
     with tempfile.TemporaryDirectory(prefix="bridge-chunks-", dir=staging) as directory:
         output = Path(directory)
         writer = BinaryWriter(
             cache_dir=directory, chunk_bytes=CHUNK_BYTES[chunk_bytes],
-            serializers={"bytes": BytesSerializer(), "int": IntegerSerializer(), "str": StringSerializer()},
+            serializers={
+                "bytes": BytesSerializer(), "int": IntegerSerializer(),
+                "str": StringSerializer(), "float": FloatSerializer(),
+            },
         )
         read_item = functools.partial(pack_item, staging=staging)
         position = 0
@@ -52,8 +84,9 @@ def optimize_version(
                         on_progress(position)
         writer.done()
         # There is one writer. Its worker index already has the final index schema.
-        index_body = next(output.glob("*.index.json")).read_bytes()
-        index = json.loads(index_body)
+        index_path = next(output.glob("*.index.json"))
+        index = validate_index(index_path)
+        index_body = index_path.read_bytes()
         chunks = index["chunks"]
         total = sum(chunk["chunk_size"] for chunk in chunks)
         if index["config"]["data_format"] != list(BRIDGE_ITEM_SCHEMA.values()) or total != len(manifest):
@@ -66,7 +99,7 @@ def optimize_version(
             byte_count += len(body)
         b2_bulk.put_bytes(records.index_key(dataset_id, version_no), index_body, "application/json")
     return _write_version_record(
-        dataset_id, version_no, chunk_bytes, time.perf_counter() - started, len(chunks), total, byte_count,
+        dataset_id, version_no, chunk_bytes, time.perf_counter() - started, len(chunks), total, byte_count + len(index_body),
     )
 
 

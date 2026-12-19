@@ -120,12 +120,19 @@ def write_manifest(dataset_id: str, entries: Sequence[BridgeManifestItem | Bridg
     read_manifest.cache_clear()
 
 
+class UnsupportedManifest(RuntimeError):
+    """A dataset whose raw object layout predates RLDS step manifests."""
+
+
 @lru_cache(maxsize=8)
 def read_manifest(dataset_id: str) -> tuple[dict, ...]:
     body = b2_bulk.get_bytes(manifest_key(dataset_id))
     if body is None:
         return ()
-    return tuple(json.loads(line) for line in body.decode().splitlines() if line.strip())
+    entries = tuple(json.loads(line) for line in body.decode().splitlines() if line.strip())
+    if any("upstream_path" in entry for entry in entries):
+        raise UnsupportedManifest("This legacy loose-JPEG dataset can only be deleted. Import RLDS shards to create a new dataset.")
+    return entries
 
 
 # --- job status ------------------------------------------------------------

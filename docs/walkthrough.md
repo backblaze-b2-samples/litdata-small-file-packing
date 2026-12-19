@@ -15,36 +15,35 @@ bash examples/fetch.sh
 
 - Six JPEGs appear in `examples/bridgedata-v2/`. Open them in step order
   to see how the scene changes across one episode before inspecting
-  the packed frames in step 3. The app imports the default subset directly
-  from BridgeData V2.
+  the packed views in step 3. The app uses the first three official RLDS
+  train shards for the dataset.
 
 **In the app:** Open `http://localhost:3000` and check that "Datasets" is
 available in the sidebar.
 
 ## 2. Create and pack a dataset
 
-In "Datasets", open "New dataset", enter `bridge-fold-cloth`, leave the chunk
+In "Datasets", open "New dataset", enter `bridge-rlds`, leave the chunk
 size at 16 MB, and select "Create and pack".
 
 **Expected:**
 
-- The job discovers JPEG episodes, uploads the original frames, and packs v1.
-- B2 holds both the raw JPEGs and the packed version.
+- The job verifies the RLDS shards, uploads the original camera bytes and step JSON, and packs v1.
+- B2 holds the raw step objects, the manifest and the packed version.
 
 **In the app:** Wait for "Overview" to show the finished job and for the
 packed version to list its chunk files.
 
-## 3. Read a packed camera frame
+## 3. Read a packed step
 
-In "Item inspector", enter `0` and select "Read item". Use the JPEGs in
-`examples/bridgedata-v2/` as a visual reference for the camera view. LitData
-position 0 can refer to a different frame.
+In "Item inspector", enter `0` and select "Read item". The position is the
+location in the packed dataset. The stored index identifies the manifest entry.
 
 **Expected:**
 
-- The preview shows a camera frame, and its checksum matches the raw manifest.
+- The inspector shows the retained camera views, and the aggregate checksum matches the raw manifest.
 
-**In the app:** Check "Episode", "Step", and "Task". The panel shows
+**In the app:** Check "Episode", "Step", "Language instruction", "State", and "Action". The panel shows
 "Checksum matches the raw manifest" and links to "BridgeData V2" and "CC BY 4.0".
 
 ## 4. Train to predict frame order
@@ -69,8 +68,8 @@ Return to the dataset, select "Benchmark reads" in the run panel, and choose
 
 **Expected:**
 
-- The report compares a cold packed read with one GET per original JPEG on the
-  same frames. It shows elapsed time, bytes, and request counts for each side.
+- The report compares a cold packed read with one GET per original camera JPEG
+  and one GET per step JSON for the same manifest steps. It shows elapsed time, bytes, and request counts for each side.
 
 **In the app:** Check that the digests for "Packed (LitData chunks)" and
 "One GET per file" match and both checksum mismatch counts are zero.
@@ -81,8 +80,8 @@ Open "Files" and browse the sample's B2 prefix.
 
 **Expected:**
 
-- Raw JPEGs live in `litdata/raw/bridgedata/bridge-fold-cloth/`. Version files
-  and the raw manifest live in `litdata/optimized/bridge-fold-cloth/`.
+- Raw camera JPEGs and step JSON live in `litdata/raw/bridgedata/bridge-rlds/`. Version files
+  and the raw manifest live in `litdata/optimized/bridge-rlds/`.
   The runs each have a folder under `litdata/reports/`.
 
 **In the app:** Open the `litdata/` folder if it appears in the browser, then
@@ -95,9 +94,8 @@ page, then confirm with "Delete".
 
 **Expected:**
 
-- The app removes this dataset's raw JPEGs, packed versions, and run reports,
+- The app removes this dataset's raw step objects, packed versions, and run reports,
   including the checkpoint.
 
-**In the app:** Check that `bridge-fold-cloth` is absent from "Datasets".
-The optional downloaded JPEGs are local. Remove `examples/bridgedata-v2/` when
-you are finished with them.
+**In the app:** Check that `bridge-rlds` is absent from "Datasets".
+The optional JPEGs and the verified shard cache are local to this checkout.

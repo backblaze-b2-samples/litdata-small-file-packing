@@ -51,20 +51,20 @@ chunk caches use a writable local filesystem. Set `LITDATA_CACHE_DIR` to direct
 chunk caches and dataset staging to a specific disk. To repeat a completed
 setup, remove `.local/gpu-setup.done` and rerun setup.
 
-Verification measures download, upload, and packing on an approximately
-500-frame whole-episode probe. It projects 25,000, 50,000, 100,000, and 200,000
-frames from measured frame and byte rates. Each stage uses the slower
-projection. The CLI imports and packs the largest tier projected to fit within
-3,600 seconds, keeping whole episodes. The benchmark then compares packed
-and per-JPEG reads, and training runs a full epoch on CUDA.
+Verification measures download, upload, and packing for the first pinned
+BridgeData V2 RLDS shard. It projects preparation for each leading catalog
+selection from the measured step and byte rates. Each stage uses the slower
+projection. The CLI uses the largest selection projected to fit within
+3,600 seconds. The benchmark compares packed reads with per-object JPEG and
+JSON reads, and training runs a full epoch on CUDA.
 
 ## Reports and cleanup
 
 Open `.local/gpu-reports/summary.md` for the step results. The report directory
-contains the four projections, measured preparation, read comparison, and
+contains the catalog projections, measured preparation, read comparison, and
 training metrics. Set `REPORT_DIR` to choose a different directory.
 
-The probe and workload each create a dataset inside the GPU prefix. After
+The probe and any larger workload create datasets inside the GPU prefix. After
 collecting the reports, use the web app configured for that prefix to delete
-the `bridge-probe-*` datasets. The app removes the raw JPEGs, packed versions,
+the `bridge-probe-*` datasets. The app removes the raw step objects, packed versions,
 reports, and checkpoints owned by each dataset.

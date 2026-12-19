@@ -1,82 +1,59 @@
 # Feature: Datasets
 
-Import the default BridgeData V2 cloth-folding subset and pack its original
-camera JPEGs into versioned LitData chunks on Backblaze B2.
+Import the first three BridgeData V2 RLDS 1.0.0 train shards and pack one item
+per robot step into versioned LitData chunks on Backblaze B2.
 
-## BridgeData V2 import
+## Create a dataset
 
 On `/datasets`, choose **New dataset**, enter a name, and select **Create and
-pack**. The same import is available from the CLI.
+pack**. The CLI uses the same queued import.
 
 ```bash
 cd services/api
-.venv/bin/python scripts/litpack.py import-bridge --dataset bridge-fold-cloth
+.venv/bin/python scripts/litpack.py import-bridge --dataset bridge-rlds
 ```
 
-The default selection is `datacol2_robot_desk/fold_cloth/25..30`. The importer
-orders each episode by numeric frame step and records the full episode ID,
-task, archive path, raw B2 key, byte count and SHA-256. An opt-in preparation
-probe accepts a frame budget, keeps complete episodes and measures download,
-upload and packing separately. It requires the configured sample root and
-allowed key prefix to be equal and slash-terminated.
+The [shard catalog](../../examples/bridgedata-v2-shards.tsv) pins size, SHA-256,
+episode count and step count in train order. Use `--shard-count 1` to import
+just the first shard. `POST /datasets` also accepts an integer `shard_count`
+between 1 and the catalog length, in addition to the explicit source
+`"bridgedata"`, optional description, chunk size and packing workers.
 
-## API and storage
+## What the importer stores
 
-`POST /datasets` accepts a name, optional description, the explicit
-source `"bridgedata"`, chunk size (4, 16 or 64 MB) and packing workers (1, 2 or 4).
-The API returns 202 and queues the import.
+1. Verify the selected shard bytes against the catalog and cache them locally.
+   The reader checks both TFRecord CRCs on each record and validates the
+   release schema, episode count and step count.
+2. Stage each step under `raw/bridgedata/<id>/<shard>/<record>/<step>/`.
+   Original JPEGs keep their camera slot as `image_N.jpg`. The importer
+   omits placeholder JPEG payloads by size and pinned SHA-256. The canonical
+   `step.json` stores provenance, instruction, state, action, boundary flags
+   and the kept camera slots.
+3. Upload the raw objects, then write `optimized/<id>/raw-manifest.jsonl`.
+   Each entry records the object keys, sizes, digests and aggregate step
+   checksum. The checksum hashes the UTF-8 lines `step.json:<digest>` and
+   `image_N:<digest>` in camera slot order, each ending with a newline.
+4. Pack one item per step using fixed byte slots and scalar metadata, upload
+   the chunks and index, then mark the version ready. Empty byte slots
+   represent omitted cameras. The packed scalars recreate the exact canonical
+   JSON for checksum verification.
 
-- `raw/bridgedata/<id>/` holds the original JPEGs.
-- `optimized/<id>/raw-manifest.jsonl` records each frame's provenance and digest.
-- `optimized/<id>/v<n>/` holds chunks, an index and version metadata. A version
-  becomes ready after the chunk objects and index are present.
-- A new version stages the JPEGs from B2, verifies them against the manifest,
-  and packs the next version in the same order.
+Choose **New version** to fetch each raw JPEG and JSON once, verify their
+object digests and aggregate checksum, and pack another version. Deleting the
+dataset removes its own raw objects, versions and reports. Legacy loose-JPEG
+manifests are rejected for reading and repacking, and their owned prefixes
+can still be deleted.
 
-The API returns 422 for unsupported sources and fields. Old dataset records
-remain visible for deletion. Deleting a dataset removes its own raw objects,
-packed versions and reports. Raw objects previously adopted from a shared
-prefix remain available in the Files browser.
+An incomplete upload leaves the version failed and skips manifest
+publication. A B2 access denial reports the refused prefix and selected step
+count. See the [B2 setup guide](../setup-b2.md) for key permissions.
 
-B2 access failures return the refused key prefix and selected frame count.
-Check the [B2 setup guide](../setup-b2.md) for key permissions.
+## Probe the import
 
-## RLDS shard preparation
-
-The BridgeData V2 RLDS 1.0.0 source reads whole train shards. The
-[shard catalog](../../examples/bridgedata-v2-shards.tsv) lists the original
-shard names, pinned sizes and SHA-256 digests, and verified episode and step
-counts in train order. The first three rows define the default selection.
-
-In the API, `load_shard_catalog()` reads the pins and `download_shard()`
-returns a verified local path in the ignored `examples/bridgedata-v2/` cache.
-Use `allow_download=False` to require a valid cached copy. `iter_shard()`
-verifies the TFRecord checksums and validates each episode against the release
-schema. `summarize_shard()` returns the episode and step counts for a local
-shard. The reader preserves all four JPEG slots and treats the camera flags
-as provenance.
-
-The internal `queue_rlds_dataset()` path uses the same job worker and dataset
-ownership rules. It stages the selected shards in catalog order and writes
-each step under `raw/bridgedata/<id>/<shard>/<record>/<step>/`. The ordinals
-are zero-based and padded to five, five, and four digits respectively.
-`step.json` uses canonical UTF-8 JSON and contains the episode ID, shard and record provenance, instruction,
-state, action, boundary flags and retained camera slots. Each real JPEG is
-stored byte-for-byte as `image_N.jpg` in its original camera slot. The
-importer omits placeholder payloads using their pinned size and SHA-256.
-A step must retain at least one camera.
-
-The worker verifies the staged bytes before upload. After all raw PUTs
-complete, it writes a JSONL manifest with one entry per step and the key, size
-and SHA-256 of each object. The supplied completion operation owns version
-publication. On a partial raw upload the worker records a failed job, skips
-manifest publication, and leaves any written objects under the dataset's
-owned prefix for deletion. An access denial reports the refused prefix and
-selected step count. The product's Create and pack flow uses the loose JPEG
-import described above.
-
-## Verification
-
-The deterministic JPEG fixture covers import, byte identity, failure status,
-repack, and old creation-mode rejection. The opt-in live test checks the
-official source and B2 objects. See [verification](../verification.md#non-live-verification).
+`litpack.py bridge-probe --report <path>` imports the default three shards
+with a fresh verified fetch. Use `--shard-count 1` to probe one shard.
+`SAMPLE_ROOT_PREFIX` and `ALLOWED_KEY_PREFIX` must match the active
+configuration and end in a slash. The report records the projection before
+queueing, actual import stages, raw inventory, and source-to-B2 and packed
+readback for eight representative steps per shard. See
+[verification](../verification.md#non-live-verification).

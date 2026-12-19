@@ -11,7 +11,8 @@ import threading
 import time
 import weakref
 from collections import OrderedDict
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
@@ -22,9 +23,10 @@ from PIL import Image
 
 from app.repo import b2_bulk
 from app.repo.litdata_storage import cache_root, dataset_uri, storage_options
+from app.service import bridge_steps
 from app.service.packed_index import MAX_INDEX_BYTES, InvalidIndex, validate_index
 from app.service.records import index_key
-from app.types.bridgedata import MAX_JPEG_BYTES
+from app.types.bridgedata import MAX_JPEG_BYTES, STEP_FLAGS
 from app.types.runs import ExactlyOnce
 
 MAX_FRAME_DIMENSION = 2048
@@ -43,7 +45,7 @@ def decode_frame(body: bytes) -> Image.Image:
 
 
 class BridgeStreamingDataset(StreamingDataset):
-    """Read verified JPEG bytes or return just their digest for benchmarking."""
+    """Read verified steps or return their aggregate checksum for benchmarking."""
 
     def __init__(self, *args, digest_only: bool = False, **kwargs):
         super().__init__(*args, **kwargs)
@@ -51,13 +53,24 @@ class BridgeStreamingDataset(StreamingDataset):
 
     def __getitem__(self, idx):
         item = super().__getitem__(idx)
-        digest = sha256(item["image"]).hexdigest()
+        metadata = bridge_steps.packed_metadata(item)
+        body = bridge_steps.canonical_step_json(metadata)
+        slots = metadata["camera_slots"]
+        digests = [
+            ("step.json", sha256(body).hexdigest()),
+            *((f"image_{slot}", sha256(item[f"image_{slot}"]).hexdigest()) for slot in slots),
+        ]
+        digest = bridge_steps.aggregate_checksum(digests)
         checked = {
             "index": item["index"],
             "sha256": digest,
-            "checksum_ok": digest == item["sha256"] and item["byte_size"] == len(item["image"]),
+            "checksum_ok": (
+                bool(slots) and item["cameras"] == ",".join(map(str, slots))
+                and all(item[field] in (0, 1) for field in STEP_FLAGS)
+                and digest == item["checksum"]
+            ),
         }
-        return checked if self.digest_only else {**item, **checked, "image": bytes(item["image"])}
+        return checked if self.digest_only else {**item, **metadata, **checked, "step_json": body}
 
 
 def cache_dir_for(purpose: str, dataset_id: str, version_no: int) -> Path:
@@ -113,6 +126,14 @@ def open_dataset(
     return ds
 
 
+@contextmanager
+def temporary_dataset(purpose: str, dataset_id: str, version_no: int) -> Iterator[BridgeStreamingDataset]:
+    parent = cache_dir_for(purpose, dataset_id, version_no)
+    parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=parent) as directory:
+        yield open_dataset(dataset_id, version_no, Path(directory))
+
+
 def make_loader(ds: StreamingDataset, batch_size: int, num_workers: int) -> StreamingDataLoader:
     return StreamingDataLoader(ds, batch_size=batch_size, num_workers=num_workers)
 
@@ -150,7 +171,7 @@ def epoch_digest(
 
 def check_exactly_once(pairs: list[tuple[int, str, bool]], manifest: tuple[dict, ...] | list[dict]) -> ExactlyOnce:
     """Each item read once, none missing, every recomputed sha256 equal to the raw manifest."""
-    expected = {int(e["index"]): e["sha256"] for e in manifest}
+    expected = {int(e["index"]): e["checksum"] for e in manifest}
     indices = [p[0] for p in pairs]
     mismatches = sum(1 for idx, digest, ok in pairs if not ok or expected.get(idx) != digest)
     unique = len(set(indices))

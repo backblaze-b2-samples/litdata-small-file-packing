@@ -12,7 +12,7 @@ from app.runtime import health
 from app.service import files as file_service
 from app.service import model, training
 from main import app as app
-from tests.bridge_fixture import BridgeFixture
+from tests.bridge_fixture import install_rlds_catalog
 from tests.conftest import install_network_guard
 from tests.fake_b2 import FakeBucket, install_litdata_bucket
 
@@ -25,7 +25,7 @@ patch.setattr(settings, "litdata_cache_dir", str(root / "cache"))
 patch.setattr(settings, "download_count_file", str(root / "downloads.json"))
 bucket = FakeBucket().install(patch)
 install_litdata_bucket(bucket, patch)
-BridgeFixture(root / "checksums", sizes=(24, 24, 24, 24), brightness_step=10).install(patch)
+install_rlds_catalog(patch, root, training=True)
 patch.setattr(b2_bulk, "put_file", lambda key, path: bucket.put_bytes(key, Path(path).read_bytes()))
 patch.setattr(health, "check_connectivity", lambda: True)
 patch.setattr(file_service, "list_files", lambda *_args, **_kwargs: [])

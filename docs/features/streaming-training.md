@@ -11,7 +11,7 @@ training pair. The API host selects CUDA, Apple MPS or CPU.
 
 ```bash
 cd services/api
-.venv/bin/python scripts/litpack.py train --dataset bridge-fold-cloth --version 1 --max-steps 200
+.venv/bin/python scripts/litpack.py train --dataset bridge-rlds --version 1 --max-steps 200
 ```
 
 ## How training works
@@ -20,11 +20,11 @@ cd services/api
    A seeded split reserves roughly one fifth of eligible episodes for held-out
    evaluation, with at least one episode on each side.
 2. Validate the local LitData index snapshot before opening the dataset.
-   Stream frames in manifest order and verify each frame's digest and metadata
+   Stream steps in manifest order and verify each step's aggregate checksum and provenance
    before using it.
 3. Pair frames from the same episode and include both orientations. Each pair
    is labelled 1 when the left frame came first and 0 otherwise.
-4. Decode bounded JPEGs to RGB, resize to 48 by 48, and pass the two pixel
+4. Decode the first retained camera per step to bounded RGB, resize to 48 by 48, and pass the two pixel
    tensors through a shared image encoder and binary head. Episode IDs and step
    numbers determine the split and labels.
 5. Evaluate all held-out pairs after training, with updates disabled.

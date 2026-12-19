@@ -53,7 +53,7 @@ same prefix. The app discards the provider's diagnostic message and metadata.
   the API cannot be asked for an unbounded corpus or an arbitrary worker count.
 - Dataset IDs are slugified names matching `^[a-z0-9][a-z0-9-]{0,48}[a-z0-9]$`;
   run IDs are server-generated. Both are checked before any key is built.
-- BridgeData raw keys are derived from the dataset ID and validated archive-relative JPEG paths.
+- BridgeData raw keys are derived from the dataset ID and validated shard, record, step and camera slot ordinals.
 - Packing re-hashes every raw item against its manifest line and fails the
   version on a mismatch.
 - Run reports record a hardware description (OS, architecture, CPU count),

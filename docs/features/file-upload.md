@@ -9,5 +9,5 @@ This page stays only because the kit-owned Vercel runbook
 deployment target for this sample (see [ARCHITECTURE.md](../../ARCHITECTURE.md#deployment)).
 
 Where data comes from instead:
-- [Datasets](datasets.md): import the default BridgeData V2 subset and pack it
+- [Datasets](datasets.md): import the default BridgeData V2 RLDS shards and pack it
 - [File Browser](file-browser.md): browse, preview, download and delete any object in the bucket

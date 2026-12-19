@@ -53,15 +53,15 @@ def frame_pairs(stream: Iterable[dict], episodes: set[str]) -> Iterator[tuple[di
 
 def _validated_frames(dataset: Iterable[dict], manifest: Sequence[dict]) -> Iterator[dict]:
     for index, (frame, expected) in enumerate(zip(dataset, manifest, strict=True)):
-        if frame["index"] != index or not frame["checksum_ok"] or any(
-            frame[key] != expected[key] for key in ("index", "episode", "step", "sha256")
+        if frame["index"] != index or not frame["checksum_ok"] or frame["sha256"] != expected["checksum"] or any(
+            frame[key] != expected[key] for key in ("index", "episode", "step")
         ):
             raise ValueError("Ordered LitData frame does not match the BridgeData manifest")
         yield frame
 
 
 def _pixels(frame: dict) -> torch.Tensor:
-    image = decode_frame(frame["image"]).resize(IMAGE_SIZE, Image.Resampling.BILINEAR)
+    image = decode_frame(frame[f"image_{frame['camera_slots'][0]}"]).resize(IMAGE_SIZE, Image.Resampling.BILINEAR)
     return torch.from_numpy(np.array(image)).permute(2, 0, 1).float().div_(255)
 
 

@@ -76,10 +76,9 @@ async def test_access_denied_from_create_dataset(client, monkeypatch, caplog, pr
 
 
 async def test_access_denied_during_queued_dataset_import(client, monkeypatch, caplog, tmp_path):
-    from tests.bridge_fixture import BridgeFixture
+    from tests.bridge_fixture import install_rlds_catalog
 
-    bridge = BridgeFixture(tmp_path / "checksums")
-    bridge.install(monkeypatch)
+    pins = install_rlds_catalog(monkeypatch, tmp_path)
     put_bytes = b2_bulk.put_bytes
     bucket = FakeBucket().install(monkeypatch)
     monkeypatch.setattr(jobs, "cache_root", lambda: tmp_path)
@@ -88,7 +87,7 @@ async def test_access_denied_during_queued_dataset_import(client, monkeypatch, c
 
     class DeniedUpload:
         def put_object(self, *, Key, Body, ContentType, **kwargs):
-            if Key.startswith(refused_prefix) and "/traj2/" in Key:
+            if Key.startswith(refused_prefix) and Key.endswith("00000/00000/0000/step.json"):
                 raise _storage_failure("AccessDenied", "PutObject")
             bucket.put_bytes(Key, Body, ContentType)
 
@@ -105,9 +104,8 @@ async def test_access_denied_during_queued_dataset_import(client, monkeypatch, c
     assert status["state"] == "failed"
     assert dataset["versions"][0]["status"] == "failed"
     assert records.manifest_key("queued-access-test") not in bucket.objects
-    path = next(iter(bridge.frames)).rsplit("/", 1)[0] + "/"
-    prefix = refused_prefix + path
-    _assert_access_denied(status.get("error") or {}, prefix, len(bridge.frames))
+    prefix = refused_prefix + "00000/00000/0000/"
+    _assert_access_denied(status.get("error") or {}, prefix, sum(pin.steps for pin in pins))
     assert status["message"] == status["error"]["message"]
     _assert_sanitized(response.text, caplog, "AccessDenied", prefix)
 
@@ -129,10 +127,9 @@ def test_access_denied_on_head_is_sanitized(monkeypatch, caplog, code):
 
 
 async def test_access_denied_writing_queued_job_start_status(client, monkeypatch, caplog, tmp_path):
-    from tests.bridge_fixture import BridgeFixture
+    from tests.bridge_fixture import install_rlds_catalog
 
-    bridge = BridgeFixture(tmp_path / "checksums")
-    bridge.install(monkeypatch)
+    pins = install_rlds_catalog(monkeypatch, tmp_path)
     put_bytes, put_json = b2_bulk.put_bytes, b2_bulk.put_json
     bucket = FakeBucket().install(monkeypatch)
     monkeypatch.setattr(b2_bulk, "put_bytes", put_bytes)
@@ -157,7 +154,7 @@ async def test_access_denied_writing_queued_job_start_status(client, monkeypatch
     status = dataset["status"]
     assert status["state"] == "failed"
     assert dataset["versions"][0]["status"] == "failed"
-    _assert_access_denied(status["error"], prefix, len(bridge.frames))
+    _assert_access_denied(status["error"], prefix, sum(pin.steps for pin in pins))
     _assert_sanitized(response.text, caplog, "AccessDenied", prefix)
 
 

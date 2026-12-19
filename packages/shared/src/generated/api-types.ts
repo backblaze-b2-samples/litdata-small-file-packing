@@ -18,6 +18,12 @@ export interface BenchmarkSummary {
   version: number;
 }
 
+export interface CameraView {
+  frame_png_base64: string;
+  raw_uri: string | null;
+  slot: number;
+}
+
 /**
  * One LitData chunk file and the global item range it holds (from
  * index.json).
@@ -62,12 +68,17 @@ export interface Dataset {
   versions: DatasetVersion[];
 }
 
-/** Import the default BridgeData V2 subset and pack it into LitData chunks. */
+/**
+ * Import leading BridgeData V2 RLDS train shards and pack their steps into
+ * LitData chunks.
+ */
 export interface DatasetCreate {
   chunk_bytes?: string;
   description?: string;
   name: string;
   optimize_workers?: number;
+  /** Number of leading catalog shards. */
+  shard_count?: number;
   source: string;
 }
 
@@ -232,21 +243,20 @@ export interface HealthStatus {
   status: string;
 }
 
-/**
- * One item read by position through StreamingDataset random access
- * (`ds[position]`).
- */
+/** One RLDS step read by position through StreamingDataset random access. */
 export interface ItemView {
+  action: number[];
+  cameras: CameraView[];
   checksum_ok: boolean;
   chunk_filename: string | null;
-  episode: string | null;
-  frame_png_base64: string;
+  episode: string;
   /**
-   * The stored frame's manifest index. Chunks store items in packing
-   * order, so it can differ from the position.
+   * The stored step manifest index, which can differ from packing
+   * position.
    */
   index: number;
-  license_url: string | null;
+  instruction: string;
+  license_url: string;
   manifest_sha256: string;
   packed_uri: string | null;
   /**
@@ -255,11 +265,13 @@ export interface ItemView {
    */
   position: number;
   raw_uri: string | null;
-  /** SHA-256 recomputed from the streamed original file bytes. */
+  record: number;
+  /** Aggregate SHA-256 recomputed from packed metadata and camera bytes. */
   sha256: string;
-  source_url: string | null;
-  step: number | null;
-  task: string | null;
+  shard: string;
+  source_url: string;
+  state: number[];
+  step: number;
 }
 
 /**

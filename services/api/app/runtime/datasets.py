@@ -45,6 +45,7 @@ def list_datasets_endpoint(cursor: str | None = None, limit: int = 50):
 
 @router.post("/datasets", response_model=Dataset, status_code=202)
 def create_dataset_endpoint(req: DatasetCreate):
+    """Queue a BridgeData V2 RLDS import and pack its first version."""
     return _call(datasets.create_dataset, req)
 
 

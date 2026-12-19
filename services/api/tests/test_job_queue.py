@@ -12,7 +12,6 @@ import pytest
 from app.repo import b2_bulk
 from app.service import jobs, records
 from app.types.datasets import JobRef
-from tests.bridge_fixture import EPISODE
 from tests.fake_b2 import FakeBucket
 
 
@@ -59,21 +58,20 @@ def test_job_is_running_as_soon_as_the_worker_picks_it_up(bucket):
     assert seen == ["running"]
 
 
-def test_new_version_marks_its_version_running_before_downloading(bucket, monkeypatch, tmp_path):
-    path = f"{EPISODE}/images0/im_0.jpg"
-    manifest = ({"index": 0, "upstream_path": path, "raw_key": records.bridge_raw_prefix("fleet") + path},)
+def test_new_version_marks_its_version_running_before_downloading(bucket, monkeypatch, tmp_path, staged_rlds):
+    manifest = staged_rlds.manifest
     monkeypatch.setattr(records, "read_manifest", lambda _did: manifest)
     monkeypatch.setattr(jobs, "cache_root", lambda: tmp_path)
     states: list[str] = []
     monkeypatch.setattr(jobs, "_set_version", lambda _did, info: states.append(info["status"]))
 
-    def fake_get_many(keys, concurrency=32, counter=None, on_done=None):
+    def fake_get_many(keys, **kwargs):
         states.append("download")
-        return [b"x" for _ in keys]
+        return [(staged_rlds.staging / key).read_bytes() for key in keys]
 
     monkeypatch.setattr(b2_bulk, "get_many", fake_get_many)
     monkeypatch.setattr(jobs, "optimize_version", lambda *a, **k: {"version": 2, "chunk_count": 1, "status": "succeeded"})
-    jobs.new_version_job("fleet", 2, "16MB", 1)
+    jobs.new_version_job("rlds-sample", 2, "16MB", 1)
     assert states[:2] == ["running", "download"]
 
 
@@ -88,7 +86,7 @@ def test_pack_step_text_counts_items(bucket, monkeypatch, tmp_path):
         return {"version": 1, "chunk_count": 2, "status": "succeeded"}
 
     monkeypatch.setattr(jobs, "optimize_version", fake_optimize)
-    jobs._pack("fleet", 1, [{}] * 2000, "16MB", 1, staging=tmp_path)
+    jobs.pack_version("fleet", 1, [{}] * 2000, "16MB", 1, staging=tmp_path)
     assert "packing v1 with LitData: 1,000 of 2,000 items" in steps
 
 
@@ -134,7 +132,7 @@ def test_pack_step_says_so_when_every_item_is_packed(bucket, monkeypatch, tmp_pa
         return {"version": 1, "chunk_count": 2, "status": "succeeded"}
 
     monkeypatch.setattr(jobs, "optimize_version", fake_optimize)
-    jobs._pack("fleet", 1, [{}] * 2000, "16MB", 1, staging=tmp_path)
+    jobs.pack_version("fleet", 1, [{}] * 2000, "16MB", 1, staging=tmp_path)
     assert any(s.startswith("packing v1 with LitData: all 2,000 items packed") for s in steps), steps
 
 
@@ -161,10 +159,9 @@ async def test_queued_bridge_import_reports_sanitized_access_denied(client, buck
     from botocore.exceptions import ClientError
 
     from app.repo.b2_errors import storage_operation
-    from tests.bridge_fixture import BridgeFixture
+    from tests.bridge_fixture import install_rlds_catalog
 
-    fixture = BridgeFixture(tmp_path / "digests")
-    fixture.install(monkeypatch)
+    pins = install_rlds_catalog(monkeypatch, tmp_path)
     monkeypatch.setattr(jobs, "cache_root", lambda: tmp_path)
     records.read_manifest.cache_clear()
     private = "bucket-private key-private endpoint-private request-private raw-provider-text"
@@ -186,46 +183,9 @@ async def test_queued_bridge_import_reports_sanitized_access_denied(client, buck
     assert status["state"] == "failed"
     assert status["error"]["prefix"] in refused
     assert status["error"]["prefix"].startswith("litdata/raw/bridgedata/denied-bridge/")
-    assert status["error"]["selected_count"] == 5
+    assert status["error"]["selected_count"] == sum(pin.steps for pin in pins)
     assert "docs/setup-b2.md" in status["error"]["message"]
     assert all(part not in str(status) + caplog.text for part in private.split())
-
-
-def test_bridge_probe_reports_the_real_preparation_stages(bucket, monkeypatch, tmp_path):
-    import json
-
-    from app.config import settings
-    from scripts.litpack import main
-    from tests.bridge_fixture import BridgeFixture
-
-    scope = "litdata/sample/probe/"
-    monkeypatch.setenv("SAMPLE_ROOT_PREFIX", scope)
-    monkeypatch.setenv("ALLOWED_KEY_PREFIX", scope)
-    monkeypatch.setattr(settings, "sample_root_prefix", scope)
-    monkeypatch.setattr(settings, "allowed_key_prefix", scope)
-    monkeypatch.setattr(jobs, "cache_root", lambda: tmp_path)
-    bridge = BridgeFixture(tmp_path / "digests")
-    bridge.install(monkeypatch)
-    report = tmp_path / "report.json"
-    assert main(["bridge-probe", "--frames", "4", "--report", str(report)]) == 0
-    result = json.loads(report.read_text())
-    assert set(result) == {"host", "date", "versions", "default_subset", "frames", "episodes", "download", "upload", "pack", "b2_prefix"}
-    assert set(result["host"]) == {"os", "model", "os_version", "python"}
-    assert set(result["versions"]) == {"litdata", "torch", "python"}
-    assert result["date"].endswith("+00:00")
-    assert result["default_subset"] == "datacol2_robot_desk/fold_cloth/25..30"
-    assert (result["frames"], result["episodes"], result["b2_prefix"]) == (3, 1, scope)
-    assert all(key.startswith(scope) for key in bucket.objects)
-    for stage in ("download", "upload", "pack"):
-        assert set(result[stage]) == {"seconds", "bytes", "objects", "mb_per_s", "objects_per_s"} | (
-            {"input_frames"} if stage == "pack" else set()
-        )
-        assert all(value > 0 for value in result[stage].values())
-    assert result["download"]["bytes"] == result["upload"]["bytes"] == sum(map(len, list(bridge.frames.values())[:3]))
-    assert result["download"]["objects"] == result["upload"]["objects"] == result["pack"]["input_frames"] == 3
-    chunks = [body for key, body in bucket.objects.items() if key.endswith(".bin")]
-    assert result["pack"]["objects"] == len(chunks)
-    assert result["pack"]["bytes"] == sum(map(len, chunks))
 
 
 @pytest.mark.parametrize("root, allowed", [(None, None), ("scope/", "other/"), ("scope", "scope"), ("/", "/")])
@@ -238,8 +198,8 @@ def test_bridge_probe_refuses_unconfined_prefix_before_storage(bucket, monkeypat
         else:
             monkeypatch.setenv(name, value)
     report = tmp_path / "report.json"
-    assert main(["bridge-probe", "--frames", "4", "--report", str(report)]) == 1
-    assert not bucket.objects and not report.exists()
+    assert main(["bridge-probe", "--shard-count", "1", "--report", str(report)]) == 1
+    assert not bucket.objects and '"error"' in report.read_text()
 
 
 @pytest.mark.parametrize("failure", ["access-denied", "partial-write"])
@@ -276,7 +236,7 @@ async def test_queued_rlds_upload_failure_leaves_no_ready_state(client, bucket, 
 
     monkeypatch.setattr(b2_bulk, "put_bytes", put_bytes)
     packed = []
-    _, future = queue(DatasetCreate(name="Queued RLDS", source="bridgedata"), lambda *args: packed.append(args))
+    _, future = queue(DatasetCreate(name="Queued RLDS", source="bridgedata", shard_count=1), lambda *args: packed.append(args))
     future.result(timeout=5)
     response = await client.get(f"/datasets/{dataset_id}")
     assert response.status_code == 200

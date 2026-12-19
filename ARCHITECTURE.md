@@ -4,10 +4,10 @@
 ## Components
 
 <!-- gen:begin arch-components -->
-Pack BridgeData V2 camera frames into LitData chunks on Backblaze B2. Inspect frames by position, train a PyTorch model to predict frame order, and compare packed and per-file reads.
+Pack BridgeData V2 RLDS steps into LitData chunks on Backblaze B2. Inspect steps by position, train a PyTorch model to predict frame order, and compare packed and per-file reads.
 
 - **apps/web/** - Next.js 16, React 19, Tailwind v4, shadcn/ui, TanStack Query, Recharts
-  - Datasets (`/datasets`) - import BridgeData V2 JPEGs and pack them into versioned LitData chunks
+  - Datasets (`/datasets`) - import BridgeData V2 RLDS shards and pack their steps into versioned LitData chunks
   - Chunk Explorer (`/datasets/[id]`) - browse one dataset's chunks, index and raw files
   - Item Inspector (`/datasets/[id]`) - read the item at any position through StreamingDataset
   - Streaming Training (`/runs`) - train a frame-order model on CUDA, MPS or CPU
@@ -52,9 +52,9 @@ runtime/   FastAPI routes - calls service, never repo directly
 
 | Module | Role |
 | --- | --- |
-| `service/bridge_import.py` | Stage verified BridgeData V2 JPEGs and build the raw manifest |
+| `service/bridge_import.py` | Stage verified BridgeData V2 RLDS steps and build the raw manifest |
 | `service/records.py` | Key layout and the JSON records in B2 (`dataset.json`, `raw-manifest.jsonl`, `status.json`) |
-| `service/packing.py` | Write verified JPEGs and frame metadata into versioned LitData chunks |
+| `service/packing.py` | Write verified JPEG slots and step scalars into versioned LitData chunks |
 | `service/streaming.py` | `BridgeStreamingDataset`, `StreamingDataLoader` wiring, epoch digest and exactly-once check, random access |
 | `service/model.py`, `service/training.py` | Shared image encoder, episode holdout and frame-order training (CUDA, MPS, CPU) |
 | `service/benchmark.py` | Cold packed epoch vs one GET per raw file on the same items |
@@ -91,9 +91,9 @@ services/api/
 ## LitData storage boundary
 
 The BridgeData importer writes chunks locally through LitData's binary writer
-with the bytes, int and str serializers. The B2 repository adapter uploads
+with the bytes, int, str and float serializers. The B2 repository adapter uploads
 the chunk objects before the index. Repacking uses the same writer after
-staging and verifying the original JPEG objects.
+staging and verifying the original step JSON and JPEG objects.
 
 `repo/litdata_storage.py` is the only place LitData learns about B2. Findings
 for the pinned `litdata==0.2.76`, confirmed by reading the installed source and
@@ -175,10 +175,10 @@ External provisioning and deployment remain explicit user-approved actions.
 
 <!-- gen:begin arch-external-services -->
 - **Backblaze B2 (S3-compatible API)** - reached only through `services/api/app/repo/`, using:
-  - `put_object` - store original BridgeData V2 JPEGs, dataset records, run reports and checkpoints
+  - `put_object` - store original camera JPEGs, step JSON, dataset records, run reports and checkpoints
   - `packed chunk upload` - upload locally packed LitData chunks and index.json through the sample boto3 client
   - `LitData streaming download` - StreamingDataLoader epochs fetch whole chunks into the local cache, and random access fetches one item's bytes with ranged GETs, both through the same boto3 configuration
-  - `get_object` - one-request-per-JPEG comparison and staging raw frames for a new version
+  - `get_object` - per-object read comparison and staging raw step objects for a new version
   - `list_objects_v2` - datasets, chunk explorer, raw files and the full-bucket listing
   - `head_object` - file metadata and the /health connectivity probe
   - `presigned GET` - frame previews, chunk and checkpoint downloads
@@ -195,7 +195,7 @@ See [docs/SECURITY.md](docs/SECURITY.md) for full security documentation.
 
 ## Data Flows
 
-- **Create dataset**: `POST /datasets` (202) -> discover BridgeData episodes -> stage and upload verified JPEGs -> write manifest -> write LitData chunks, index and ready version.
+- **Create dataset**: `POST /datasets` (202) -> verify BridgeData RLDS shards -> stage and upload verified step objects -> write manifest -> write LitData chunks, index and ready version.
 - **New version**: `POST /datasets/{id}/versions` -> stage the original JPEGs from B2, verify digests and pack the next version.
 - **Inspect item**: `GET .../items/{position}` -> `StreamingDataset[position]` -> two ranged GETs on the chunk (the item's offset pair, then its bytes; nothing cached) -> re-hash against the manifest -> response carries the position and the stored item's own index
 - **Train**: `POST /runs` -> split episodes -> stream ordered pairs from a validated LitData index -> train on pixels and evaluate held-out pairs -> save loss, accuracy, counts and checkpoint.
@@ -292,7 +292,7 @@ Generated - **never hand-edit**; change the source and re-run the command:
 ## Core Features
 
 <!-- gen:begin arch-core-features -->
-- [Datasets](docs/features/datasets.md) - import BridgeData V2 JPEGs and pack them into versioned LitData chunks
+- [Datasets](docs/features/datasets.md) - import BridgeData V2 RLDS shards and pack their steps into versioned LitData chunks
 - [Chunk Explorer](docs/features/chunk-explorer.md) - browse one dataset's chunks, index and raw files
 - [Item Inspector](docs/features/item-inspector.md) - read the item at any position through StreamingDataset
 - [Streaming Training](docs/features/streaming-training.md) - train a frame-order model on CUDA, MPS or CPU

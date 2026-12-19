@@ -148,8 +148,9 @@ def test_run_benchmark_reports_each_phase(packed_bridge):
         packed_bridge.dataset, 1, packed_bridge.manifest,
         items=None, batch_size=2, num_workers=0, on_progress=lambda phase, f: calls.append((phase, f)),
     )
-    assert ("packed", 1.0) in calls and ("packed", 0.4) in calls
-    assert ("per_object", 1.0) in calls and ("per_object", 0.2) in calls
+    assert ("packed", 1.0) in calls and ("packed", 2 / len(packed_bridge.manifest)) in calls
+    raw_count = sum(1 + len(entry["cameras"]) for entry in packed_bridge.manifest)
+    assert ("per_object", 1.0) in calls and ("per_object", 1 / raw_count) in calls
     assert calls.index(("per_object", 0.0)) == calls.index(("packed", 1.0)) + 1
 
 

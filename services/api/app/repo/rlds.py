@@ -1,10 +1,11 @@
 """Read the official BridgeData V2 RLDS 1.0.0 train shard format."""
 
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from math import isfinite, prod
 from pathlib import Path
 from struct import unpack
+from time import perf_counter
 from typing import BinaryIO, cast
 
 from app.repo.rlds_wire import RldsFormatError as RldsFormatError
@@ -266,11 +267,17 @@ def decode_episode(payload: bytes, record_ordinal: int, *, include_file_path: bo
     return RldsEpisode(record_ordinal, metadata, tuple(steps))
 
 
-def iter_shard(path: Path, *, include_file_path: bool = True) -> Iterator[RldsEpisode]:
+def iter_shard(
+    path: Path, *, include_file_path: bool = True, on_decode: Callable[[float], None] | None = None,
+) -> Iterator[RldsEpisode]:
     """Read episodes in file order with a zero-based record ordinal."""
     with path.open("rb") as stream:
         for ordinal, payload in enumerate(iter_records(stream)):
-            yield decode_episode(payload, ordinal, include_file_path=include_file_path)
+            started = perf_counter()
+            episode = decode_episode(payload, ordinal, include_file_path=include_file_path)
+            if on_decode is not None:
+                on_decode(perf_counter() - started)
+            yield episode
 
 
 def summarize_shard(path: Path) -> tuple[int, int]:

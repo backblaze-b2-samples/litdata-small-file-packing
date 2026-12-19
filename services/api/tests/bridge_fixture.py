@@ -188,8 +188,46 @@ def pinned_step_shard(path, *, ordinal=7, file_path=b"fixture/repeated/path"):
 
 
 def patch_placeholder(monkeypatch):
-    from app.service import bridge_import
+    from app.service import bridge_steps
 
     black = rlds_jpeg(0)
     assert len(black) == 1651
-    monkeypatch.setattr(bridge_import, "PLACEHOLDER_JPEG_SHA256", sha256(black).hexdigest(), raising=False)
+    monkeypatch.setattr(bridge_steps, "PLACEHOLDER_JPEG_SHA256", sha256(black).hexdigest())
+
+
+def install_rlds_catalog(monkeypatch, directory, *, shard_count=3, training=False):
+    """Use real verified cache reads for complete synthetic RLDS shards."""
+    from app.repo import bridgedata
+
+    patch_placeholder(monkeypatch)
+    pins = []
+    for ordinal in range(shard_count):
+        path = directory / f"fixture-{ordinal}.tfrecord"
+        if training:
+            steps = 24
+            episodes = []
+            for episode in range(4):
+                features = rlds_features(episode % 2)
+                for key, (kind, values) in features.items():
+                    if key.startswith("steps/"):
+                        features[key] = kind, values[:len(values) // 2] * steps
+                features["steps/observation/image_0"] = 1, [rlds_jpeg(10 * (i + 1)) for i in range(steps)]
+                features["steps/observation/image_1"] = 1, [rlds_jpeg(0)] * steps
+                features["steps/observation/image_2"] = 1, [rlds_jpeg(0)] * steps
+                features["steps/is_first"] = 3, [1] + [0] * (steps - 1)
+                features["steps/is_last"] = features["steps/is_terminal"] = 3, [0] * (steps - 1) + [1]
+                episodes.append(rlds_record(encode_rlds_example(features.items())))
+            body = b"".join(episodes)
+            path.write_bytes(body)
+            pin = BridgeShard(
+                f"bridge_dataset-train.tfrecord-{ordinal:05d}-of-01024",
+                len(body), sha256(body).hexdigest(), len(episodes), steps * len(episodes),
+            )
+        else:
+            pin = pinned_step_shard(path, ordinal=ordinal, file_path=f"fixture/{ordinal}".encode())
+        path.replace(directory / f"{pin.sha256}.tfrecord")
+        pins.append(pin)
+    download = bridgedata.download_shard
+    monkeypatch.setattr(bridgedata, "load_shard_catalog", lambda: tuple(pins))
+    monkeypatch.setattr(bridgedata, "download_shard", lambda pin, **kw: download(pin, cache_dir=directory, **kw))
+    return tuple(pins)

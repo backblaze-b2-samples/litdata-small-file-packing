@@ -44,6 +44,38 @@
         "title": "BenchmarkSummary",
         "type": "object"
       },
+      "CameraView": {
+        "properties": {
+          "frame_png_base64": {
+            "title": "Frame Png Base64",
+            "type": "string"
+          },
+          "raw_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Uri"
+          },
+          "slot": {
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Slot",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slot",
+          "frame_png_base64",
+          "raw_uri"
+        ],
+        "title": "CameraView",
+        "type": "object"
+      },
       "ChunkInfo": {
         "description": "One LitData chunk file and the global item range it holds (from index.json).",
         "properties": {
@@ -203,7 +235,7 @@
       },
       "DatasetCreate": {
         "additionalProperties": false,
-        "description": "Import the default BridgeData V2 subset and pack it into LitData chunks.",
+        "description": "Import leading BridgeData V2 RLDS train shards and pack their steps into LitData chunks.",
         "properties": {
           "chunk_bytes": {
             "default": "16MB",
@@ -235,6 +267,13 @@
               4
             ],
             "title": "Optimize Workers",
+            "type": "integer"
+          },
+          "shard_count": {
+            "default": 3,
+            "description": "Number of leading catalog shards.",
+            "minimum": 1.0,
+            "title": "Shard Count",
             "type": "integer"
           },
           "source": {
@@ -887,8 +926,24 @@
         "type": "object"
       },
       "ItemView": {
-        "description": "One item read by position through StreamingDataset random access (`ds[position]`).",
+        "description": "One RLDS step read by position through StreamingDataset random access.",
         "properties": {
+          "action": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 7,
+            "minItems": 7,
+            "title": "Action",
+            "type": "array"
+          },
+          "cameras": {
+            "items": {
+              "$ref": "#/components/schemas/CameraView"
+            },
+            "title": "Cameras",
+            "type": "array"
+          },
           "checksum_ok": {
             "title": "Checksum Ok",
             "type": "boolean"
@@ -905,35 +960,21 @@
             "title": "Chunk Filename"
           },
           "episode": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Episode"
-          },
-          "frame_png_base64": {
-            "title": "Frame Png Base64",
+            "title": "Episode",
             "type": "string"
           },
           "index": {
-            "description": "The stored frame's manifest index. Chunks store items in packing order, so it can differ from the position.",
+            "description": "The stored step manifest index, which can differ from packing position.",
             "title": "Index",
             "type": "integer"
           },
+          "instruction": {
+            "title": "Instruction",
+            "type": "string"
+          },
           "license_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "License Url"
+            "title": "License Url",
+            "type": "string"
           },
           "manifest_sha256": {
             "title": "Manifest Sha256",
@@ -966,52 +1007,48 @@
             ],
             "title": "Raw Uri"
           },
+          "record": {
+            "title": "Record",
+            "type": "integer"
+          },
           "sha256": {
-            "description": "SHA-256 recomputed from the streamed original file bytes.",
+            "description": "Aggregate SHA-256 recomputed from packed metadata and camera bytes.",
             "title": "Sha256",
             "type": "string"
           },
+          "shard": {
+            "title": "Shard",
+            "type": "string"
+          },
           "source_url": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Source Url"
+            "title": "Source Url",
+            "type": "string"
+          },
+          "state": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 7,
+            "minItems": 7,
+            "title": "State",
+            "type": "array"
           },
           "step": {
-            "anyOf": [
-              {
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Step"
-          },
-          "task": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "title": "Task"
+            "title": "Step",
+            "type": "integer"
           }
         },
         "required": [
           "position",
           "index",
-          "frame_png_base64",
+          "cameras",
           "episode",
           "step",
-          "task",
+          "shard",
+          "record",
+          "instruction",
+          "state",
+          "action",
           "source_url",
           "license_url",
           "raw_uri",
@@ -2018,6 +2055,7 @@
         ]
       },
       "post": {
+        "description": "Queue a BridgeData V2 RLDS import and pack its first version.",
         "operationId": "create_dataset_endpoint_datasets_post",
         "requestBody": {
           "content": {

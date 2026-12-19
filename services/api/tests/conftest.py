@@ -53,13 +53,11 @@ async def client():
 
 @pytest.fixture
 def packed_bridge(monkeypatch, tmp_path, request):
-    """Run the production BridgeData pack against fixture JPEGs and an in-memory B2."""
+    """Run the production BridgeData pack against fixture RLDS shards and an in-memory B2."""
     from app.config import settings
     from app.repo import bridgedata
-    from app.service import packing, records, streaming
-    from app.service.bridge_import import stage_frames
-    from app.types.bridgedata import DEFAULT_SELECTION
-    from tests.bridge_fixture import BridgeFixture
+    from app.service import bridge_import, bridge_steps, packing, records, streaming
+    from tests.bridge_fixture import install_rlds_catalog
     from tests.fake_b2 import FakeBucket, install_litdata_bucket
 
     monkeypatch.setattr(settings, "sample_root_prefix", "litdata/private-run/phase/")
@@ -68,18 +66,18 @@ def packed_bridge(monkeypatch, tmp_path, request):
     bucket = FakeBucket().install(monkeypatch)
     mode = getattr(request, "param", None)
     training = mode == "training"
-    options = {"sizes": (24, 24, 24, 24), "brightness_step": 10} if training else {}
     if mode == "workers":
-        monkeypatch.setitem(packing.CHUNK_BYTES, "4MB", 3000)
-    source = BridgeFixture(tmp_path / "checksums", **options)
+        monkeypatch.setitem(packing.CHUNK_BYTES, "4MB", 7100)
+    pins = install_rlds_catalog(monkeypatch, tmp_path, shard_count=1, training=training)
     dataset = "bridge-fixture"
     raw_prefix = records.bridge_raw_prefix(dataset)
     staging = tmp_path / "staging"
-    with bridgedata.BridgeDataSource(transport=source.transport, manifest_path=source.manifest_path) as bridge:
-        inventory = bridge.select(DEFAULT_SELECTION)
-        manifest = stage_frames(bridge, inventory, raw_prefix, staging, lambda _: None)
+    manifest = bridge_import.stage_rlds_steps(
+        ((pin, bridgedata.download_shard(pin, allow_download=False)) for pin in pins), dataset, staging, lambda _: None,
+    )
     for entry in manifest:
-        bucket.put_bytes(entry["raw_key"], (staging / entry["raw_key"]).read_bytes())
+        for _, obj in bridge_steps.step_objects(entry):
+            bucket.put_bytes(obj["key"], (staging / obj["key"]).read_bytes())
     version = packing.optimize_version(
         dataset, 1, manifest if training else list(reversed(manifest)), staging=staging,
         chunk_bytes="4MB", num_workers=1,
@@ -92,7 +90,7 @@ def packed_bridge(monkeypatch, tmp_path, request):
     requests = install_litdata_bucket(bucket, monkeypatch)
     yield SimpleNamespace(
         bucket=bucket, dataset=dataset, manifest=manifest, requests=requests, index_key=index_key,
-        frames=source.frames, raw_prefix=raw_prefix,
+        raw_prefix=raw_prefix,
     )
     streaming.forget_dataset(dataset)
     records.read_manifest.cache_clear()
@@ -164,3 +162,16 @@ def isolate_download_counter(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "download_count_file", str(counter_path))
     monkeypatch.setattr(counter, "_count", 0)
     yield
+
+
+@pytest.fixture
+def staged_rlds(monkeypatch, tmp_path):
+    from app.service import bridge_import
+    from tests.bridge_fixture import patch_placeholder, pinned_step_shard
+
+    patch_placeholder(monkeypatch)
+    path = tmp_path / "sample.tfrecord"
+    shard = pinned_step_shard(path)
+    staging = tmp_path / "raw-staging"
+    manifest = bridge_import.stage_rlds_steps(((shard, path),), "rlds-sample", staging, lambda _: None)
+    return SimpleNamespace(staging=staging, manifest=manifest, shard=shard, path=path)

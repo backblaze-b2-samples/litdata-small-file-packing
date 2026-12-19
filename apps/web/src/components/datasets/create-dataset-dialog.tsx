@@ -27,7 +27,7 @@ export function CreateDatasetDialog() {
   const onSubmit = (values: DatasetCreateValues) =>
     create.mutate(toDatasetCreate(values), {
       onSuccess: (dataset) => {
-        toast.success("Dataset queued", { description: "Importing BridgeData V2 JPEGs and packing v1 with LitData." });
+        toast.success("Dataset queued", { description: "Importing BridgeData V2 RLDS steps and packing v1 with LitData." });
         setOpen(false);
         form.reset(DEFAULT_DATASET_FORM);
         router.push(`/datasets/${dataset.dataset_id}`);
@@ -49,7 +49,7 @@ export function CreateDatasetDialog() {
         <DialogHeader>
           <DialogTitle>New dataset</DialogTitle>
           <DialogDescription>
-            Imports camera frames from the default BridgeData V2 cloth-folding subset, then packs the original JPEGs into LitData chunks on B2.
+            Imports the first three BridgeData V2 RLDS train shards and packs camera views and step metadata into LitData chunks on B2.
           </DialogDescription>
         </DialogHeader>
         <Form {...form}>
@@ -61,7 +61,7 @@ export function CreateDatasetDialog() {
                 <FormItem>
                   <FormLabel>Name</FormLabel>
                   <FormControl>
-                    <Input placeholder="bridge-fold-cloth" autoComplete="off" {...field} />
+                    <Input placeholder="bridge-rlds" autoComplete="off" {...field} />
                   </FormControl>
                   <FormDescription>2 to 50 characters. Lowercased into the dataset ID used in every key.</FormDescription>
                   <FormMessage />
@@ -75,7 +75,7 @@ export function CreateDatasetDialog() {
                 <FormItem>
                   <FormLabel>Description (optional)</FormLabel>
                   <FormControl>
-                    <Textarea className="resize-none" placeholder="Cloth-folding episodes" {...field} />
+                    <Textarea className="resize-none" placeholder="BridgeData V2 robot episodes" {...field} />
                   </FormControl>
                   <FormMessage />
                 </FormItem>

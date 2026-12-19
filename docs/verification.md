@@ -84,7 +84,7 @@ thing to go look at, not the boot.
 ## App verification specs
 
 `playwright.config.ts` declares two projects over one `e2e/` tree. `chromium`
-(`pnpm test:e2e`) is the committed offline BridgeData suite. It runs Next.js and a fixture API on loopback, imports deterministic JPEGs, inspects a frame, and trains a model. The API blocks external connections. `verify`
+(`pnpm test:e2e`) is the committed offline BridgeData suite. It runs Next.js and a fixture API on loopback, imports deterministic RLDS shards, inspects a step, and trains a model. The API blocks external connections. `verify`
 (`pnpm test:verify`) runs the throwaway, app-specific specs that a verification
 pass writes into `apps/web/e2e/verify/`.
 
@@ -294,8 +294,15 @@ dotenv readers. CI uses this setting and deterministic BridgeData fixtures.
 
 To validate against an approved real bucket, run
 `RUN_LIVE_B2_TESTS=1 pnpm test:live:b2`. Live tests check B2 connectivity,
-BridgeData JPEG integrity against the official archive, and LitData's real B2
-upload transport. These tests are excluded from `pnpm verify` and offline CI.
+BridgeData RLDS step and JPEG integrity against the official shard, and LitData's real B2
+upload transport. Set `RLDS_PROBE_REPORT` to enable the additional three-shard
+probe. It requires matching slash-terminated sample and allowed prefixes.
+`RLDS_PROBE_RATES` can name a JSON file with positive
+`download_mb_per_s`, `upload_mb_per_s`, `upload_objects_per_s` and
+`pack_mb_per_s` values. `RLDS_UPLOAD_CONCURRENCY` defaults to 16 and accepts
+4 through 64. `RLDS_PROBE_PHASE` defaults to `mac-rlds`. Both live imports
+clean up their own dataset prefixes. Live tests are excluded from
+`pnpm verify` and offline CI.
 
 The commands are deliberately composable: use the smaller commands while
 iterating, `pnpm verify` as the usual PR gate, and `pnpm verify:full` only when

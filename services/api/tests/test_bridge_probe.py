@@ -1,0 +1,96 @@
+import json
+from math import isfinite
+
+from app.config import settings
+from app.repo import bridgedata
+from app.service import jobs
+from tests.bridge_fixture import patch_placeholder, pinned_step_shard
+from tests.fake_b2 import FakeBucket, install_litdata_bucket
+
+
+def test_default_rlds_probe_reports_queued_create_inventory_and_parity(monkeypatch, tmp_path):
+    from scripts.litpack import main
+
+    scope = "litdata/test/probe/"
+    monkeypatch.setenv("SAMPLE_ROOT_PREFIX", scope)
+    monkeypatch.setenv("ALLOWED_KEY_PREFIX", scope)
+    monkeypatch.setenv("RLDS_PROBE_PHASE", "fixture-rlds")
+    monkeypatch.setenv("RLDS_UPLOAD_CONCURRENCY", "8")
+    monkeypatch.setattr(settings, "sample_root_prefix", scope)
+    monkeypatch.setattr(settings, "allowed_key_prefix", scope)
+    monkeypatch.setattr(settings, "b2_bucket_name", "fixture-bucket")
+    monkeypatch.setattr(settings, "litdata_cache_dir", str(tmp_path / "cache"))
+    monkeypatch.setattr(jobs, "cache_root", lambda: tmp_path)
+    patch_placeholder(monkeypatch)
+    paths = [tmp_path / f"{i}.tfrecord" for i in range(3)]
+    pins = tuple(pinned_step_shard(path, ordinal=i) for i, path in enumerate(paths))
+    monkeypatch.setattr(bridgedata, "load_shard_catalog", lambda: pins)
+    fetched = []
+    report = tmp_path / "report.json"
+
+    def download(pin, **kwargs):
+        projection = json.loads(report.read_text())
+        assert projection["projected_create_seconds"] > 0
+        assert "actual_create_seconds" not in projection
+        fetched.append((pin, kwargs.get("force_fresh")))
+        return paths[pin.ordinal]
+
+    monkeypatch.setattr(bridgedata, "download_shard", download)
+    bucket = FakeBucket().install(monkeypatch)
+    install_litdata_bucket(bucket, monkeypatch)
+    rates = tmp_path / "rates.json"
+    rates.write_text(json.dumps({"download_mb_per_s": 2, "upload_mb_per_s": 3,
+                                "upload_objects_per_s": 4, "pack_mb_per_s": 5}))
+    monkeypatch.setenv("RLDS_PROBE_RATES", str(rates))
+    assert main(["bridge-probe", "--report", str(report)]) == 0
+    result = json.loads(report.read_text())
+    assert result.keys() == {
+        "sha", "phase", "b2_prefix", "host", "date", "versions", "shards", "source_steps", "steps",
+        "episodes", "json_objects", "jpeg_objects", "raw_objects", "placeholder_objects",
+        "placeholders_omitted", "packed_steps", "checksums_match", "sampled_shards", "sampled_steps",
+        "upload_concurrency", "download", "upload", "pack", "projected_create_seconds", "projection",
+        "actual_create_seconds", "dataset_id",
+    }
+    assert set(result["host"]) == {"model", "os", "os_version", "machine"}
+    assert set(result["versions"]) == {"litdata", "torch", "python"}
+    assert result["phase"] == "fixture-rlds" and result["b2_prefix"] == scope
+    assert fetched == [(pin, True) for pin in pins]
+    assert result["shards"] == [
+        dict(name=pin.name, bytes=pin.size_bytes, sha256=pin.sha256,
+             episodes=pin.episodes, steps=pin.steps, cache="fresh")
+        for pin in pins
+    ]
+    assert result["source_steps"] == result["steps"] == result["json_objects"] == result["packed_steps"] == 12
+    assert result["episodes"] == 6
+    assert result["jpeg_objects"] == 27 and result["raw_objects"] == 39
+    assert result["placeholder_objects"] == 0 and result["placeholders_omitted"] == 21
+    assert result["checksums_match"] and result["sampled_steps"] == 12 and result["sampled_shards"] == 3
+    assert result["upload_concurrency"] == 8
+    base = {"seconds", "bytes", "objects", "steps", "mb_per_s", "objects_per_s", "steps_per_s"}
+    assert set(result["download"]) == base | {"decode_seconds", "decode_steps_per_s"}
+    assert set(result["upload"]) == base
+    assert set(result["pack"]) == base | {"chunk_bytes"}
+    assert result["projection"]["inputs"]["estimated_raw_objects"] == 48
+    assert result["projection"]["per_stage"]["upload"] == 12
+    assert result["projection"]["per_stage"]["download"] == 3 / 4
+    assert result["projection"]["per_stage"]["pack"] == 2 / 4
+    assert result["projected_create_seconds"] == sum(result["projection"]["per_stage"].values())
+    assert result["actual_create_seconds"] > 0
+    assert result["download"]["decode_seconds"] <= result["download"]["seconds"]
+    for stage in ("download", "upload", "pack"):
+        assert all(isfinite(value) and value > 0 for value in result[stage].values())
+
+
+def test_gpu_probe_passes_shard_count_to_shared_cli(tmp_path):
+    import runpy
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[3] / "infra/gpu-vm/verify.py"
+    probe = runpy.run_path(str(script))["probe"]
+
+    def run(command, option, count, report_option, path):
+        assert (command, option, count, report_option) == ("bridge-probe", "--shard-count", "1", "--report")
+        Path(path).write_text('{"steps": 2073}')
+
+    probe.__globals__["run"] = run
+    assert probe(1, tmp_path) == {"steps": 2073}

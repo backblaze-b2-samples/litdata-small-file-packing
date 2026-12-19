@@ -221,18 +221,31 @@ async def test_bridge_import_publishes_only_complete_versions(client, monkeypatc
     from litdata import StreamingDataset
 
     from app.repo import b2_bulk
-    from tests.bridge_fixture import BridgeFixture, jpeg
+    from tests.bridge_fixture import install_rlds_catalog
 
     fake = FakeBucket().install(monkeypatch)
     records.read_manifest.cache_clear()
     monkeypatch.setattr(jobs, "cache_root", lambda: tmp_path)
-    bridge = BridgeFixture(tmp_path / "digests")
-    first, second, *_ = bridge.frames
-    bridge.install(monkeypatch)
+    pins = install_rlds_catalog(monkeypatch, tmp_path)
+    cache_path = tmp_path / f"{pins[1].sha256}.tfrecord"
     if failure == "download":
-        bridge.statuses[second] = [404]
+        from app.repo import bridgedata
+
+        fetch = bridgedata.download_shard
+
+        def download(pin, **kwargs):
+            if pin == pins[1]:
+                raise bridgedata.BridgeDataError("BridgeData shard download failed")
+            return fetch(pin, **kwargs)
+
+        monkeypatch.setattr(bridgedata, "download_shard", download)
     if failure == "digest":
-        bridge.frames[second] = jpeg(201)
+        from app.repo import bridgedata
+
+        body = cache_path.read_bytes()
+        cache_path.write_bytes(bytes([body[0] ^ 1]) + body[1:])
+        fetch = bridgedata.download_shard
+        monkeypatch.setattr(bridgedata, "download_shard", lambda pin, **_: fetch(pin, allow_download=False))
     published_types = {}
     manifest_stages = []
     write_manifest = records.write_manifest
@@ -269,29 +282,29 @@ async def test_bridge_import_publishes_only_complete_versions(client, monkeypatc
         return
 
     assert result["status"]["state"] == result["versions"][0]["status"] == "succeeded"
-    assert result["item_count"] == len(bridge.frames) == 5
-    assert manifest_stages == ["writing the item manifest to B2 (5 items)"]
+    assert result["item_count"] == sum(pin.steps for pin in pins) == 12
+    assert manifest_stages == ["writing the step manifest to B2 (12 steps)"]
     manifest = records.read_manifest("bridge-sample")
-    first_entry = manifest[0]
-    assert first_entry == {
-        "index": 0, "upstream_path": first, "episode": first.split("/images0/")[0],
-        "step": 0, "task": "fold the cloth", "raw_key": result["raw_prefix"] + first,
-        "byte_size": len(bridge.frames[first]), "sha256": sha256(bridge.frames[first]).hexdigest(),
-    }
+    assert [entry["shard"] for entry in manifest] == [pin.name for pin in pins for _ in range(pin.steps)]
+    first = manifest[0]
+    assert (first["index"], first["episode"], first["step"], first["record"]) == (0, f"{pins[0].name}#0", 0, 0)
     for entry in manifest:
-        key = entry["raw_key"]
-        assert published_types[key] == "image/jpeg"
-        assert fake.objects[key] == bridge.frames[entry["upstream_path"]]
+        assert published_types[entry["step_json"]["key"]] == "application/json"
+        for camera in entry["cameras"]:
+            key = camera["key"]
+            assert published_types[key] == "image/jpeg"
+            assert sha256(fake.objects[key]).hexdigest() == camera["sha256"]
     index_key = records.index_key("bridge-sample", 1)
     index = fake.get_json(index_key)
-    assert index["config"]["data_format"] == ["bytes", "int", "str", "str", "int", "str", "str", "int", "str"]
+    assert index["config"]["types"]["state_0"] == "float"
     local = tmp_path / "roundtrip"
     local.mkdir()
     for obj in fake.list_prefix(index_key.removesuffix("index.json")):
         filename = obj["Key"].rsplit("/", 1)[-1]
         (local / filename).write_bytes(fake.objects[obj["Key"]])
     packed = StreamingDataset(input_dir=str(local), shuffle=False)[0]
-    assert packed == {"image": bridge.frames[first], **first_entry}
+    assert packed["image_0"] == fake.objects[first["cameras"][0]["key"]]
+    assert packed["episode"] == first["episode"] and packed["checksum"] == first["checksum"]
 
     fake.put_bytes(f"{result['raw_prefix'].rstrip('/')}-sibling/keep", b"keep")
     assert (await client.delete("/datasets/bridge-sample")).status_code == 200
@@ -367,3 +380,19 @@ def test_rlds_stage_and_upload_objects(bucket, monkeypatch, tmp_path, case):
     assert result.bytes == sum(map(len, bucket.objects.values()))
     records.write_manifest(dataset_id, manifest)
     assert records.read_manifest(dataset_id) == tuple(manifest)
+
+
+@pytest.mark.parametrize("count,status", [(1, 202), (0, 422), (4, 400)])
+async def test_dataset_create_accepts_leading_catalog_shard_count(client, bucket, count, status):
+    response = await _create(client, shard_count=count)
+    assert response.status_code == status, response.text
+
+
+async def test_legacy_loose_jpeg_manifest_rejected_but_dataset_deletable(client, bucket):
+    await _create(client)
+    _mark_ready(bucket)
+    records.write_manifest("warehouse-fleet-a", [{"index": 0, "raw_key": "old.jpg", "upstream_path": "old.jpg"}])
+    response = await client.post("/datasets/warehouse-fleet-a/versions", json={})
+    assert response.status_code == 409, response.text
+    assert "loose-JPEG" in response.json()["detail"]
+    assert (await client.delete("/datasets/warehouse-fleet-a")).status_code == 200

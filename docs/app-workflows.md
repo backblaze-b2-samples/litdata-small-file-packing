@@ -8,7 +8,7 @@ User journeys inside the application.
 - User clicks "New dataset" on the dashboard or on `/datasets`
 - Fills in a name (2 to 50 characters, lowercased into the dataset ID) and an optional description
 - Picks a chunk size (16 MB by default) and packing worker count, then clicks "Create and pack"
-- The importer discovers BridgeData V2 episodes, uploads the verified JPEGs to B2, and packs v1
+- The importer verifies the first three BridgeData V2 RLDS train shards, uploads each step's JPEG and JSON objects, and packs v1
 - To try another chunk size, "New version" downloads the raw files already in B2 to local staging with concurrent GETs, then packs `v2` from there, leaving `v1` and its reports untouched
 - Name and description stay editable; delete (danger zone, confirm dialog) removes only this dataset's own prefixes
 - See: [Datasets](features/datasets.md)
@@ -17,7 +17,7 @@ User journeys inside the application.
 
 - On `/datasets/<id>`, the "Chunk explorer" card shows the selected version
 - Chunks tab: every `chunk-*.bin` with size, item count and position range (the "Positions" column), then `index.json` and `version.json`; each row downloads through a presigned GET
-- Raw files tab: pages through this dataset's own JPEGs (Previous / Next); a frame opens in a preview dialog
+- Raw files tab: pages through this dataset's JPEG and JSON objects (Previous / Next); a camera image opens in a preview dialog
 - The version picker in the page header switches every card to another ready version
 - See: [Chunk Explorer](features/chunk-explorer.md)
 
@@ -26,7 +26,7 @@ User journeys inside the application.
 - On `/datasets/<id>`, the "Item inspector" card takes a position (0 to item count - 1) or "Random"; a non-integer, negative or out-of-range value shows an inline error
 - The API reads that one item through LitData `StreamingDataset` random access: two ranged GETs fetch only that item's bytes from its chunk on B2, and nothing is cached
 - The card shows "Position N → item M": chunks store items in packing order, so the stored item's own index can differ from the position
-- The card shows the camera frame, episode, step, task, SHA-256, and a green "Checksum matches the raw manifest" badge (red if the bytes differ)
+- The card shows retained cameras by slot, language instruction, state, action, episode, step, source shard and record, and aggregate SHA-256, and a green "Checksum matches the raw manifest" badge (red if the bytes differ)
 - See: [Item Inspector](features/item-inspector.md)
 
 ## Train from Streamed Batches
@@ -42,8 +42,8 @@ User journeys inside the application.
 ## Compare Packed and Per-File Reads
 
 - In the run panel, user switches the kind to "Benchmark reads" and picks how many items (500, 2,000 or all) and the per-object GET concurrency; the train-only fields (max steps, full epoch) are hidden
-- The run streams a cold packed epoch, then fetches the same items' raw files one GET each
-- The report shows a bar per method plus items, bytes, requests, read time and items/s, with how each request count was obtained; "all" items also yields an exactly-once result
+- The run streams a cold packed epoch, then fetches the same steps' retained JPEGs and step JSON, one GET per object
+- The report shows a bar per method plus items, bytes, requests, read time and items/s, with how each request count was obtained; both full and partial runs yield an exactly-once result
 - See: [Read Comparison](features/read-comparison.md)
 
 ## Run Reports

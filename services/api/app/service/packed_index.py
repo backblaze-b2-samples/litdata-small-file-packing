@@ -1,4 +1,4 @@
-"""Validate the complete, flat index schema emitted by this sample's LitData writers."""
+"""Allow only the flat RLDS index schema with bytes, str, int and float serializers."""
 
 import json
 import os

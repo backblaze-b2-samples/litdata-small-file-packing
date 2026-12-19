@@ -81,6 +81,7 @@ def download_shard(
     transport: httpx.AsyncBaseTransport | None = None,
     allow_download: bool = True,
     total_seconds: float = 900,
+    force_fresh: bool = False,
 ) -> Path:
     """Return a verified local shard, downloading it on a cache miss if enabled."""
     deadline = time.monotonic() + total_seconds
@@ -96,7 +97,7 @@ def download_shard(
             return await retry_request(request, remaining)
 
     try:
-        if verified_cache_hit(destination, shard, allow_download):
+        if not force_fresh and verified_cache_hit(destination, shard, allow_download):
             return destination
         if not allow_download:
             raise BridgeDataError("BridgeData shard is absent from the cache and download is disabled")

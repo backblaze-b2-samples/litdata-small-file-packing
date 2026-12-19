@@ -19,17 +19,23 @@ DEFAULT_SHARD_COUNT = 3
 _TRAIN_SHARDS = 1024
 _TRAIN_SHARD_NAME = re.compile(r"bridge_dataset-train[.]tfrecord-([0-9]{5})-of-01024")
 GPU_TIERS = (25_000, 50_000, 100_000, MAX_FRAMES)
+CAMERA_SLOTS = range(4)
+STEP_PROVENANCE = ("episode", "step", "shard", "record", "instruction")
+STEP_FLAGS = ("is_first", "is_last", "is_terminal")
 BRIDGE_ITEM_SCHEMA = {
-    "image": "bytes",
+    **{f"image_{slot}": "bytes" for slot in CAMERA_SLOTS},
     "index": "int",
-    "upstream_path": "str",
     "episode": "str",
     "step": "int",
-    "task": "str",
-    "raw_key": "str",
-    "byte_size": "int",
-    "sha256": "str",
+    "shard": "str",
+    "record": "int",
+    "instruction": "str",
+    **dict.fromkeys(STEP_FLAGS, "int"),
+    **{f"{vector}_{i}": "float" for vector in ("state", "action") for i in range(7)},
+    "cameras": "str",
+    "checksum": "str",
 }
+
 
 
 @dataclass(frozen=True)
@@ -141,3 +147,4 @@ class BridgeStepManifestItem(BridgeStepProvenance):
     index: int
     step_json: BridgeRawObject
     cameras: list[BridgeCameraObject]
+    checksum: str

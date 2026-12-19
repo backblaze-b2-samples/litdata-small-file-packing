@@ -1,7 +1,7 @@
 <!-- gen:begin readme-header -->
 # LitData Small File Packing
 
-Stream packed robot camera frames from object storage into PyTorch training. Pack BridgeData V2 camera frames into LitData chunks on Backblaze B2. Inspect frames by position, train a PyTorch model to predict frame order, and compare packed and per-file reads.
+Stream packed robot camera frames from object storage into PyTorch training. Pack BridgeData V2 RLDS steps into LitData chunks on Backblaze B2. Inspect steps by position, train a PyTorch model to predict frame order, and compare packed and per-file reads.
 
 The sample reads and writes through the [Backblaze B2](https://www.backblaze.com/sign-up/ai-cloud-storage?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-litdata-small-file-packing) S3-compatible API.
 <!-- gen:end readme-header -->
@@ -54,12 +54,12 @@ pnpm dev
 ```
 
 Open `http://localhost:3000`. In "Datasets", choose "New dataset", enter
-`bridge-fold-cloth`, keep the default 16 MB chunk size, and choose "Create and pack".
-Follow the [walkthrough](docs/walkthrough.md) to read a frame, train, and compare reads.
+`bridge-rlds`, keep the default 16 MB chunk size, and choose "Create and pack".
+Follow the [walkthrough](docs/walkthrough.md) to inspect a step, train, and compare reads.
 
 When the first version is ready, the chunk list shows the packed files and
-"Item inspector" displays a camera frame with a matching checksum. B2 holds
-the raw JPEGs under `litdata/raw/bridgedata/<dataset-id>/`, the manifest and
+"Item inspector" displays the retained camera views and step metadata with their
+matching checksum. B2 holds the raw JPEGs and step JSON objects under `litdata/raw/bridgedata/<dataset-id>/`, the manifest and
 chunks under `litdata/optimized/<dataset-id>/`, and run reports and the
 checkpoint under `litdata/reports/<run-id>/`. After the runs finish, choose
 "Delete dataset" and confirm "Delete" to remove the dataset and its runs.
@@ -71,19 +71,18 @@ small files, or to inspect how LitData streams image inputs into PyTorch.
 
 ### Limits
 
-The default BridgeData V2 selection uses groups 25 through 30 under
-`datacol2_robot_desk/fold_cloth`, about 4,300 frames and 260 MiB of JPEGs.
-Choose 4 MB chunks for fewer complete episodes or selective reads. Keep the
-16 MB default for the local demo. For larger official whole-episode selections
-on GPU hosts, try 64 MB when the workload mostly streams full passes. Larger
-chunks mean fewer objects and more bytes to fetch on a cache miss.
+The default selection is the first three BridgeData V2 RLDS 1.0.0 train
+shards, with 6,039 steps across 156 episodes. Use the CLI's `--shard-count`
+option to select fewer leading shards. Choose 4 MB chunks for selective reads,
+16 MB for the local demo, or 64 MB for workloads that mostly stream full
+passes. Larger chunks mean fewer objects and more bytes on a cache miss.
 
 See the [terminal and deployment guide](docs/commands.md), the
 [read comparison and integrity evidence](docs/evidence.md), and the
 [architecture and storage boundary](ARCHITECTURE.md#litdata-storage-boundary).
 
 <!-- gen:begin readme-core-features -->
-- [Datasets](docs/features/datasets.md) - import BridgeData V2 JPEGs and pack them into versioned LitData chunks
+- [Datasets](docs/features/datasets.md) - import BridgeData V2 RLDS shards and pack their steps into versioned LitData chunks
 - [Chunk Explorer](docs/features/chunk-explorer.md) - browse one dataset's chunks, index and raw files
 - [Item Inspector](docs/features/item-inspector.md) - read the item at any position through StreamingDataset
 - [Streaming Training](docs/features/streaming-training.md) - train a frame-order model on CUDA, MPS or CPU

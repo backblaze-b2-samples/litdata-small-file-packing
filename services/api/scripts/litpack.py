@@ -17,14 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
-import platform
-import re
-import subprocess
 import sys
-from contextlib import suppress
-from datetime import UTC, datetime
-from importlib.metadata import version
 from pathlib import Path
 
 API_ROOT = Path(__file__).resolve().parents[1]
@@ -53,6 +46,7 @@ def cmd_import_bridge(a: argparse.Namespace) -> int:
         DatasetCreate(
             name=a.dataset, description=a.description, source="bridgedata",
             chunk_bytes=a.chunk_bytes, optimize_workers=a.num_workers or 2,
+            **({} if a.shard_count is None else {"shard_count": a.shard_count}),
         )
     )
     jobs.drain()
@@ -78,7 +72,8 @@ def cmd_inspect(a: argparse.Namespace) -> int:
     item = explorer.get_item(a.dataset, a.version, a.position).model_dump(mode="json")
     # Chunks store items in packing order, so the position can hold another item index.
     sys.stderr.write(f"position {item['position']} -> item {item['index']}\n")
-    item["frame_png_base64"] = f"<{len(item['frame_png_base64'])} base64 chars>"
+    for camera in item["cameras"]:
+        camera["frame_png_base64"] = f"<{len(camera['frame_png_base64'])} base64 chars>"
     emit(item)
     return 0 if item["checksum_ok"] else 1
 
@@ -107,70 +102,15 @@ def _run(a: argparse.Namespace, kind: str) -> int:
     return 1 if report["status"]["state"] == "failed" else 0
 
 
-def _stage_report(stage) -> dict:
-    return {
-        "seconds": stage.seconds,
-        "bytes": stage.bytes,
-        "objects": stage.objects,
-        "mb_per_s": stage.bytes / stage.seconds / 1_000_000,
-        "objects_per_s": stage.objects / stage.seconds,
-    }
-
-
-def _host() -> dict:
-    system = platform.system()
-    model = platform.machine()
-    os_version = platform.release()
-    if system == "Darwin":
-        os_version = platform.mac_ver()[0] or os_version
-        with suppress(OSError, subprocess.SubprocessError):
-            model = subprocess.check_output(["sysctl", "-n", "hw.model"], text=True, timeout=5).strip()
-    return {"os": system, "model": model, "os_version": os_version, "python": platform.python_version()}
-
-
 def cmd_bridge_probe(a: argparse.Namespace) -> int:
-    scope = os.environ.get("SAMPLE_ROOT_PREFIX", "")
-    if scope != os.environ.get("ALLOWED_KEY_PREFIX") or not re.fullmatch(r"(?:[A-Za-z0-9][A-Za-z0-9._-]*/)+", scope):
-        sys.stderr.write("bridge-probe requires equal, nonempty, slash-terminated SAMPLE_ROOT_PREFIX and ALLOWED_KEY_PREFIX\n")
-        return 1
+    from app.service.bridge_probe import run_probe
 
-    from app.config import settings
-    from app.service import datasets
-    from app.service.bridge_import import BridgeImport
-    from app.types.bridgedata import DEFAULT_SELECTION, MAX_FRAMES
-    from app.types.datasets import DatasetCreate
-
-    if scope != settings.sample_root or scope != settings.allowed_key_prefix:
-        sys.stderr.write("bridge-probe prefix does not match the active B2 configuration\n")
-        return 1
-    if not 1 <= a.frames <= MAX_FRAMES:
-        sys.stderr.write("bridge-probe requires a frame budget between 1 and 200,000\n")
-        return 1
-    started = datetime.now(UTC)
     try:
-        record, job = datasets.queue_bridge_dataset(
-            DatasetCreate(name=started.strftime("bridge-probe-%Y%m%d-%H%M%S-%f"), source="bridgedata"),
-            BridgeImport(frame_budget=a.frames),
-        )
-        result = job.result()
-        if result is None:
-            return _fail_if_failed(datasets.get_dataset(record.dataset_id).status) or 1
-    except (datasets.DatasetError, RuntimeError) as error:
+        options = {} if a.shard_count is None else {"shard_count": a.shard_count}
+        run_probe(a.report, **options)
+    except Exception as error:
         sys.stderr.write(f"bridge-probe failed: {error}\n")
         return 1
-    payload = {
-        "host": _host(),
-        "date": started.isoformat(),
-        "versions": {"litdata": version("litdata"), "torch": version("torch"), "python": platform.python_version()},
-        "default_subset": str(DEFAULT_SELECTION),
-        "frames": result.inventory.frame_count,
-        "episodes": len(result.inventory.episodes),
-        "download": _stage_report(result.download),
-        "upload": _stage_report(result.upload),
-        "pack": {**_stage_report(result.pack), "input_frames": result.inventory.frame_count},
-        "b2_prefix": scope,
-    }
-    a.report.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
     return 0
 
 
@@ -188,21 +128,22 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--batch-size", type=int, choices=[32, 64, 128])
     run.add_argument("--report", action=argparse.BooleanOptionalAction, default=True,
                      help="keep the run report in B2 (--no-report deletes it after printing)")
-    importer = sub.add_parser("import-bridge", parents=[pack], help="import the default BridgeData V2 subset and pack v1")
+    importer = sub.add_parser("import-bridge", parents=[pack], help="import the default BridgeData V2 RLDS shards and pack v1")
     importer.add_argument("--description", default="")
-    sub.add_parser("optimize", parents=[pack], help="pack a new version from the original JPEGs in B2")
+    importer.add_argument("--shard-count", type=int, help="number of leading shards (default: three)")
+    sub.add_parser("optimize", parents=[pack], help="pack a new version from the raw RLDS step objects in B2")
     ins = sub.add_parser("inspect", parents=[versioned], help="read the item at one position through StreamingDataset")
     ins.add_argument("--position", "--index", dest="position", type=int, required=True,
                      help="LitData position in packing order (0 to items - 1); the output reports the stored item index too")
     train = sub.add_parser("train", parents=[run], help="learn frame order and evaluate on held-out episodes")
     train.add_argument("--max-steps", type=int, choices=[50, 200, 1000])
     train.add_argument("--full-epoch", action="store_true", help="train for one complete pass over the training pairs")
-    bench = sub.add_parser("benchmark", parents=[run], help="packed epoch vs one GET per raw JPEG")
+    bench = sub.add_parser("benchmark", parents=[run], help="packed epoch vs one GET per raw JPEG and step JSON")
     bench.add_argument("--items", choices=["500", "2000", "all"], help="items to read")
     bench.add_argument("--num-workers", type=int, choices=[0, 2, 4], help="DataLoader workers")
     bench.add_argument("--concurrency", type=int, choices=[8, 32, 64], help="parallel per-object GETs")
-    probe = sub.add_parser("bridge-probe", help="download whole BridgeData episodes, upload and pack them")
-    probe.add_argument("--frames", type=int, required=True, help="maximum number of frames")
+    probe = sub.add_parser("bridge-probe", help="verify the queued BridgeData V2 RLDS import")
+    probe.add_argument("--shard-count", type=int, help="number of leading shards (default: three)")
     probe.add_argument("--report", type=Path, required=True, help="local JSON report path")
     return p
 

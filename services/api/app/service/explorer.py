@@ -9,15 +9,15 @@ from io import BytesIO
 from app.config import settings
 from app.repo import b2_bulk
 from app.repo.litdata_storage import version_prefix
-from app.service import records, reports, streaming
-from app.service.bridge_import import manifest_key
+from app.service import bridge_steps, records, reports, streaming
 from app.service.datasets import (
     DatasetError,
     DatasetNotFoundError,
     list_datasets,
+    read_step_manifest,
     require_bridge_record,
 )
-from app.types.datasets import ChunkInfo, ChunkList, ItemView, RawFile, RawFileList
+from app.types.datasets import CameraView, ChunkInfo, ChunkList, ItemView, RawFile, RawFileList
 from app.types.runs import BenchmarkSummary, DatasetStats
 
 logger = logging.getLogger(__name__)
@@ -91,9 +91,10 @@ def _jpeg_preview(body: bytes) -> bytes:
 
 
 def get_item(dataset_id: str, version_no: int, position: int) -> ItemView:
-    """Read a packed position and check the frame's manifest index independently."""
+    """Read a packed position and check the step's manifest index independently."""
     record = require_bridge_record(dataset_id)
     _require_version(record, version_no)
+    manifest = read_step_manifest(dataset_id)
     try:
         item = streaming.read_item(dataset_id, version_no, position)
     except IndexError as e:
@@ -101,27 +102,31 @@ def get_item(dataset_id: str, version_no: int, position: int) -> ItemView:
     item_index = int(item["index"])
     if item_index != position:
         logger.info("ds[%d] in %s v%d holds item index %d", position, dataset_id, version_no, item_index)
-    entry = next((e for e in records.read_manifest(dataset_id) if int(e["index"]) == item_index), {})
-    expected = entry.get("sha256", "")
-    chunk = item.get("chunk_filename")
-    common = dict(
-        position=position,
-        index=item_index,
-        sha256=item["sha256"],
-        manifest_sha256=expected,
-        checksum_ok=bool(item["checksum_ok"]) and item["sha256"] == expected,
-        chunk_filename=chunk,
-        packed_uri=f"v{version_no}/{chunk}" if chunk else None,
-    )
-    preview = _jpeg_preview(item["image"])
+    entry = next((e for e in manifest if e["index"] == item_index), None)
+    expected = entry["checksum"] if entry else ""
+    raw_prefix = records.bridge_raw_prefix(dataset_id)
     raw_uri = None
+    camera_uris = {}
     if entry:
-        manifest_key(entry, records.bridge_raw_prefix(dataset_id))
-        raw_uri = f"raw/{entry['upstream_path']}"
+        bridge_steps.validate_objects(entry, raw_prefix)
+        raw_uri = "raw/" + entry["step_json"]["key"].removeprefix(raw_prefix)
+        camera_uris = {c["slot"]: "raw/" + c["key"].removeprefix(raw_prefix) for c in entry["cameras"]}
+    cameras = [
+        CameraView(
+            slot=slot, frame_png_base64=base64.b64encode(_jpeg_preview(item[f"image_{slot}"])).decode(),
+            raw_uri=camera_uris.get(slot),
+        )
+        for slot in item["camera_slots"]
+    ]
+    chunk = item.get("chunk_filename")
     return ItemView(
-        **common, frame_png_base64=base64.b64encode(preview).decode(),
-        episode=item["episode"], step=item["step"], task=item["task"], raw_uri=raw_uri,
-        source_url=BRIDGEDATA_URL, license_url=BRIDGEDATA_LICENSE_URL,
+        position=position, index=item_index, cameras=cameras,
+        episode=item["episode"], step=item["step"], shard=item["shard"], record=item["record"],
+        instruction=item["instruction"], state=item["state"], action=item["action"],
+        sha256=item["sha256"], manifest_sha256=expected,
+        checksum_ok=bool(item["checksum_ok"]) and item["sha256"] == expected,
+        chunk_filename=chunk, packed_uri=f"v{version_no}/{chunk}" if chunk else None,
+        raw_uri=raw_uri, source_url=BRIDGEDATA_URL, license_url=BRIDGEDATA_LICENSE_URL,
     )
 
 
