@@ -56,6 +56,25 @@ schema. `summarize_shard()` returns the episode and step counts for a local
 shard. The reader preserves all four JPEG slots and treats the camera flags
 as provenance.
 
+The internal `queue_rlds_dataset()` path uses the same job worker and dataset
+ownership rules. It stages the selected shards in catalog order and writes
+each step under `raw/bridgedata/<id>/<shard>/<record>/<step>/`. The ordinals
+are zero-based and padded to five, five, and four digits respectively.
+`step.json` uses canonical UTF-8 JSON and contains the episode ID, shard and record provenance, instruction,
+state, action, boundary flags and retained camera slots. Each real JPEG is
+stored byte-for-byte as `image_N.jpg` in its original camera slot. The
+importer omits placeholder payloads using their pinned size and SHA-256.
+A step must retain at least one camera.
+
+The worker verifies the staged bytes before upload. After all raw PUTs
+complete, it writes a JSONL manifest with one entry per step and the key, size
+and SHA-256 of each object. The supplied completion operation owns version
+publication. On a partial raw upload the worker records a failed job, skips
+manifest publication, and leaves any written objects under the dataset's
+owned prefix for deletion. An access denial reports the refused prefix and
+selected step count. The product's Create and pack flow uses the loose JPEG
+import described above.
+
 ## Verification
 
 The deterministic JPEG fixture covers import, byte identity, failure status,

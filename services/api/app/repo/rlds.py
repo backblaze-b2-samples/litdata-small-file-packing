@@ -15,6 +15,7 @@ MAX_RECORD_BYTES = 64 * 1024 * 1024
 MAX_STEPS = 512
 MAX_INSTRUCTION_BYTES = 1024
 MAX_FILE_PATH_BYTES = 4096
+_FILE_PATH = "episode_metadata/file_path"
 _UINT32 = 0xFFFFFFFF
 _CAMERAS = tuple(f"steps/observation/image_{index}" for index in range(4))
 _IMAGE_FLAGS = tuple(f"episode_metadata/has_image_{index}" for index in range(4))
@@ -46,7 +47,7 @@ _SCHEMA = {
     "steps/is_terminal": _FeatureSpec("bool"),
     "steps/reward": _FeatureSpec("float32"),
     "steps/discount": _FeatureSpec("float32"),
-    "episode_metadata/file_path": _FeatureSpec("text", byte_limit=MAX_FILE_PATH_BYTES),
+    _FILE_PATH: _FeatureSpec("text", byte_limit=MAX_FILE_PATH_BYTES),
     "episode_metadata/episode_id": _FeatureSpec("int32"),
     **dict.fromkeys(_IMAGE_FLAGS, _FeatureSpec("bool")),
     "episode_metadata/has_language": _FeatureSpec("bool"),
@@ -57,7 +58,7 @@ _MAX_KEY_BYTES = max(map(len, _SCHEMA))
 @dataclass(frozen=True, slots=True)
 class RldsMetadata:
     episode_id: int
-    file_path: str
+    file_path: str | None
     has_image: tuple[bool, ...]
     has_language: bool
 
@@ -156,7 +157,9 @@ def _int64_list(data: memoryview, limit: int) -> Iterator[int]:
         raise RldsFormatError("RLDS feature exceeds its value limit")
 
 
-def _decode_values(feature: memoryview, spec: _FeatureSpec, limit: int) -> tuple[_Value, ...]:
+def _decode_values(
+    feature: memoryview, spec: _FeatureSpec, limit: int, *, discard_bytes: bool = False,
+) -> tuple[_Value, ...]:
     lists = list(messages(feature, 1, 2, 3, limit=4))
     if len(lists) != 1:
         raise RldsFormatError("expected exactly one RLDS feature type")
@@ -171,6 +174,9 @@ def _decode_values(feature: memoryview, spec: _FeatureSpec, limit: int) -> tuple
             raise RldsFormatError("RLDS feature exceeds its value limit")
         if list_type == 1:
             assert isinstance(value, memoryview)
+            if discard_bytes:
+                values.append(b"")
+                continue
             if len(value) > spec.byte_limit:
                 raise RldsFormatError("RLDS feature exceeds its byte limit")
             item = bytes(value)
@@ -191,7 +197,7 @@ def _decode_values(feature: memoryview, spec: _FeatureSpec, limit: int) -> tuple
     return tuple(values)
 
 
-def decode_example(payload: bytes) -> dict[str, tuple[_Value, ...]]:
+def decode_example(payload: bytes, *, include_file_path: bool = True) -> dict[str, tuple[_Value, ...]]:
     """Decode Example features using the release schema and bounded value lists."""
     if len(payload) > MAX_RECORD_BYTES:
         raise RldsFormatError("RLDS Example exceeds its record size limit")
@@ -208,12 +214,12 @@ def decode_example(payload: bytes) -> dict[str, tuple[_Value, ...]]:
         if spec is None:
             raise RldsFormatError("unknown feature in RLDS Example")
         limit = (MAX_STEPS if key.startswith("steps/") else 1) * spec.values_per_item
-        result[key] = _decode_values(entry[2], spec, limit)
+        result[key] = _decode_values(entry[2], spec, limit, discard_bytes=key == _FILE_PATH and not include_file_path)
     return result
 
 
-def decode_episode(payload: bytes, record_ordinal: int) -> RldsEpisode:
-    features = decode_example(payload)
+def decode_episode(payload: bytes, record_ordinal: int, *, include_file_path: bool = True) -> RldsEpisode:
+    features = decode_example(payload, include_file_path=include_file_path)
     if _SCHEMA.keys() - features.keys():
         raise RldsFormatError("missing feature in RLDS Example")
     size = len(features[_CAMERAS[0]])
@@ -235,7 +241,7 @@ def decode_episode(payload: bytes, record_ordinal: int) -> RldsEpisode:
         raise RldsFormatError("RLDS episode_id exceeds int32 range")
     metadata = RldsMetadata(
         episode_id=episode_id,
-        file_path=_text(cast(bytes, features["episode_metadata/file_path"][0])),
+        file_path=_text(cast(bytes, features[_FILE_PATH][0])) if include_file_path else None,
         has_image=tuple(bool(features[key][0]) for key in _IMAGE_FLAGS),
         has_language=bool(features["episode_metadata/has_language"][0]),
     )
@@ -260,11 +266,11 @@ def decode_episode(payload: bytes, record_ordinal: int) -> RldsEpisode:
     return RldsEpisode(record_ordinal, metadata, tuple(steps))
 
 
-def iter_shard(path: Path) -> Iterator[RldsEpisode]:
+def iter_shard(path: Path, *, include_file_path: bool = True) -> Iterator[RldsEpisode]:
     """Read episodes in file order with a zero-based record ordinal."""
     with path.open("rb") as stream:
         for ordinal, payload in enumerate(iter_records(stream)):
-            yield decode_episode(payload, ordinal)
+            yield decode_episode(payload, ordinal, include_file_path=include_file_path)
 
 
 def summarize_shard(path: Path) -> tuple[int, int]:

@@ -2,6 +2,7 @@
 
     <root>raw/<robot>/<session>/<item>.png|.npy|.json
     <root>raw/bridgedata/<dataset_id>/<upstream_path>.jpg
+    <root>raw/bridgedata/<dataset_id>/<shard>/<record>/<step>/image_N.jpg | step.json
     <root>optimized/<dataset_id>/dataset.json | raw-manifest.jsonl | status.json
     <root>optimized/<dataset_id>/v<n>/chunk-*.bin | index.json | version.json
     <root>reports/<run-id>/report.json | metrics.jsonl | checkpoint.pt | status.json
@@ -13,11 +14,13 @@ re-read B2 while a job in this process is running; B2 stays the durable copy.
 import json
 import re
 import threading
+from collections.abc import Sequence
 from datetime import UTC, datetime
 from functools import lru_cache
 
 from app.repo import b2_bulk
 from app.repo.litdata_storage import key_prefix, version_prefix
+from app.types.bridgedata import BridgeManifestItem, BridgeStepManifestItem
 from app.types.datasets import JobRef, JobState, JobStatus
 from app.types.errors import StorageAccessDeniedDetail
 
@@ -30,7 +33,7 @@ def slugify(name: str) -> str:
 
 
 def valid_id(value: str) -> bool:
-    return bool(_ID_RE.match(value))
+    return bool(_ID_RE.fullmatch(value))
 
 
 def now() -> datetime:
@@ -45,6 +48,12 @@ def raw_root() -> str:
 
 def bridge_raw_prefix(dataset_id: str) -> str:
     return key_prefix("raw", "bridgedata", dataset_id)
+
+
+def bridge_step_prefix(raw_prefix: str, shard: int, record: int, step: int) -> str:
+    if not 0 <= record < 100_000 or not 0 <= step < 10_000:
+        raise ValueError("BridgeData record or step ordinal is out of range")
+    return f"{raw_prefix}{shard:05d}/{record:05d}/{step:04d}/"
 
 
 def dataset_prefix(dataset_id: str) -> str:
@@ -105,7 +114,7 @@ def update_dataset(dataset_id: str, change) -> dict | None:
         return record
 
 
-def write_manifest(dataset_id: str, entries: list[dict]) -> None:
+def write_manifest(dataset_id: str, entries: Sequence[BridgeManifestItem | BridgeStepManifestItem]) -> None:
     body = "\n".join(json.dumps(e, separators=(",", ":")) for e in entries) + "\n"
     b2_bulk.put_bytes(manifest_key(dataset_id), body.encode(), "application/x-ndjson")
     read_manifest.cache_clear()

@@ -13,11 +13,13 @@ from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import suppress
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from app.repo import b2_bulk, bridgedata
 from app.repo.litdata_storage import cache_root, dataset_uri
 from app.service import bridge_import, records
 from app.service.packing import optimize_version
+from app.types.bridgedata import DEFAULT_SHARD_COUNT, BridgeStepManifestItem
 from app.types.datasets import JobRef
 from app.types.errors import StorageAccessDenied
 
@@ -82,12 +84,21 @@ def _of(done: int, total: int, unit: str) -> str:
 
 # --- dataset creation ------------------------------------------------------
 
+type RldsCompletion = Callable[[str, list[BridgeStepManifestItem], Path], None]
+
+
 def _set_version(dataset_id: str, info: dict) -> None:
     def change(record: dict) -> None:
         record["versions"] = [v for v in record["versions"] if v["version"] != info["version"]] + [info]
         record["versions"].sort(key=lambda v: v["version"])
 
     records.update_dataset(dataset_id, change)
+
+
+def _fail_bridge_import(dataset_id: str, chunk_bytes: str, error: Exception, selected_count: int) -> None:
+    record_failure(records.dataset_prefix(dataset_id), "BridgeData import failed", error, selected_count)
+    with suppress(StorageAccessDenied):
+        _set_version(dataset_id, {**queued_version(dataset_id, 1, chunk_bytes), "status": "failed"})
 
 
 def bridge_dataset_job(
@@ -123,12 +134,44 @@ def bridge_dataset_job(
         pack = bridge_import.StageTiming(time.perf_counter() - started, info["bytes"], info["chunk_count"])
         return bridge_import.BridgePreparation(inventory, download, upload, pack)
     except Exception as e:
-        record_failure(prefix, "BridgeData import failed", e, selected_count)
-        with suppress(StorageAccessDenied):
-            _set_version(did, {**queued_version(did, 1, chunk_bytes), "status": "failed"})
+        _fail_bridge_import(did, chunk_bytes, e, selected_count)
         raise
     finally:
         shutil.rmtree(staging, ignore_errors=True)
+
+
+def rlds_dataset_job(
+    record: dict, chunk_bytes: str, finish: RldsCompletion, allow_download: bool,
+) -> None:
+    """Prepare the raw step layout and hand it to the version completion operation."""
+    did = record["dataset_id"]
+    prefix = records.dataset_prefix(did)
+    selected_count = 0
+    try:
+        shards = bridgedata.load_shard_catalog()[:DEFAULT_SHARD_COUNT]
+        selected_count = sum(shard.steps for shard in shards)
+        if not selected_count:
+            raise bridgedata.BridgeDataError("BridgeData shard selection contains no steps")
+        records.set_job_starting(prefix)
+        _set_version(did, {**queued_version(did, 1, chunk_bytes), "status": "running"})
+        staging_root = cache_root() / "staging"
+        staging_root.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(prefix=f"{did}-", dir=staging_root) as directory:
+            staging = Path(directory)
+            progress = _Throttle(prefix, "staging BridgeData RLDS steps")
+            progress(0.0)
+            local_shards = ((shard, bridgedata.download_shard(shard, allow_download=allow_download)) for shard in shards)
+            manifest = bridge_import.stage_rlds_steps(
+                local_shards, did, staging, lambda n: progress(0.45 * n / selected_count),
+            )
+            bridge_import.upload_rlds_steps(manifest, did, staging, _Throttle(prefix, "uploading BridgeData RLDS objects to B2"))
+            records.set_status(prefix, "running", f"writing the step manifest to B2 ({selected_count} steps)", 0.6)
+            records.write_manifest(did, manifest)
+            records.update_dataset(did, lambda r: r.update(item_count=selected_count))
+            finish(did, manifest, staging)
+    except Exception as e:
+        _fail_bridge_import(did, chunk_bytes, e, selected_count)
+        raise
 
 
 def stage_raw_files(

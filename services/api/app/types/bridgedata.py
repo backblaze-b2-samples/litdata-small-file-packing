@@ -86,8 +86,7 @@ class BridgeShard:
     steps: int
 
     def __post_init__(self):
-        if self.ordinal >= _TRAIN_SHARDS:
-            raise ValueError("BridgeData shard ordinal is out of range")
+        shard_ordinal(self.name)
         if not re.fullmatch("[0-9a-fA-F]{64}", self.sha256):
             raise ValueError("Invalid BridgeData shard SHA-256")
         if min(self.size_bytes, self.episodes, self.steps) <= 0:
@@ -96,10 +95,17 @@ class BridgeShard:
 
     @property
     def ordinal(self) -> int:
-        match = _TRAIN_SHARD_NAME.fullmatch(self.name)
-        if match is None:
-            raise ValueError("Invalid BridgeData train shard name")
-        return int(match[1])
+        return shard_ordinal(self.name)
+
+
+def shard_ordinal(name: str) -> int:
+    match = _TRAIN_SHARD_NAME.fullmatch(name)
+    if match is None:
+        raise ValueError("Invalid BridgeData train shard name")
+    ordinal = int(match[1])
+    if ordinal >= _TRAIN_SHARDS:
+        raise ValueError("BridgeData shard ordinal is out of range")
+    return ordinal
 
 
 class BridgeManifestItem(TypedDict):
@@ -111,3 +117,27 @@ class BridgeManifestItem(TypedDict):
     raw_key: str
     byte_size: int
     sha256: str
+
+
+class BridgeRawObject(TypedDict):
+    key: str
+    size: int
+    sha256: str
+
+
+class BridgeCameraObject(BridgeRawObject):
+    slot: int
+
+
+class BridgeStepProvenance(TypedDict):
+    episode: str
+    step: int
+    shard: str
+    record: int
+    instruction: str
+
+
+class BridgeStepManifestItem(BridgeStepProvenance):
+    index: int
+    step_json: BridgeRawObject
+    cameras: list[BridgeCameraObject]

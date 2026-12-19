@@ -1,11 +1,13 @@
+import json
 import random
 from hashlib import sha256
 from io import BytesIO
-from struct import pack
+from struct import pack, unpack
 from types import SimpleNamespace
 
 import httpx
 import pytest
+from PIL import Image
 
 from tests.bridge_fixture import (
     BASE_URL,
@@ -14,6 +16,8 @@ from tests.bridge_fixture import (
     BridgeFixture,
     encode_rlds_example,
     listing,
+    patch_placeholder,
+    pinned_step_shard,
     rlds_features,
     rlds_jpeg,
     rlds_record,
@@ -667,3 +671,111 @@ def test_shard_download_deadline_stops_before_retry_delay(shard_download):
         _fetch_test_shard(shard_download, respond, total_seconds=10)
     assert len(requests) == 1
     assert list(shard_download.cache.iterdir()) == []
+
+
+def test_rlds_placeholder_pin_matches_release():
+    from app.service import bridge_import
+
+    assert getattr(bridge_import, "PLACEHOLDER_JPEG_BYTES", None) == 1651
+    assert bridge_import.PLACEHOLDER_JPEG_SHA256 == (
+        "4e207474f920185432bbf3c9a1701c25fba703ebbaabc4aabf4c7c2ca0609309"
+    )
+
+
+def _stage_steps(shards, dataset_id, staging, on_done=lambda _: None):
+    from app.service import bridge_import
+
+    stage = getattr(bridge_import, "stage_rlds_steps", None)
+    assert callable(stage), "per-step RLDS staging is missing"
+    return stage(shards, dataset_id, staging, on_done)
+
+
+def test_rlds_stage_inventory_and_canonical_step_objects(tmp_path, monkeypatch):
+    from app.service import records
+
+    patch_placeholder(monkeypatch)
+    path = tmp_path / "fixture.tfrecord"
+    shards = (pinned_step_shard(path), pinned_step_shard(path, ordinal=12))
+    staging = tmp_path / "stage"
+    done = []
+    manifest = _stage_steps(tuple((shard, path) for shard in shards), "test-rlds", staging, done.append)
+    assert done == list(range(1, 9))
+    expected_cameras = [
+        [(0, 16), (2, 128)], [(0, 64), (1, 96)],
+        [(0, 16), (1, 96), (2, 128), (3, 224)], [(0, 64)],
+    ]
+    genuine = rlds_jpeg(16)
+    assert len(genuine) == 1651 and sha256(genuine).digest() != sha256(rlds_jpeg(0)).digest()
+    Image.open(BytesIO(genuine)).verify()
+    raw_prefix = records.bridge_raw_prefix("test-rlds")
+    expected_keys = set()
+    for index, entry in enumerate(manifest):
+        shard = shards[index // 4]
+        record, step = divmod(index % 4, 2)
+        episode = f"{shard.name}#{record}"
+        key = f"{raw_prefix}{shard.ordinal:05d}/{record:05d}/{step:04d}/"
+        instruction = ("fold the cloth", "pick up the caf\u00e9 cup")[record]
+        cameras = expected_cameras[index % 4]
+        expected_slots = [slot for slot, _ in cameras]
+        state = ((0.1, 1, 2, 3, 4, 5, 6), (-0.25, 6, 5, 4, 3, 2, 1))[step]
+        action = ((0, 1, 2, 3, 4, 5, 1), (-0.3, 5, 4, 3, 2, 1, 0))[step]
+        expected = {
+            "episode": episode, "step": step, "shard": shard.name, "record": record,
+            "instruction": instruction, "camera_slots": expected_slots,
+            "state": unpack("<7f", pack("<7f", *state)), "action": unpack("<7f", pack("<7f", *action)),
+            "is_first": step == 0, "is_last": step == 1, "is_terminal": (record, step) == (0, 1),
+        }
+        step_json = json.dumps(expected, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+        json_key = key + "step.json"
+        assert (staging / json_key).read_bytes() == step_json
+        camera_entries = []
+        for slot, value in cameras:
+            camera_key = key + f"image_{slot}.jpg"
+            body = rlds_jpeg(value)
+            assert (staging / camera_key).read_bytes() == body
+            camera_entries.append({"slot": slot, "key": camera_key, "size": len(body), "sha256": sha256(body).hexdigest()})
+        assert entry == {
+            **{field: expected[field] for field in ("episode", "step", "shard", "record", "instruction")},
+            "index": index, "step_json": {"key": json_key, "size": len(step_json), "sha256": sha256(step_json).hexdigest()},
+            "cameras": camera_entries,
+        }
+        expected_keys.update([json_key, *(camera["key"] for camera in camera_entries)])
+    assert {p.relative_to(staging).as_posix() for p in staging.rglob("*") if p.is_file()} == expected_keys
+    assert len(manifest) == 8 and len(expected_keys) == 26
+
+
+@pytest.mark.parametrize("hostile", [b"../sibling", b"some%2Fpath", b"before\x00after", b"x" * 8192])
+def test_rlds_stage_discards_untrusted_file_path(tmp_path, monkeypatch, hostile):
+    from app.service import records
+
+    patch_placeholder(monkeypatch)
+    inventories = []
+    for index, file_path in enumerate((b"benign/path", hostile)):
+        path = tmp_path / f"fixture-{index}.tfrecord"
+        shard = pinned_step_shard(path, file_path=file_path)
+        staging = tmp_path / f"stage-{index}"
+        manifest = _stage_steps(((shard, path),), "test-rlds", staging)
+        objects = {p.relative_to(staging).as_posix(): p.read_bytes() for p in staging.rglob("*") if p.is_file()}
+        assert objects and all(key.startswith(records.bridge_raw_prefix("test-rlds")) for key in objects)
+        inventories.append((manifest, objects))
+    assert inventories[0] == inventories[1]
+
+
+@pytest.mark.parametrize("dataset_id", ["../sibling", "some%2Fpath", "before\x00after", "test-rlds\n"])
+def test_rlds_stage_rejects_invalid_dataset_id(tmp_path, dataset_id):
+    staging = tmp_path / "stage"
+    with pytest.raises(ValueError, match="dataset ID"):
+        _stage_steps((), dataset_id, staging)
+    assert not staging.exists()
+
+
+def test_rlds_stage_rejects_shard_count_mismatch(tmp_path, monkeypatch):
+    from dataclasses import replace
+
+    from app.repo.bridgedata import BridgeDataError
+
+    patch_placeholder(monkeypatch)
+    path = tmp_path / "fixture.tfrecord"
+    shard = replace(pinned_step_shard(path), steps=5)
+    with pytest.raises(BridgeDataError, match="pinned episode or step count"):
+        _stage_steps(((shard, path),), "test-rlds", tmp_path / "stage")

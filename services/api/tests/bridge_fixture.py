@@ -5,6 +5,8 @@ from struct import pack
 import httpx
 from PIL import Image
 
+from app.types.bridgedata import BridgeShard
+
 BASE_URL = "https://rail.eecs.berkeley.edu/datasets/bridge_release/raw/bridge_data_v2/"
 TASK = "datacol2_robot_desk/fold_cloth"
 DATE = f"{TASK}/25/2023-02-13_14-51-28"
@@ -166,3 +168,28 @@ def write_rlds_fixture(path):
         for episode in range(2)
     ))
     return path
+
+
+def pinned_step_shard(path, *, ordinal=7, file_path=b"fixture/repeated/path"):
+    episodes = [rlds_features(episode) for episode in range(2)]
+    episodes[1]["steps/observation/image_1"][1][0] = rlds_jpeg(96)
+    episodes[1]["steps/observation/image_3"][1][0] = rlds_jpeg(224)
+    episodes[1]["steps/observation/image_1"][1][1] = rlds_jpeg(0)
+    for episode in episodes:
+        episode["steps/observation/image_0"][1][0] = rlds_jpeg(16)
+        episode["episode_metadata/file_path"] = (1, [file_path])
+        episode["steps/observation/state"][1][0] = 0.1
+        episode["steps/action"][1][7] = -0.3
+    body = b"".join(rlds_record(encode_rlds_example(episode.items())) for episode in episodes)
+    path.write_bytes(body)
+    return BridgeShard(
+        f"bridge_dataset-train.tfrecord-{ordinal:05d}-of-01024", len(body), sha256(body).hexdigest(), 2, 4,
+    )
+
+
+def patch_placeholder(monkeypatch):
+    from app.service import bridge_import
+
+    black = rlds_jpeg(0)
+    assert len(black) == 1651
+    monkeypatch.setattr(bridge_import, "PLACEHOLDER_JPEG_SHA256", sha256(black).hexdigest(), raising=False)

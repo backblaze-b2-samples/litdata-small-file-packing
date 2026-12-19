@@ -296,3 +296,74 @@ async def test_bridge_import_publishes_only_complete_versions(client, monkeypatc
     fake.put_bytes(f"{result['raw_prefix'].rstrip('/')}-sibling/keep", b"keep")
     assert (await client.delete("/datasets/bridge-sample")).status_code == 200
     assert sorted(fake.objects) == [f"{result['raw_prefix'].rstrip('/')}-sibling/keep"]
+
+
+@pytest.mark.parametrize("case", ["complete", "sibling-key", "bad-role", "changed-bytes", "short-upload"])
+def test_rlds_stage_and_upload_objects(bucket, monkeypatch, tmp_path, case):
+    from hashlib import sha256
+
+    from app.repo import b2_bulk
+    from app.service import bridge_import
+    from tests.bridge_fixture import patch_placeholder, pinned_step_shard, rlds_jpeg
+
+    upload = getattr(bridge_import, "upload_rlds_steps", None)
+    assert callable(upload), "verified per-step RLDS upload is missing"
+    patch_placeholder(monkeypatch)
+    path = tmp_path / "fixture.tfrecord"
+    shard = pinned_step_shard(path)
+    dataset_id = "test-rlds"
+    raw_prefix = records.bridge_raw_prefix(dataset_id)
+    staging = tmp_path / "staging"
+    manifest = bridge_import.stage_rlds_steps(((shard, path),), dataset_id, staging, lambda _: None)
+    seen_types = {}
+
+    def capture(key, body, content_type):
+        bucket.put_bytes(key, body, content_type)
+        seen_types[key] = content_type
+
+    monkeypatch.setattr(b2_bulk, "put_bytes", capture)
+    match = "invalid object key"
+    if case == "sibling-key":
+        manifest[-1]["step_json"]["key"] = raw_prefix.rstrip("/") + "-sibling/step.json"
+    elif case == "bad-role":
+        manifest[-1]["cameras"][0]["key"] = manifest[-1]["step_json"]["key"]
+    elif case == "changed-bytes":
+        staged_json = staging / manifest[-1]["step_json"]["key"]
+        body = staged_json.read_bytes()
+        staged_json.write_bytes(b"[" + body[1:])
+        match = "SHA-256"
+    elif case == "short-upload":
+        def short_upload(items, **_):
+            bucket.put_bytes(*next(iter(items)))
+            return 1
+
+        monkeypatch.setattr(b2_bulk, "put_many", short_upload)
+        match = "incomplete"
+
+    if case != "complete":
+        with pytest.raises((ValueError, RuntimeError), match=match):
+            upload(manifest, dataset_id, staging, lambda _: None)
+        assert len(bucket.objects) == (1 if case == "short-upload" else 0)
+        assert records.manifest_key(dataset_id) not in bucket.objects
+        return
+
+    progress = []
+    result = upload(manifest, dataset_id, staging, progress.append)
+    expected_types = {}
+    expected_cameras = [(16, 128), (64, 96), (16, 96, 128, 224), (64,)]
+    for entry, values in zip(manifest, expected_cameras, strict=True):
+        meta = entry["step_json"]
+        expected_types[meta["key"]] = "application/json"
+        assert bucket.objects[meta["key"]] == (staging / meta["key"]).read_bytes()
+        for camera, value in zip(entry["cameras"], values, strict=True):
+            expected_types[camera["key"]] = "image/jpeg"
+            assert bucket.objects[camera["key"]] == rlds_jpeg(value)
+        for obj in [meta, *entry["cameras"]]:
+            body = bucket.objects[obj["key"]]
+            assert (len(body), sha256(body).hexdigest()) == (obj["size"], obj["sha256"])
+    assert seen_types == expected_types
+    assert set(bucket.objects) == set(expected_types)
+    assert result.objects == len(progress) == len(expected_types) == 13
+    assert result.bytes == sum(map(len, bucket.objects.values()))
+    records.write_manifest(dataset_id, manifest)
+    assert records.read_manifest(dataset_id) == tuple(manifest)

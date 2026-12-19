@@ -3,6 +3,7 @@
 import logging
 import shutil
 import threading
+from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
 
 from app.repo import b2_bulk
@@ -66,21 +67,28 @@ def require_bridge_record(dataset_id: str) -> dict:
 
 
 def create_dataset(req: DatasetCreate) -> Dataset:
-    dataset, _ = _queue_creation(req, BridgeImport())
+    dataset, _ = queue_bridge_dataset(req, BridgeImport())
     return dataset
 
 
 def queue_bridge_dataset(req: DatasetCreate, options: BridgeImport) -> tuple[Dataset, Future[BridgePreparation | None]]:
     """Queue an explicitly selected BridgeData import for preparation or verification."""
-    return _queue_creation(req, options)
+    return _queue_creation(req, jobs.bridge_dataset_job, req.optimize_workers, options)
 
 
-def _queue_creation(req: DatasetCreate, bridge: BridgeImport) -> tuple[Dataset, Future]:
+def queue_rlds_dataset(
+    req: DatasetCreate, finish: jobs.RldsCompletion, *, allow_download: bool = False,
+) -> tuple[Dataset, Future[None]]:
+    """Queue the opt-in RLDS import with a caller-supplied version completion operation."""
+    return _queue_creation(req, jobs.rlds_dataset_job, finish, allow_download)
+
+
+def _queue_creation(req: DatasetCreate, job: Callable, *job_args) -> tuple[Dataset, Future]:
     with _enqueue_lock:
-        return _create_and_submit(req, bridge)
+        return _create_and_submit(req, job, *job_args)
 
 
-def _create_and_submit(req: DatasetCreate, bridge: BridgeImport) -> tuple[Dataset, Future]:
+def _create_and_submit(req: DatasetCreate, job: Callable, *job_args) -> tuple[Dataset, Future]:
     dataset_id = records.slugify(req.name)
     if not records.valid_id(dataset_id):
         raise DatasetError("Name must contain at least two letters or digits")
@@ -101,7 +109,7 @@ def _create_and_submit(req: DatasetCreate, bridge: BridgeImport) -> tuple[Datase
     records.set_status(prefix, "queued", "waiting for the job worker", 0.0)
     ref = JobRef(kind="dataset", id=dataset_id, label=f"pack {dataset_id} v1")
     future = jobs.submit(
-        jobs.bridge_dataset_job, record, req.chunk_bytes, req.optimize_workers, bridge,
+        job, record, req.chunk_bytes, *job_args,
         prefix=prefix, ref=ref,
     )
     logger.info("BridgeData dataset queued: %s", dataset_id)

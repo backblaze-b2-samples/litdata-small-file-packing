@@ -240,3 +240,65 @@ def test_bridge_probe_refuses_unconfined_prefix_before_storage(bucket, monkeypat
     report = tmp_path / "report.json"
     assert main(["bridge-probe", "--frames", "4", "--report", str(report)]) == 1
     assert not bucket.objects and not report.exists()
+
+
+@pytest.mark.parametrize("failure", ["access-denied", "partial-write"])
+async def test_queued_rlds_upload_failure_leaves_no_ready_state(client, bucket, monkeypatch, tmp_path, caplog, failure):
+    from botocore.exceptions import ClientError
+
+    from app.repo import bridgedata
+    from app.repo.b2_errors import storage_operation
+    from app.service import datasets
+    from app.types.datasets import DatasetCreate
+    from tests.bridge_fixture import patch_placeholder, pinned_step_shard
+
+    queue = getattr(datasets, "queue_rlds_dataset", None)
+    assert callable(queue), "per-step RLDS staging is missing from the dataset queue"
+    patch_placeholder(monkeypatch)
+    path = tmp_path / "fixture.tfrecord"
+    shard = pinned_step_shard(path)
+    path.rename(tmp_path / f"{shard.sha256}.tfrecord")
+    download_shard = bridgedata.download_shard
+    monkeypatch.setattr(bridgedata, "load_shard_catalog", lambda: (shard,))
+    monkeypatch.setattr(bridgedata, "download_shard", lambda pin, **kw: download_shard(pin, cache_dir=tmp_path, **kw))
+    monkeypatch.setattr(jobs, "cache_root", lambda: tmp_path)
+    dataset_id = "queued-rlds"
+    raw_prefix = records.bridge_raw_prefix(dataset_id)
+    refused = raw_prefix + "00007/00000/0000/"
+    private = "private-provider-response"
+
+    def put_bytes(key, body, content_type):
+        if key == refused + "step.json":
+            code = "AccessDenied" if failure == "access-denied" else "InternalError"
+            with storage_operation("put_object", refused):
+                raise ClientError({"Error": {"Code": code, "Message": private}}, "PutObject")
+        bucket.put_bytes(key, body, content_type)
+
+    monkeypatch.setattr(b2_bulk, "put_bytes", put_bytes)
+    packed = []
+    _, future = queue(DatasetCreate(name="Queued RLDS", source="bridgedata"), lambda *args: packed.append(args))
+    future.result(timeout=5)
+    response = await client.get(f"/datasets/{dataset_id}")
+    assert response.status_code == 200
+    dataset = response.json()
+    status = dataset["status"]
+    assert dataset["raw_prefix"] == raw_prefix and dataset["item_count"] == 0
+    assert status["state"] == dataset["versions"][0]["status"] == "failed"
+    if failure == "access-denied":
+        assert status["error"]["prefix"] == refused
+        assert status["error"]["selected_count"] == 4
+        assert "docs/setup-b2.md" in status["error"]["message"]
+    else:
+        assert status["error"] is None
+        assert "B2 put_object failed" in status["message"]
+        assert any(key.startswith(raw_prefix) for key in bucket.objects)
+    assert private not in str(status) + caplog.text
+    assert not packed
+    for key in (records.manifest_key(dataset_id), records.index_key(dataset_id, 1), records.version_key(dataset_id, 1)):
+        assert key not in bucket.objects
+    assert not any(p.is_file() for p in (tmp_path / "staging").rglob("*"))
+
+    sibling = raw_prefix.rstrip("/") + "-sibling/keep"
+    bucket.put_bytes(sibling, b"keep")
+    assert (await client.delete(f"/datasets/{dataset_id}")).status_code == 200
+    assert bucket.objects == {sibling: b"keep"}
