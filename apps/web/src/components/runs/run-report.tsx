@@ -170,7 +170,12 @@ export function RunReportView({ report }: { report: RunReport }) {
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Metric label="Device" value={(report.device ?? "n/a").toUpperCase()} />
-        <Metric label={report.kind === "train" ? "Training throughput" : "Throughput"} value={formatRate(report.items_per_second, report.kind === "train" && !isBehaviorCloning ? "pairs/s" : "items/s")} />
+        {(report.kind !== "train" || isBehaviorCloning) && (
+          <Metric
+            label={report.kind === "train" ? "Training throughput" : "Throughput"}
+            value={formatRate(report.items_per_second, "items/s")}
+          />
+        )}
         <Metric
           label={report.kind === "train" ? "Training epoch" : "Packed epoch read"}
           value={formatSeconds(report.kind === "train" ? report.training_epoch_seconds : report.epoch_read_seconds)}

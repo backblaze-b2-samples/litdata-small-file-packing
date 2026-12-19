@@ -14,7 +14,7 @@ from random import Random
 from uuid import uuid4
 
 from app.config import settings
-from app.repo import b2_bulk, rlds
+from app.repo import b2_bulk, bridgedata, rlds
 from app.service import bridge_steps, datasets, records, streaming
 from app.service.bridge_import import BridgePreparation, StageTiming
 from app.service.packing import CHUNK_BYTES
@@ -117,11 +117,11 @@ def verify_dataset(
     raw_sizes = {obj["Key"]: obj["Size"] for obj in b2_bulk.list_prefix(prefix)}
     placeholders = 0
     for key, size in raw_sizes.items():
-        if key.endswith(".jpg") and size == bridge_steps.PLACEHOLDER_JPEG_BYTES:
+        if key.endswith(".jpg") and size == bridgedata.PLACEHOLDER_JPEG_BYTES:
             body = b2_bulk.get_bytes(key, max_bytes=size)
             if body is None or len(body) != size:
                 raise RuntimeError("BridgeData camera disappeared or changed during raw inventory verification")
-            placeholders += bridge_steps.is_placeholder(body)
+            placeholders += bridgedata.is_placeholder(body)
     json_objects = jpeg_objects = episodes = sampled_steps = 0
     position = 0
     rng = Random(0)
@@ -138,7 +138,7 @@ def verify_dataset(
                     if position >= len(manifest):
                         raise RuntimeError("BridgeData manifest is missing source steps")
                     entry = manifest[position]
-                    images = bridge_steps.source_cameras(source)
+                    images = bridgedata.source_cameras(source)
                     bridge_steps.validate_objects(entry, prefix)
                     if (
                         (entry["index"], entry["shard"], entry["record"], entry["step"])

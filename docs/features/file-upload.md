@@ -2,7 +2,7 @@
 # Feature: File Upload (not part of this sample)
 
 This sample removed the starter kit's browser upload (`/upload`, `POST /upload/presign`,
-`POST /upload/verify`). The dataset importer downloads BridgeData V2 JPEG episodes.
+`POST /upload/verify`). The dataset importer downloads verified BridgeData V2 RLDS train shards.
 
 This page stays only because the kit-owned Vercel runbook
 ([infra/vercel/README.md](../../infra/vercel/README.md)) links to it. Vercel is not a

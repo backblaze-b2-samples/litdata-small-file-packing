@@ -3,11 +3,26 @@
 For local setup and developer checks, see the [command index](dev-workflows.md#commands).
 For bucket and key settings, see [Set up Backblaze B2](setup-b2.md).
 
+## Fetch and inspect a local shard
+
+Run these commands from the repository root after installing dependencies.
+The fetcher prints the verified path under `examples/bridgedata-v2/`. The
+inspection command verifies the cached file again and prints the episode,
+step, and camera counts, a few instructions, and one state and action pair.
+Pass `--row N` to either command to select another catalog row, or pass the
+printed path directly to `inspect-shard`. Both commands work without B2
+configuration.
+
+```bash
+bash examples/fetch.sh
+services/api/.venv/bin/python services/api/scripts/litpack.py inspect-shard --row 1
+```
+
 ## Import, inspect, compare and train
 
 These commands use the same services as the web app. The first imports and
 packs the default BridgeData V2 RLDS shard selection. The last packs another version using
-the original JPEGs already in B2. Use a dataset name unique to your prefix.
+the raw JPEG and step JSON objects already in B2. Use a dataset name unique to your prefix.
 
 ```bash
 cd services/api
@@ -33,7 +48,7 @@ and version to `train` or `benchmark`.
 
 For web deployment, follow the [Railway delivery contract](../infra/railway/README.md).
 Run one API replica so the in-process worker owns the queue. The Next.js
-frontend submits jobs to FastAPI. The worker stages original JPEGs, packs
+frontend submits jobs to FastAPI. The worker reconstructs and stages raw step objects, packs
 them locally, and saves datasets and runs in B2. The CLI submits jobs through
 the same service layer. See [Architecture](../ARCHITECTURE.md) for service
 boundaries and data flow.

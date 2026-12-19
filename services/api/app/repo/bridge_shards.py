@@ -55,22 +55,27 @@ def _verify_pins(shard: BridgeShard, size: int, digest: str) -> None:
         raise BridgeDataError("BridgeData shard failed SHA-256 verification")
 
 
+def verify_shard(path: Path, shard: BridgeShard) -> None:
+    """Check the size and digest without modifying the file."""
+    if path.is_symlink():
+        raise BridgeDataError("BridgeData shard cache entry is a symbolic link")
+    with path.open("rb") as stream:
+        if os.fstat(stream.fileno()).st_size != shard.size_bytes:
+            raise BridgeDataError("BridgeData cached shard size differs from its pinned size")
+        digest = sha256()
+        size = 0
+        while block := stream.read(min(64 * 1024, shard.size_bytes - size + 1)):
+            size += len(block)
+            if size > shard.size_bytes:
+                raise BridgeDataError("BridgeData cached shard exceeds its pinned size")
+            digest.update(block)
+    _verify_pins(shard, size, digest.hexdigest())
+
+
 def verified_cache_hit(path: Path, shard: BridgeShard, allow_download: bool) -> bool:
     with _CACHE_LOCK:
         try:
-            if path.is_symlink():
-                raise BridgeDataError("BridgeData shard cache entry is a symbolic link")
-            with path.open("rb") as stream:
-                if os.fstat(stream.fileno()).st_size != shard.size_bytes:
-                    raise BridgeDataError("BridgeData cached shard size differs from its pinned size")
-                digest = sha256()
-                size = 0
-                while block := stream.read(min(64 * 1024, shard.size_bytes - size + 1)):
-                    size += len(block)
-                    if size > shard.size_bytes:
-                        raise BridgeDataError("BridgeData cached shard exceeds its pinned size")
-                    digest.update(block)
-            _verify_pins(shard, size, digest.hexdigest())
+            verify_shard(path, shard)
         except FileNotFoundError:
             return False
         except BridgeDataError:

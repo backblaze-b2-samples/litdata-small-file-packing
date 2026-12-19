@@ -1,18 +1,20 @@
 <!-- gen:begin readme-header -->
 # LitData Small File Packing
 
-Stream packed robot camera frames from object storage into PyTorch training. Pack BridgeData V2 RLDS steps into LitData chunks on Backblaze B2. Train a PyTorch model to predict robot actions, inspect steps by position, and compare packed and per-file reads.
+Stream packed robot steps from object storage into PyTorch training. Pack BridgeData V2 RLDS steps into LitData chunks on Backblaze B2. Train a PyTorch model to predict robot actions, inspect steps by position, and compare packed reads with one GET per raw camera JPEG and step JSON.
 
 The sample reads and writes through the [Backblaze B2](https://www.backblaze.com/sign-up/ai-cloud-storage?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-litdata-small-file-packing) S3-compatible API.
 <!-- gen:end readme-header -->
 
 ## Results
 
-Import real robot camera frames into B2, pack them into LitData chunks, and
-open a frame by position. The app shows the original frame's episode, step,
-task, and checksum. The training report compares held-out action error and
-gripper accuracy with baselines computed from the fit episodes.
-A separate run compares packed reads with one request per JPEG on the same frames.
+Import per-step raw logs reconstructed from the official BridgeData V2 RLDS release.
+Each step yields one JPEG per real camera view and one JSON object for its
+instruction, state, action, and provenance. The importer omits black
+placeholder views and preserves the original JPEG bytes. Open a packed step
+to see its views and checksum, compare packed reads with one GET per raw
+object, and train a model whose held-out action error and gripper accuracy
+are reported alongside baselines.
 
 <!-- gen:begin readme-screenshots -->
 
@@ -20,8 +22,8 @@ A separate run compares packed reads with one request per JPEG on the same frame
 
 ## Why Backblaze B2
 
-One bucket holds the original JPEGs, packed dataset versions, and training
-checkpoints. You can change the chunk size while keeping the original files,
+One bucket holds the raw step objects, packed dataset versions, and training
+checkpoints. You can change the chunk size while keeping the raw objects,
 then stream a chosen version from another host without copying the dataset to
 that host first. LitData reads B2 through the S3-compatible API and caches
 chunks locally as it goes.
@@ -32,8 +34,7 @@ Use Node.js 20+, pnpm 10+, and Python 3.12 on macOS, Linux, or WSL2.
 Clone the repository and install its locked dependencies.
 
 ```bash
-git clone https://github.com/backblaze-b2-samples/litdata-small-file-packing.git
-cd litdata-small-file-packing
+git clone https://github.com/backblaze-b2-samples/litdata-small-file-packing.git && cd litdata-small-file-packing
 pnpm run setup
 ```
 
@@ -72,10 +73,14 @@ small files, or to inspect how LitData streams image inputs into PyTorch.
 
 ### Limits
 
-The default selection is the first three BridgeData V2 RLDS 1.0.0 train
-shards, with 6,039 steps across 156 episodes. Use the CLI's `--shard-count`
-option to select fewer leading shards. Choose 4 MB chunks for selective reads,
-16 MB for the local demo, or 64 MB for workloads that mostly stream full
+The catalog supports one, two, or three leading BridgeData V2 RLDS 1.0.0
+train shards. Use the CLI's `--shard-count 1` for import and inspection with
+the least local storage, or `--shard-count 2` for a multi-shard import with
+less data than the default. Use three for the full walkthrough and broader
+episode coverage when training and comparing reads.
+
+Use 4 MB chunks for selective reads with smaller cache misses, 16 MB for a
+mix of inspection and streaming, or 64 MB for workloads dominated by full
 passes. Larger chunks mean fewer objects and more bytes on a cache miss.
 
 See the [terminal and deployment guide](docs/commands.md), the
@@ -84,10 +89,10 @@ See the [terminal and deployment guide](docs/commands.md), the
 
 <!-- gen:begin readme-core-features -->
 - [Datasets](docs/features/datasets.md) - import BridgeData V2 RLDS shards and pack their steps into versioned LitData chunks
-- [Chunk Explorer](docs/features/chunk-explorer.md) - browse one dataset's chunks, index and raw files
+- [Chunk Explorer](docs/features/chunk-explorer.md) - browse one dataset's chunks, index and raw step objects
 - [Item Inspector](docs/features/item-inspector.md) - read the item at any position through StreamingDataset
 - [Streaming Training](docs/features/streaming-training.md) - train a behavior cloning model on CUDA, MPS or CPU
-- [Read Comparison](docs/features/read-comparison.md) - time packed reads against one request per file
+- [Read Comparison](docs/features/read-comparison.md) - time packed reads against one GET per raw object
 - [Run Reports](docs/features/run-reports.md) - loss, held-out action metrics, split counts, checkpoints and read comparisons
 - [Dashboard](docs/features/dashboard.md) - dataset totals, latest throughput and loss
 - [File Browser](docs/features/file-browser.md) - browse, preview, download and delete objects within the configured key prefix
@@ -125,16 +130,16 @@ available. See the [GPU host guide](infra/gpu-vm/README.md) for the CUDA workflo
 ### Can I use another dataset?
 
 The demo imports BridgeData V2. For another source, adapt the importer to
-produce ordered JPEG episodes and the same manifest fields.
+produce step records with camera JPEGs, state, action, and episode identity.
 
 ### Why do benchmark results vary?
 
-The read comparison measures your host, network, selected frames, and
+The read comparison measures your host, network, selected steps, and
 chunk size. Read the request counts and elapsed time for both sides of the same run.
 
 ### What stays in B2 after a run?
 
-B2 stores the original JPEGs, packed versions, reports, and checkpoints
+B2 stores step JSON, camera JPEGs, packed versions, reports, and checkpoints
 until you delete the dataset or its individual runs.
 
 ## License

@@ -1,9 +1,8 @@
 """litpack: run the sample's workflow from a terminal on any host (laptop, GPU VM, CI).
 
 A thin wrapper over the same service layer the API uses; it has no logic of its
-own. Each command queues the job exactly as the UI would, waits for it, and
-prints JSON. Results land in the same bucket, so a run started here shows up
-in the web UI and vice versa.
+own for B2 jobs. Results land in the same bucket and appear in the web UI.
+The shard example commands work without B2.
 
     cd services/api
     .venv/bin/python scripts/litpack.py import-bridge --dataset bridge-demo
@@ -34,6 +33,57 @@ def emit(payload: dict) -> None:
 def _fail_if_failed(status) -> int:
     if status.state == "failed":
         sys.stderr.write(f"job failed: {status.message}\n")
+        return 1
+    return 0
+
+
+def cmd_shard(a: argparse.Namespace) -> int:
+    from app.repo import bridgedata
+    from app.repo.bridge_shards import verify_shard
+    from app.repo.rlds import RldsFormatError, iter_shard
+    from app.types.bridgedata import CAMERA_SLOTS
+
+    try:
+        catalog = bridgedata.load_shard_catalog()
+        path = getattr(a, "path", None)
+        if path is None:
+            row = a.row if a.row is not None else 1
+            if not 1 <= row <= len(catalog):
+                raise bridgedata.BridgeDataError("Shard row must identify a row in the catalog")
+            pin = catalog[row - 1]
+            path = bridgedata.CACHE_DIR / f"{pin.sha256}.tfrecord"
+        else:
+            pin = next((entry for entry in catalog if path.name in (entry.name, f"{entry.sha256}.tfrecord")), None)
+            if pin is None:
+                raise bridgedata.BridgeDataError("Shard filename does not match a catalog entry")
+        if a.command == "fetch-shard":
+            sys.stdout.write(f"{bridgedata.download_shard(pin)}\n")
+            return 0
+
+        verify_shard(path, pin)
+        episodes = steps = 0
+        instructions: dict[str, None] = {}
+        views = dict.fromkeys(CAMERA_SLOTS, 0)
+        sample = None
+        for episode in iter_shard(path, include_file_path=False):
+            episodes += 1
+            for step in episode.steps:
+                steps += 1
+                for slot in bridgedata.source_cameras(step):
+                    views[slot] += 1
+                if step.instruction and len(instructions) < 5:
+                    instructions[step.instruction] = None
+                if sample is None:
+                    sample = {"record": episode.record_ordinal, "step": step.index, "state": step.state, "action": step.action}
+        if (episodes, steps) != (pin.episodes, pin.steps):
+            raise bridgedata.BridgeDataError("Shard episode or step count differs from the catalog")
+        emit({
+            "shard": pin.name, "episodes": episodes, "steps": steps,
+            "instructions": list(instructions), "camera_views": views,
+            "placeholder_views_omitted": steps * len(views) - sum(views.values()), "sample_step": sample,
+        })
+    except (bridgedata.BridgeDataError, RldsFormatError, OSError) as error:
+        sys.stderr.write(f"{a.command} failed: {error}\n")
         return 1
     return 0
 
@@ -118,6 +168,12 @@ def cmd_bridge_probe(a: argparse.Namespace) -> int:
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="litpack", description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
+    fetch = sub.add_parser("fetch-shard", help="cache and verify one pinned BridgeData V2 RLDS train shard")
+    fetch.add_argument("--row", type=int, default=1, help="one-based catalog row (default: 1)")
+    local = sub.add_parser("inspect-shard", help="inspect one verified local RLDS shard without B2")
+    target = local.add_mutually_exclusive_group()
+    target.add_argument("path", nargs="?", type=Path, help="local shard with its release or cache filename")
+    target.add_argument("--row", type=int, help="one-based cached catalog row (default: 1)")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--dataset", required=True, help="dataset name or ID")
     versioned = argparse.ArgumentParser(add_help=False, parents=[common])
@@ -151,6 +207,8 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
+    if a.command in ("fetch-shard", "inspect-shard"):
+        return cmd_shard(a)
     if a.command != "bridge-probe":
         load_dotenv(API_ROOT.parents[1] / ".env")
     handlers = {

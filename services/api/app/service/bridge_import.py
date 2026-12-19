@@ -50,7 +50,7 @@ def _stage_step(
     staging: Path, raw_prefix: str, shard: BridgeShard, record: int, step: rlds.RldsStep, index: int,
 ) -> BridgeStepManifestItem:
     prefix = records.bridge_step_prefix(raw_prefix, shard.ordinal, record, step.index)
-    images = bridge_steps.source_cameras(step)
+    images = bridgedata.source_cameras(step)
     if not images:
         raise bridgedata.BridgeDataError("BridgeData RLDS step has no real camera images")
     cameras = [

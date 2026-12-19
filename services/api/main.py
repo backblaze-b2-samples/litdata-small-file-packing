@@ -120,9 +120,9 @@ logger = logging.getLogger("api")
 
 API_TITLE = "LitData Small File Packing API"
 API_DESCRIPTION = (
-    "Local API for the LitData Small File Packing sample: import BridgeData V2 JPEGs, "
-    "pack them into LitData chunks on Backblaze B2, inspect items, learn frame "
-    "order from pixels and compare packed reads against one request per file. "
+    "Local API for the LitData Small File Packing sample: import BridgeData V2 RLDS train shards, "
+    "pack and inspect robot steps in LitData chunks on Backblaze B2, predict robot actions, "
+    "and compare packed reads against one request per raw object. "
     "This contract documents the sample's local API, not a hosted public endpoint."
 )
 API_VERSION = "0.1.0"

@@ -7,82 +7,6 @@ from PIL import Image
 
 from app.types.bridgedata import BridgeShard
 
-BASE_URL = "https://rail.eecs.berkeley.edu/datasets/bridge_release/raw/bridge_data_v2/"
-TASK = "datacol2_robot_desk/fold_cloth"
-DATE = f"{TASK}/25/2023-02-13_14-51-28"
-EPISODE = f"{DATE}/raw/traj_group2/traj2"
-OTHER_EPISODE = f"{DATE}/raw/traj_group2/traj10"
-
-
-def jpeg(value):
-    data = BytesIO()
-    Image.new("RGB", (8, 8), (value, 0, 0)).save(data, "JPEG")
-    return data.getvalue()
-
-
-def listing(*children):
-    links = "".join(f'<tr><td><a href="{name}">entry</a></td></tr>' for name in children)
-    return f'<html><table><a href="?C=N;O=D">Name</a><a href="/parent/">Parent Directory</a>{links}</table></html>'.encode()
-
-
-class BridgeFixture:
-    def __init__(self, manifest_path, *, sizes=(3, 2), brightness_step=1):
-        self.manifest_path = manifest_path
-        self.requests = []
-        self.statuses = {}
-        extra = tuple(f"{DATE}/raw/traj_group2/traj{n}" for n in range(11, 11 + len(sizes) - 2))
-        episodes = (EPISODE, OTHER_EPISODE, *extra)
-        offsets = (0, 100) if brightness_step == 1 else tuple(5 * i for i in range(len(sizes)))
-        self.frames = {
-            f"{episode}/images0/im_{step}.jpg": jpeg(step * brightness_step + offset)
-            for episode, count, offset in zip(episodes, sizes, offsets, strict=True)
-            for step in range(count)
-        }
-        self.pages = {
-            "": listing("datacol2_robot_desk/", "a_archive.tar.gz"),
-            "datacol2_robot_desk/": listing("fold_cloth/"),
-            f"{TASK}/": listing("25/"),
-            f"{TASK}/25/": listing("2023-02-13_14-51-28/"),
-            f"{DATE}/": listing("raw/"),
-            f"{DATE}/raw/": listing("traj_group2/"),
-            f"{DATE}/raw/traj_group2/": listing(*(path.rsplit("/", 1)[1] + "/" for path in reversed(episodes))),
-        }
-        for episode in episodes:
-            self.pages[f"{episode}/"] = listing("images0/", "lang.txt", "obs_dict.pkl", "policy_out.pkl", "images1/")
-            self.pages[f"{episode}/images0/"] = listing(
-                *(path.rsplit("/", 1)[1] for path in reversed(self.frames) if path.startswith(episode + "/")),
-                "../im_99.jpg", "//other.example/im_88.jpg", "https://other.example/im_77.jpg",
-                "im_66.jpg?query", "%69m_55.jpg", "im_000.jpg", "im_44.JPG",
-            )
-        manifest_path.write_text("".join(f"{sha256(body).hexdigest()}  {path}\n" for path, body in self.frames.items()))
-
-    def respond(self, request):
-        assert str(request.url).startswith(BASE_URL)
-        path = str(request.url).removeprefix(BASE_URL)
-        self.requests.append(request)
-        statuses = self.statuses.get(path)
-        if statuses:
-            return httpx.Response(statuses.pop(0), content=b"private upstream text", headers={"Location": "https://other.example/"})
-        if path in self.frames:
-            return httpx.Response(200, content=self.frames[path], headers={"Content-Type": "image/jpeg"})
-        if path.endswith("/lang.txt"):
-            return httpx.Response(200, content=b"fold the cloth\nconfidence: 0.8\n")
-        assert path in self.pages, path
-        return httpx.Response(200, content=self.pages[path], headers={"Content-Type": "text/html"})
-
-    @property
-    def transport(self):
-        return httpx.MockTransport(self.respond)
-
-    def install(self, monkeypatch):
-        from app.repo import bridgedata
-
-        factory = bridgedata.BridgeDataSource
-        monkeypatch.setattr(
-            bridgedata, "BridgeDataSource",
-            lambda: factory(transport=self.transport, manifest_path=self.manifest_path),
-        )
-
 
 def rlds_jpeg(value):
     data = BytesIO()
@@ -188,19 +112,21 @@ def pinned_step_shard(path, *, ordinal=7, file_path=b"fixture/repeated/path"):
 
 
 def patch_placeholder(monkeypatch):
-    from app.service import bridge_steps
+    from app.repo import bridgedata
 
     black = rlds_jpeg(0)
     assert len(black) == 1651
-    monkeypatch.setattr(bridge_steps, "PLACEHOLDER_JPEG_SHA256", sha256(black).hexdigest())
+    monkeypatch.setattr(bridgedata, "PLACEHOLDER_JPEG_SHA256", sha256(black).hexdigest())
 
 
-def install_rlds_catalog(monkeypatch, directory, *, shard_count=3, training=False):
-    """Use real verified cache reads for complete synthetic RLDS shards."""
+def install_rlds_catalog(monkeypatch, directory, *, shard_count=3, training=False, serve_over_http=False):
+    """Seed verified cache reads or serve complete synthetic shards over mock HTTP."""
     from app.repo import bridgedata
 
     patch_placeholder(monkeypatch)
     pins = []
+    fixture_base = "https://bridge-fixture.invalid/"
+    routes = {}
     for ordinal in range(shard_count):
         path = directory / f"fixture-{ordinal}.tfrecord"
         if training:
@@ -235,9 +161,24 @@ def install_rlds_catalog(monkeypatch, directory, *, shard_count=3, training=Fals
             )
         else:
             pin = pinned_step_shard(path, ordinal=ordinal, file_path=f"fixture/{ordinal}".encode())
-        path.replace(directory / f"{pin.sha256}.tfrecord")
+        if serve_over_http:
+            routes[fixture_base + pin.name] = path
+        else:
+            path.replace(directory / f"{pin.sha256}.tfrecord")
         pins.append(pin)
+
+    def respond(request):
+        path = routes.get(str(request.url))
+        if path is None or request.method != "GET" or "range" in request.headers:
+            raise AssertionError(f"Unexpected BridgeData fixture request: {request.method} {request.url}")
+        return httpx.Response(200, content=path.read_bytes())
+
+    transport = httpx.MockTransport(respond) if serve_over_http else None
+    if serve_over_http:
+        monkeypatch.setattr(bridgedata, "RLDS_BASE_URL", fixture_base)
     download = bridgedata.download_shard
     monkeypatch.setattr(bridgedata, "load_shard_catalog", lambda: tuple(pins))
-    monkeypatch.setattr(bridgedata, "download_shard", lambda pin, **kw: download(pin, cache_dir=directory, **kw))
+    monkeypatch.setattr(bridgedata, "download_shard", lambda pin, **kw: download(
+        pin, cache_dir=directory, transport=transport, **kw,
+    ))
     return tuple(pins)

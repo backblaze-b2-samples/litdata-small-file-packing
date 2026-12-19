@@ -15,7 +15,9 @@ cd services/api
 
 The [shard catalog](../../examples/bridgedata-v2-shards.tsv) pins size, SHA-256,
 episode count and step count in train order. Use `--shard-count 1` to import
-just the first shard. `POST /datasets` also accepts an integer `shard_count`
+just the first shard, or `--shard-count 2` for a multi-shard subset. The
+[local example](../walkthrough.md#1-fetch-and-inspect-a-shard) uses the same
+verified cache. `POST /datasets` also accepts an integer `shard_count`
 between 1 and the catalog length, in addition to the explicit source
 `"bridgedata"`, optional description, chunk size and packing workers.
 
@@ -25,8 +27,8 @@ between 1 and the catalog length, in addition to the explicit source
    The reader checks both TFRecord CRCs on each record and validates the
    release schema, episode count and step count.
 2. Stage each step under `raw/bridgedata/<id>/<shard>/<record>/<step>/`.
-   Original JPEGs keep their camera slot as `image_N.jpg`. The importer
-   omits placeholder JPEG payloads by size and pinned SHA-256. The canonical
+   Each real camera view keeps its original JPEG bytes in `image_N.jpg`. The
+   importer omits black placeholder views by size and pinned SHA-256. The canonical
    `step.json` stores provenance, instruction, state, action, boundary flags
    and the kept camera slots.
 3. Upload the raw objects, then write `optimized/<id>/raw-manifest.jsonl`.

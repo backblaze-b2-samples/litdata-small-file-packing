@@ -17,6 +17,7 @@ test("imports, inspects, trains and benchmarks BridgeData RLDS steps", async ({ 
   await dialog.getByRole("button", { name: "Create and pack" }).click();
   await expect(page.getByRole("heading", { name: "Bridge fixture" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Train on v1" })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByRole("cell", { name: "510", exact: true }).first()).toBeVisible();
 
   await page.getByRole("button", { name: "Read item" }).click();
   await expect(page.getByRole("img", { name: /Camera 0 view/ })).toBeVisible();

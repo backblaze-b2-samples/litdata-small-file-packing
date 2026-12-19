@@ -42,9 +42,10 @@ it("renders held-out action and gripper comparisons, split sizes, and the select
 });
 
 it("identifies a legacy training report and keeps its download available", () => {
-  const report = { ...base, held_out_accuracy: 0.9, train_samples: 32, held_out_samples: 16 } as unknown as RunReport;
+  const report = { ...base, items_per_second: 64, held_out_accuracy: 0.9, train_samples: 32, held_out_samples: 16 } as unknown as RunReport;
   const markup = renderToStaticMarkup(createElement(RunReportView, { report }));
   expect(markup).toContain("Legacy training run");
   expect(markup).toContain("Download checkpoint.pt");
   expect(markup).not.toContain("Held-out action MSE");
+  expect(markup).not.toContain("Training throughput");
 });

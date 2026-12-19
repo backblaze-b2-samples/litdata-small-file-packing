@@ -4,14 +4,14 @@
 ## Components
 
 <!-- gen:begin arch-components -->
-Pack BridgeData V2 RLDS steps into LitData chunks on Backblaze B2. Train a PyTorch model to predict robot actions, inspect steps by position, and compare packed and per-file reads.
+Pack BridgeData V2 RLDS steps into LitData chunks on Backblaze B2. Train a PyTorch model to predict robot actions, inspect steps by position, and compare packed reads with one GET per raw camera JPEG and step JSON.
 
 - **apps/web/** - Next.js 16, React 19, Tailwind v4, shadcn/ui, TanStack Query, Recharts
   - Datasets (`/datasets`) - import BridgeData V2 RLDS shards and pack their steps into versioned LitData chunks
-  - Chunk Explorer (`/datasets/[id]`) - browse one dataset's chunks, index and raw files
+  - Chunk Explorer (`/datasets/[id]`) - browse one dataset's chunks, index and raw step objects
   - Item Inspector (`/datasets/[id]`) - read the item at any position through StreamingDataset
   - Streaming Training (`/runs`) - train a behavior cloning model on CUDA, MPS or CPU
-  - Read Comparison (`/runs`) - time packed reads against one request per file
+  - Read Comparison (`/runs`) - time packed reads against one GET per raw object
   - Run Reports (`/runs/[id]`) - loss, held-out action metrics, split counts, checkpoints and read comparisons
   - Dashboard (`/`) - dataset totals, latest throughput and loss
   - File Browser (`/files`) - browse, preview, download and delete objects within the configured key prefix
@@ -181,7 +181,7 @@ External provisioning and deployment remain explicit user-approved actions.
   - `get_object` - per-object read comparison and staging raw step objects for a new version
   - `list_objects_v2` - datasets, chunk explorer, raw files and the full-bucket listing
   - `head_object` - file metadata and the /health connectivity probe
-  - `presigned GET` - frame previews, chunk and checkpoint downloads
+  - `presigned GET` - camera previews, chunk and checkpoint downloads
   - `delete_objects` - prefix-scoped removal of one dataset or one run
 <!-- gen:end arch-external-services -->
 
@@ -196,7 +196,7 @@ See [docs/SECURITY.md](docs/SECURITY.md) for full security documentation.
 ## Data Flows
 
 - **Create dataset**: `POST /datasets` (202) -> verify BridgeData RLDS shards -> stage and upload verified step objects -> write manifest -> write LitData chunks, index and ready version.
-- **New version**: `POST /datasets/{id}/versions` -> stage the original JPEGs from B2, verify digests and pack the next version.
+- **New version**: `POST /datasets/{id}/versions` -> stage raw camera JPEGs and step JSON from B2, verify digests and pack the next version.
 - **Inspect item**: `GET .../items/{position}` -> `StreamingDataset[position]` -> two ranged GETs on the chunk (the item's offset pair, then its bytes; nothing cached) -> re-hash against the manifest -> response carries the position and the stored item's own index
 - **Train**: `POST /runs` -> split whole episodes -> stream verified steps from a validated LitData index -> standardize on fit steps -> fit on camera 0 and state -> select weights by validation loss -> compare held-out action metrics with fit-set baselines -> save the report and checkpoint.
 - **Benchmark**: `POST /runs` -> job: cold packed epoch over N items, then one `get_object` per raw file of those items -> `report.json`
@@ -293,10 +293,10 @@ Generated - **never hand-edit**; change the source and re-run the command:
 
 <!-- gen:begin arch-core-features -->
 - [Datasets](docs/features/datasets.md) - import BridgeData V2 RLDS shards and pack their steps into versioned LitData chunks
-- [Chunk Explorer](docs/features/chunk-explorer.md) - browse one dataset's chunks, index and raw files
+- [Chunk Explorer](docs/features/chunk-explorer.md) - browse one dataset's chunks, index and raw step objects
 - [Item Inspector](docs/features/item-inspector.md) - read the item at any position through StreamingDataset
 - [Streaming Training](docs/features/streaming-training.md) - train a behavior cloning model on CUDA, MPS or CPU
-- [Read Comparison](docs/features/read-comparison.md) - time packed reads against one request per file
+- [Read Comparison](docs/features/read-comparison.md) - time packed reads against one GET per raw object
 - [Run Reports](docs/features/run-reports.md) - loss, held-out action metrics, split counts, checkpoints and read comparisons
 - [Dashboard](docs/features/dashboard.md) - dataset totals, latest throughput and loss
 - [File Browser](docs/features/file-browser.md) - browse, preview, download and delete objects within the configured key prefix

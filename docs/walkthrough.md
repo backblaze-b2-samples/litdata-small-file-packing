@@ -1,34 +1,39 @@
 # BridgeData V2 walkthrough
 
-## 1. Set up and start the app
+## 1. Fetch and inspect a shard
 
-Clone the sample using the [quick start](../README.md#quick-start) and run
-`pnpm run setup`. Configure the bucket and key with the
-[B2 setup guide](setup-b2.md), then run `pnpm dev`. In a second terminal,
-run the example fetcher from the repository root.
+Clone the sample and install dependencies using the
+[quick start](../README.md#quick-start). Follow the [B2 setup guide](setup-b2.md)
+for the app. From the repository root, fetch and inspect the first entry in
+`examples/bridgedata-v2-shards.tsv`.
 
 ```bash
 bash examples/fetch.sh
+services/api/.venv/bin/python services/api/scripts/litpack.py inspect-shard --row 1
 ```
 
 **Expected:**
 
-- Six JPEGs appear in `examples/bridgedata-v2/`. Open them in step order
-  to see how the scene changes across one episode before inspecting
-  the packed views in step 3. The app uses the first three official RLDS
-  train shards for the dataset.
+- The fetcher prints a verified TFRecord path under `examples/bridgedata-v2/`.
+  It checks the whole shard against the catalog's size and SHA-256 pins.
+- Local inspection rechecks the pins and lists episodes, steps, a few
+  instructions, the number of kept views per camera, the number of black
+  placeholders omitted, and a sample step's state and action. Inspection is
+  read-only and works without B2 configuration.
 
-**In the app:** Open `http://localhost:3000` and check that "Datasets" is
-available in the sidebar.
+Run `pnpm dev` and open `http://localhost:3000`.
 
 ## 2. Create and pack a dataset
 
 In "Datasets", open "New dataset", enter `bridge-rlds`, leave the chunk
-size at 16 MB, and select "Create and pack".
+size at 16 MB, and select "Create and pack". The app imports the first three
+train shards and reuses the first shard from the local example cache.
 
 **Expected:**
 
-- The job verifies the RLDS shards, uploads the original camera bytes and step JSON, and packs v1.
+- After verifying the shards, the job writes one JPEG per real camera view
+  and one JSON per step, omits black placeholders, and packs v1. JPEG bytes
+  match the source views.
 - B2 holds the raw step objects, the manifest and the packed version.
 
 **In the app:** Wait for "Overview" to show the finished job and for the
@@ -46,23 +51,9 @@ location in the packed dataset. The stored index identifies the manifest entry.
 **In the app:** Check "Episode", "Step", "Language instruction", "State", and "Action". The panel shows
 "Checksum matches the raw manifest" and links to "BridgeData V2" and "CC BY 4.0".
 
-## 4. Train to predict robot actions
+## 4. Compare packed and per-file reads
 
-In the run panel, select "Train" and choose "Start run" using the defaults.
-
-**Expected:**
-
-- The model uses camera 0 and the robot state to predict seven action values.
-- Separate episode splits supply fit data, validation data for choosing a
-  checkpoint, and held-out data for evaluating the selected weights.
-
-**In the app:** Compare "Held-out action MSE" and "Held-out gripper accuracy"
-with their baselines, then check the loss history and download the selected
-checkpoint from the completed report.
-
-## 5. Compare packed and per-file reads
-
-Return to the dataset, select "Benchmark reads" in the run panel, and choose
+On the dataset page, select "Benchmark v1" and choose
 "Start run" using the defaults.
 
 **Expected:**
@@ -72,6 +63,32 @@ Return to the dataset, select "Benchmark reads" in the run panel, and choose
 
 **In the app:** Check that the digests for "Packed (LitData chunks)" and
 "One GET per file" match and both checksum mismatch counts are zero.
+
+## 5. Train to predict robot actions
+
+Return to the dataset, select "Train on v1", and choose "Start run" with the
+defaults. The model takes the main camera image (camera 0) resized to 64 x 64
+pixels and the seven state values for that step. It learns to predict the
+seven action values recorded for the same step. The app assigns whole
+episodes to fit, validation, and held-out groups. Fit episodes train the
+model, validation episodes choose the checkpoint with the lowest validation
+loss, and held-out episodes evaluate that selected checkpoint.
+
+**Expected:**
+
+- **Held-out action MSE** averages squared differences between predicted and
+  recorded action values. Compare it with the error from always predicting
+  the mean action from the fit episodes. Lower values indicate smaller
+  squared errors.
+- **Per-dimension errors** report MSE for each of the seven action values.
+  Use them to see which components contribute most to the overall error.
+- **Held-out gripper accuracy** is the fraction of open or closed predictions
+  that match the recorded gripper action. Compare it with the accuracy from
+  always predicting the most common gripper class in the fit episodes.
+
+**In the app:** Review the fit and validation loss curves, the selected
+checkpoint epoch, and the held-out metrics alongside their baselines.
+Download the selected checkpoint from the completed report.
 
 ## 6. Check the stored files
 
@@ -97,4 +114,4 @@ page, then confirm with "Delete".
   including the checkpoint.
 
 **In the app:** Check that `bridge-rlds` is absent from "Datasets".
-The optional JPEGs and the verified shard cache are local to this checkout.
+The verified shard cache remains local to this checkout.

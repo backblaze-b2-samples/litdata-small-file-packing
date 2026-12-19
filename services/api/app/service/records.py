@@ -20,7 +20,7 @@ from functools import lru_cache
 
 from app.repo import b2_bulk
 from app.repo.litdata_storage import key_prefix, version_prefix
-from app.types.bridgedata import BridgeManifestItem, BridgeStepManifestItem
+from app.types.bridgedata import BridgeStepManifestItem
 from app.types.datasets import JobRef, JobState, JobStatus
 from app.types.errors import StorageAccessDeniedDetail
 
@@ -114,7 +114,7 @@ def update_dataset(dataset_id: str, change) -> dict | None:
         return record
 
 
-def write_manifest(dataset_id: str, entries: Sequence[BridgeManifestItem | BridgeStepManifestItem]) -> None:
+def write_manifest(dataset_id: str, entries: Sequence[BridgeStepManifestItem]) -> None:
     body = "\n".join(json.dumps(e, separators=(",", ":")) for e in entries) + "\n"
     b2_bulk.put_bytes(manifest_key(dataset_id), body.encode(), "application/x-ndjson")
     read_manifest.cache_clear()

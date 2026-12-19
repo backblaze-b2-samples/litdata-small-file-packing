@@ -15,20 +15,6 @@ from app.types.bridgedata import (
     shard_ordinal,
 )
 
-PLACEHOLDER_JPEG_BYTES = 1651
-PLACEHOLDER_JPEG_SHA256 = "4e207474f920185432bbf3c9a1701c25fba703ebbaabc4aabf4c7c2ca0609309"
-
-
-def is_placeholder(body: bytes) -> bool:
-    return len(body) == PLACEHOLDER_JPEG_BYTES and sha256(body).hexdigest() == PLACEHOLDER_JPEG_SHA256
-
-
-def source_cameras(step: RldsStep) -> dict[int, bytes]:
-    return {
-        slot: body for slot, body in enumerate((step.image_0, step.image_1, step.image_2, step.image_3))
-        if not is_placeholder(body)
-    }
-
 
 def source_metadata(shard: str, record: int, step: RldsStep, slots: Iterable[int]) -> dict:
     return {

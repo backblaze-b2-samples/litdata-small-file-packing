@@ -8,15 +8,11 @@ figures with measured values from the GPU run.
 | Resource | Provisioning floor | Basis |
 | --- | --- | --- |
 | GPU | 1 CUDA-capable NVIDIA GPU supported by the installed PyTorch wheel | The behavior cloning model trains on one device. |
-| VRAM | 8 GiB | Allows room for the CUDA runtime, two image tensors per training pair, and model activations. |
+| VRAM | 8 GiB | Allows room for the CUDA runtime, batches of camera images, and model activations. |
 | Driver | NVIDIA driver compatible with the CUDA runtime in the Linux `torch==2.15.0` wheel | The lock pins PyTorch. Setup checks `torch.cuda.is_available()` and prints the wheel's `torch.version.cuda` and device name. |
-| RAM | 16 GiB | Allows room for Python, pack and loader workers, decoded pairs, and in-memory episode and frame metadata. |
-| Disk | 40 GiB free for the default subset, 64 GiB free for the tier workflow | Allow for Linux PyTorch and CUDA wheels, installed copies and caches, and workspace dependencies. The default JPEGs use about 260 MiB. Packing stages raw and packed copies together, and training uses a 512 MB chunk cache. Larger tiers also need disk for the cold benchmark cache. |
+| RAM | 16 GiB | Allows room for Python, pack and loader workers, decoded images, and in-memory episode and step metadata. |
+| Disk | 40 GiB free for the default subset | Allow for Linux PyTorch and CUDA wheels, installed copies and caches, and workspace dependencies. Allow for the verified shard cache, raw and packed staging copies, and the cold benchmark cache. |
 | OS and tools | Linux x86-64, Bash, GNU coreutils, curl, Node.js 20+, pnpm 10+, and Python 3.12 | GPU setup uses the same Python lock and frozen pnpm workspace as local setup. |
-
-At the default subset's average JPEG size, 200,000 frames are about 12 GiB
-before packing. Allow about 24 GiB for the simultaneous raw and packed staging
-copies, plus capacity for the benchmark cache, wheels and installed packages.
 
 ## Copy the sample to the host
 

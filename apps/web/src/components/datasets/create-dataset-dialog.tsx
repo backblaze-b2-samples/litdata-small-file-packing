@@ -49,7 +49,7 @@ export function CreateDatasetDialog() {
         <DialogHeader>
           <DialogTitle>New dataset</DialogTitle>
           <DialogDescription>
-            Imports the first three BridgeData V2 RLDS train shards and packs camera views and step metadata into LitData chunks on B2.
+            Imports the first three BridgeData V2 RLDS train shards. Each step contributes its real camera views and step metadata to LitData chunks on B2.
           </DialogDescription>
         </DialogHeader>
         <Form {...form}>

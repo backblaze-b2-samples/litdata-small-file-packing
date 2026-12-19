@@ -1,13 +1,15 @@
 # Interpret the sample outputs
 
-## Frame integrity
+## Step integrity
 
-The [item inspector](features/item-inspector.md) computes SHA-256 from the
-packed JPEG bytes and compares it with the raw manifest entry. The opt-in
-live import test compares upstream JPEGs and the corresponding raw objects
-in B2 with the committed [default subset manifest](../examples/bridgedata-v2.sha256).
-The offline tests use deterministic JPEG episodes to check ordering, episode
-holdout, frame integrity, loss, and weights-only checkpoint loading. See
+The [shard catalog](../examples/bridgedata-v2-shards.tsv) pins each train shard
+by size and SHA-256. The reader verifies TFRecord checksums before decoding
+each episode. The [item inspector](features/item-inspector.md) reconstructs
+canonical step JSON and hashes it with the retained JPEG bytes to check the
+raw manifest's aggregate checksum. The opt-in live import test compares
+decoded source steps with the raw objects in B2 and the packed readback.
+Offline TFRecord fixtures cover placeholder omission, episode splits, step
+integrity, and evaluation from the saved checkpoint. See
 [Verification](verification.md).
 
 ## Read comparison
