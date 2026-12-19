@@ -1,4 +1,4 @@
-"""Frame-order training and benchmark reports in B2: `reports/<run-id>/report.json`, `metrics.jsonl`, `checkpoint.pt`, `status.json`."""
+"""Training and benchmark reports, loss metrics and checkpoints stored in B2."""
 
 import json
 import os

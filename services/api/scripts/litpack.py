@@ -95,6 +95,7 @@ def _run(a: argparse.Namespace, kind: str) -> int:
     summary = runs.create_run(RunCreate(**body))
     jobs.drain()
     report = runs.get_run(summary.run_id).model_dump(mode="json")
+    # Keep the complete per-epoch curves and summarize the per-step loss series.
     report["loss"] = f"<{len(report['loss'])} points>"
     emit(report)
     if not a.report:
@@ -135,9 +136,9 @@ def build_parser() -> argparse.ArgumentParser:
     ins = sub.add_parser("inspect", parents=[versioned], help="read the item at one position through StreamingDataset")
     ins.add_argument("--position", "--index", dest="position", type=int, required=True,
                      help="LitData position in packing order (0 to items - 1); the output reports the stored item index too")
-    train = sub.add_parser("train", parents=[run], help="learn frame order and evaluate on held-out episodes")
+    train = sub.add_parser("train", parents=[run], help="learn robot actions and compare with baselines on held-out episodes")
     train.add_argument("--max-steps", type=int, choices=[50, 200, 1000])
-    train.add_argument("--full-epoch", action="store_true", help="train for one complete pass over the training pairs")
+    train.add_argument("--full-epoch", action="store_true", help="train for one complete pass over eligible fit steps")
     bench = sub.add_parser("benchmark", parents=[run], help="packed epoch vs one GET per raw JPEG and step JSON")
     bench.add_argument("--items", choices=["500", "2000", "all"], help="items to read")
     bench.add_argument("--num-workers", type=int, choices=[0, 2, 4], help="DataLoader workers")

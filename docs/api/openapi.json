@@ -560,6 +560,26 @@
         "title": "DeviceInfo",
         "type": "object"
       },
+      "EpochLoss": {
+        "properties": {
+          "epoch": {
+            "minimum": 1.0,
+            "title": "Epoch",
+            "type": "integer"
+          },
+          "loss": {
+            "minimum": 0.0,
+            "title": "Loss",
+            "type": "number"
+          }
+        },
+        "required": [
+          "epoch",
+          "loss"
+        ],
+        "title": "EpochLoss",
+        "type": "object"
+      },
       "ExactlyOnce": {
         "description": "Result of hashing every streamed item over one full epoch.",
         "properties": {
@@ -1443,6 +1463,47 @@
       "RunReport": {
         "description": "`reports/<run-id>/report.json` plus live status and the loss curve.",
         "properties": {
+          "baseline_gripper_accuracy": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Gripper Accuracy"
+          },
+          "baseline_mse": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Mse"
+          },
+          "baseline_mse_by_dimension": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 7,
+                "minItems": 7,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Mse By Dimension"
+          },
           "checkpoint_key": {
             "anyOf": [
               {
@@ -1523,6 +1584,18 @@
               }
             ]
           },
+          "excluded_no_primary_view": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excluded No Primary View"
+          },
           "gpu_utilization": {
             "anyOf": [
               {
@@ -1534,7 +1607,7 @@
             ],
             "title": "Gpu Utilization"
           },
-          "held_out_accuracy": {
+          "held_out_gripper_accuracy": {
             "anyOf": [
               {
                 "maximum": 1.0,
@@ -1545,24 +1618,53 @@
                 "type": "null"
               }
             ],
-            "title": "Held Out Accuracy"
+            "title": "Held Out Gripper Accuracy"
           },
-          "held_out_samples": {
+          "held_out_mse": {
             "anyOf": [
               {
                 "minimum": 0.0,
-                "type": "integer"
+                "type": "number"
               },
               {
                 "type": "null"
               }
             ],
-            "description": "Pairs evaluated once on held-out episodes.",
-            "title": "Held Out Samples"
+            "title": "Held Out Mse"
+          },
+          "held_out_mse_by_dimension": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 7,
+                "minItems": 7,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Held Out Mse By Dimension"
           },
           "host": {
             "title": "Host",
             "type": "string"
+          },
+          "inputs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputs"
           },
           "item_count": {
             "anyOf": [
@@ -1662,6 +1764,28 @@
             "title": "Run Id",
             "type": "string"
           },
+          "selected_epoch": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Epoch"
+          },
+          "split_counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrainingSplits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "$ref": "#/components/schemas/JobStatus"
           },
@@ -1676,6 +1800,29 @@
             ],
             "title": "Steps"
           },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "const": "behavior_cloning",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          },
           "torch_version": {
             "anyOf": [
               {
@@ -1687,18 +1834,12 @@
             ],
             "title": "Torch Version"
           },
-          "train_samples": {
-            "anyOf": [
-              {
-                "minimum": 0.0,
-                "type": "integer"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Training pair presentations across all steps.",
-            "title": "Train Samples"
+          "train_loss_curve": {
+            "items": {
+              "$ref": "#/components/schemas/EpochLoss"
+            },
+            "title": "Train Loss Curve",
+            "type": "array"
           },
           "training_epoch_seconds": {
             "anyOf": [
@@ -1711,12 +1852,33 @@
             ],
             "title": "Training Epoch Seconds"
           },
+          "validation_loss_curve": {
+            "items": {
+              "$ref": "#/components/schemas/EpochLoss"
+            },
+            "title": "Validation Loss Curve",
+            "type": "array"
+          },
           "version": {
             "title": "Version",
             "type": "integer"
           }
         },
         "required": [
+          "task",
+          "inputs",
+          "target",
+          "split_counts",
+          "selected_epoch",
+          "held_out_mse",
+          "held_out_mse_by_dimension",
+          "baseline_mse",
+          "baseline_mse_by_dimension",
+          "held_out_gripper_accuracy",
+          "baseline_gripper_accuracy",
+          "excluded_no_primary_view",
+          "train_loss_curve",
+          "validation_loss_curve",
           "run_id",
           "dataset_id",
           "version",
@@ -1740,9 +1902,6 @@
           "packed",
           "per_object",
           "exactly_once",
-          "held_out_accuracy",
-          "train_samples",
-          "held_out_samples",
           "checkpoint_key",
           "report_key",
           "loss"
@@ -1833,6 +1992,26 @@
         "title": "RunSummary",
         "type": "object"
       },
+      "SplitSize": {
+        "properties": {
+          "eligible_steps": {
+            "minimum": 1.0,
+            "title": "Eligible Steps",
+            "type": "integer"
+          },
+          "episodes": {
+            "minimum": 1.0,
+            "title": "Episodes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "episodes",
+          "eligible_steps"
+        ],
+        "title": "SplitSize",
+        "type": "object"
+      },
       "StorageAccessDeniedDetail": {
         "properties": {
           "code": {
@@ -1874,6 +2053,26 @@
           "detail"
         ],
         "title": "StorageAccessDeniedResponse",
+        "type": "object"
+      },
+      "TrainingSplits": {
+        "properties": {
+          "fit": {
+            "$ref": "#/components/schemas/SplitSize"
+          },
+          "held_out": {
+            "$ref": "#/components/schemas/SplitSize"
+          },
+          "validation": {
+            "$ref": "#/components/schemas/SplitSize"
+          }
+        },
+        "required": [
+          "fit",
+          "validation",
+          "held_out"
+        ],
+        "title": "TrainingSplits",
         "type": "object"
       },
       "UploadStats": {

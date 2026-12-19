@@ -38,6 +38,13 @@ def test_checkpoint_rejects_pickled_payload(tmp_path, sentinel):
     assert not sentinel
 
 
+def test_checkpoint_refuses_legacy_training_weights(tmp_path):
+    path = tmp_path / "checkpoint.pt"
+    torch.save({"state_dict": {}, "config": {"steps": 5}}, path)
+    with pytest.raises(ValueError, match="behavior cloning checkpoint"):
+        load_checkpoint(str(path))
+
+
 def test_safe_numpy_load_rejects_pickled_object_array(tmp_path, sentinel):
     """Retain the safe NumPy load regression for object arrays."""
     path = tmp_path / "objects.npy"

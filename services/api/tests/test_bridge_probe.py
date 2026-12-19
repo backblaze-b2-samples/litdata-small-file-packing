@@ -94,3 +94,25 @@ def test_gpu_probe_passes_shard_count_to_shared_cli(tmp_path):
 
     probe.__globals__["run"] = run
     assert probe(1, tmp_path) == {"steps": 2073}
+
+
+def test_gpu_training_evidence_retains_held_out_comparisons():
+    import runpy
+    from pathlib import Path
+
+    script = Path(__file__).resolve().parents[3] / "infra/gpu-vm/verify.py"
+    training_evidence = runpy.run_path(str(script))["training_evidence"]
+    report = {
+        "device": "cuda", "checkpoint_key": "reports/run-1/checkpoint.pt", "steps": 5,
+        "training_epoch_seconds": 1.0, "items_per_second": 12.0, "gpu_utilization": 75.0,
+        "loss_first": 1.0, "loss_last": 0.25, "task": "behavior_cloning", "selected_epoch": 1,
+        "held_out_mse": 0.025, "baseline_mse": 0.1,
+        "held_out_mse_by_dimension": [0.025] * 7, "baseline_mse_by_dimension": [0.1] * 7,
+        "held_out_gripper_accuracy": 0.9, "baseline_gripper_accuracy": 0.5,
+    }
+    evidence = training_evidence(report)
+    assert evidence["held_out_mse"] == 0.025
+    assert evidence["baseline_mse_by_dimension"] == [0.1] * 7
+    assert evidence["held_out_gripper_accuracy"] == 0.9
+    assert evidence["baseline_gripper_accuracy"] == 0.5
+    assert evidence["selected_epoch"] == 1

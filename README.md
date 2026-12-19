@@ -1,7 +1,7 @@
 <!-- gen:begin readme-header -->
 # LitData Small File Packing
 
-Stream packed robot camera frames from object storage into PyTorch training. Pack BridgeData V2 RLDS steps into LitData chunks on Backblaze B2. Inspect steps by position, train a PyTorch model to predict frame order, and compare packed and per-file reads.
+Stream packed robot camera frames from object storage into PyTorch training. Pack BridgeData V2 RLDS steps into LitData chunks on Backblaze B2. Train a PyTorch model to predict robot actions, inspect steps by position, and compare packed and per-file reads.
 
 The sample reads and writes through the [Backblaze B2](https://www.backblaze.com/sign-up/ai-cloud-storage?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-litdata-small-file-packing) S3-compatible API.
 <!-- gen:end readme-header -->
@@ -10,7 +10,8 @@ The sample reads and writes through the [Backblaze B2](https://www.backblaze.com
 
 Import real robot camera frames into B2, pack them into LitData chunks, and
 open a frame by position. The app shows the original frame's episode, step,
-task, and checksum. The training report shows loss and held-out accuracy.
+task, and checksum. The training report compares held-out action error and
+gripper accuracy with baselines computed from the fit episodes.
 A separate run compares packed reads with one request per JPEG on the same frames.
 
 <!-- gen:begin readme-screenshots -->
@@ -85,9 +86,9 @@ See the [terminal and deployment guide](docs/commands.md), the
 - [Datasets](docs/features/datasets.md) - import BridgeData V2 RLDS shards and pack their steps into versioned LitData chunks
 - [Chunk Explorer](docs/features/chunk-explorer.md) - browse one dataset's chunks, index and raw files
 - [Item Inspector](docs/features/item-inspector.md) - read the item at any position through StreamingDataset
-- [Streaming Training](docs/features/streaming-training.md) - train a frame-order model on CUDA, MPS or CPU
+- [Streaming Training](docs/features/streaming-training.md) - train a behavior cloning model on CUDA, MPS or CPU
 - [Read Comparison](docs/features/read-comparison.md) - time packed reads against one request per file
-- [Run Reports](docs/features/run-reports.md) - loss, held-out accuracy, sample counts, checkpoints and read comparisons
+- [Run Reports](docs/features/run-reports.md) - loss, held-out action metrics, split counts, checkpoints and read comparisons
 - [Dashboard](docs/features/dashboard.md) - dataset totals, latest throughput and loss
 - [File Browser](docs/features/file-browser.md) - browse, preview, download and delete objects within the configured key prefix
 - [Metadata Extraction](docs/features/metadata-extraction.md) - image dimensions and checksums in the file detail panel

@@ -26,8 +26,8 @@ test("imports, inspects, trains and benchmarks BridgeData RLDS steps", async ({ 
   await page.getByRole("button", { name: "Train on v1" }).click();
   await page.getByRole("button", { name: "Start run" }).click();
   await expect(page.getByRole("heading", { name: "Training loss" })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText("Held-out accuracy")).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText("Held-out pairs", { exact: true })).toBeVisible();
+  await expect(page.getByText("Held-out action MSE")).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText("Held-out gripper accuracy", { exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "Download checkpoint.pt" })).toBeEnabled();
 
   await page.getByRole("link", { name: "bridge-fixture", exact: true }).click();
@@ -35,8 +35,8 @@ test("imports, inspects, trains and benchmarks BridgeData RLDS steps", async ({ 
   await page.getByRole("combobox", { name: "DataLoader workers" }).click();
   await page.getByRole("option", { name: /^0 / }).click();
   await page.getByRole("button", { name: "Start run" }).click();
-  await expect(page.getByRole("heading", { name: "Packed vs per-object reads" })).toBeVisible({ timeout: 30_000 });
-  await expect(page.getByText(/288 unique of 288/)).toBeVisible();
+  await expect(page.getByText("Packed vs per-object reads", { exact: true })).toBeVisible({ timeout: 30_000 });
+  await expect(page.getByText(/510 unique of 510/)).toBeVisible();
 });
 
 test("dashboard, runs and generic file browser still render", async ({ page }) => {

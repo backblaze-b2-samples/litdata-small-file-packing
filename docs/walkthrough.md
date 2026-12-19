@@ -46,20 +46,19 @@ location in the packed dataset. The stored index identifies the manifest entry.
 **In the app:** Check "Episode", "Step", "Language instruction", "State", and "Action". The panel shows
 "Checksum matches the raw manifest" and links to "BridgeData V2" and "CC BY 4.0".
 
-## 4. Train to predict frame order
+## 4. Train to predict robot actions
 
 In the run panel, select "Train" and choose "Start run" using the defaults.
 
 **Expected:**
 
-- The model receives two frames from the same episode and uses only their pixels
-  to predict which frame came first. The known order in the original episode
-  is the label. Training episodes and held-out episodes never overlap.
-- Held-out accuracy is the share of held-out pairs the model orders correctly.
-  A score of 0.5 is chance on this balanced task.
+- The model uses camera 0 and the robot state to predict seven action values.
+- Separate episode splits supply fit data, validation data for choosing a
+  checkpoint, and held-out data for evaluating the selected weights.
 
-**In the app:** Check the loss chart, then check "Held-out accuracy",
-"Held-out pairs", and "Download checkpoint.pt" on the completed report.
+**In the app:** Compare "Held-out action MSE" and "Held-out gripper accuracy"
+with their baselines, then check the loss history and download the selected
+checkpoint from the completed report.
 
 ## 5. Compare packed and per-file reads
 

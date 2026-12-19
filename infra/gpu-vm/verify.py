@@ -96,7 +96,9 @@ def training_evidence(report):
         raise SystemExit("CUDA training did not produce a checkpoint")
     fields = (
         "device", "steps", "training_epoch_seconds", "items_per_second", "gpu_utilization",
-        "loss_first", "loss_last", "held_out_accuracy", "train_samples", "held_out_samples",
+        "loss_first", "loss_last", "task", "selected_epoch",
+        "held_out_mse", "baseline_mse", "held_out_mse_by_dimension", "baseline_mse_by_dimension",
+        "held_out_gripper_accuracy", "baseline_gripper_accuracy",
     )
     return {field: report[field] for field in fields}
 

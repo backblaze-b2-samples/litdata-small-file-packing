@@ -9,6 +9,9 @@ from app.types.base import ResponseModel
 from app.types.datasets import JobStatus
 
 RunKind = Literal["train", "benchmark"]
+BEHAVIOR_CLONING = "behavior_cloning"
+TRAINING_INPUTS = ("image_0", "state")
+TRAINING_TARGET = "action"
 
 
 class RunCreate(BaseModel):
@@ -34,6 +37,22 @@ class DeviceInfo(ResponseModel):
 class LossPoint(ResponseModel):
     step: int
     loss: float
+
+
+class EpochLoss(ResponseModel):
+    epoch: int = Field(ge=1)
+    loss: float = Field(ge=0, allow_inf_nan=False)
+
+
+class SplitSize(ResponseModel):
+    episodes: int = Field(ge=1)
+    eligible_steps: int = Field(ge=1)
+
+
+class TrainingSplits(ResponseModel):
+    fit: SplitSize
+    validation: SplitSize
+    held_out: SplitSize
 
 
 class ReadSide(ResponseModel):
@@ -91,7 +110,24 @@ class RunList(ResponseModel):
     items: list[RunSummary]
 
 
-class RunReport(ResponseModel):
+class BehaviorCloningReport(ResponseModel):
+    task: Literal["behavior_cloning"] | None = None
+    inputs: list[str] | None = None
+    target: str | None = None
+    split_counts: TrainingSplits | None = None
+    selected_epoch: int | None = Field(default=None, ge=1)
+    held_out_mse: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    held_out_mse_by_dimension: list[float] | None = Field(default=None, min_length=7, max_length=7)
+    baseline_mse: float | None = Field(default=None, ge=0, allow_inf_nan=False)
+    baseline_mse_by_dimension: list[float] | None = Field(default=None, min_length=7, max_length=7)
+    held_out_gripper_accuracy: float | None = Field(default=None, ge=0, le=1)
+    baseline_gripper_accuracy: float | None = Field(default=None, ge=0, le=1)
+    excluded_no_primary_view: int | None = Field(default=None, ge=0)
+    train_loss_curve: list[EpochLoss] = Field(default_factory=list)
+    validation_loss_curve: list[EpochLoss] = Field(default_factory=list)
+
+
+class RunReport(BehaviorCloningReport):
     """`reports/<run-id>/report.json` plus live status and the loss curve."""
 
     run_id: str
@@ -117,9 +153,6 @@ class RunReport(ResponseModel):
     packed: ReadSide | None = None
     per_object: ReadSide | None = None
     exactly_once: ExactlyOnce | None = None
-    held_out_accuracy: float | None = Field(default=None, ge=0.0, le=1.0)
-    train_samples: int | None = Field(default=None, ge=0, description="Training pair presentations across all steps.")
-    held_out_samples: int | None = Field(default=None, ge=0, description="Pairs evaluated once on held-out episodes.")
     checkpoint_key: str | None = None
     report_key: str
     loss: list[LossPoint]

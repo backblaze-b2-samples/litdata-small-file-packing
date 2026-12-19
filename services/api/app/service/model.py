@@ -1,9 +1,9 @@
-"""A small frame-order model and runtime device selection."""
+"""The behavior cloning model, its checkpoint format and runtime device selection."""
 
 import torch
 from torch import nn
 
-from app.types.runs import DeviceInfo
+from app.types.runs import BEHAVIOR_CLONING, DeviceInfo
 
 
 def pick_device() -> torch.device:
@@ -21,28 +21,31 @@ def detected_device() -> DeviceInfo:
     return DeviceInfo(device=pick_device().type)
 
 
-class FrameOrderNet(nn.Module):
-    """Score two images with the same encoder and predict whether the left frame came first."""
+class BehaviorCloningNet(nn.Module):
+    """Predict seven standardized actions from camera 0 and standardized state."""
 
     def __init__(self):
         super().__init__()
         self.encoder = nn.Sequential(
-            nn.Conv2d(3, 16, 3, padding=1), nn.ReLU(), nn.MaxPool2d(2),
-            nn.Conv2d(16, 24, 3, padding=1), nn.ReLU(), nn.AdaptiveAvgPool2d(4),
-            nn.Flatten(), nn.Linear(24 * 4 * 4, 32), nn.ReLU(),
+            nn.Conv2d(3, 12, 5, stride=4, padding=2), nn.ReLU(),
+            nn.Conv2d(12, 16, 3, stride=2, padding=1), nn.ReLU(),
+            nn.AdaptiveAvgPool2d(2), nn.Flatten(),
         )
-        self.head = nn.Linear(32, 1, bias=False)
+        self.head = nn.Sequential(nn.Linear(16 * 2 * 2 + 7, 64), nn.ReLU(), nn.Linear(64, 7))
 
-    def forward(self, left: torch.Tensor, right: torch.Tensor) -> torch.Tensor:
-        return self.head(self.encoder(right) - self.encoder(left)).squeeze(-1)
+    def forward(self, images: torch.Tensor, state: torch.Tensor) -> torch.Tensor:
+        return self.head(torch.cat((self.encoder(images), state), dim=1))
 
 
 def save_checkpoint(model: nn.Module, path: str, config: dict) -> None:
     torch.save({"state_dict": model.state_dict(), "config": config}, path)
 
 
-def load_checkpoint(path: str) -> tuple[FrameOrderNet, dict]:
+def load_checkpoint(path: str) -> tuple[BehaviorCloningNet, dict]:
     payload = torch.load(path, map_location="cpu", weights_only=True)
-    model = FrameOrderNet()
+    config = payload.get("config") if isinstance(payload, dict) else None
+    if not isinstance(config, dict) or config.get("task") != BEHAVIOR_CLONING:
+        raise ValueError("Expected a behavior cloning checkpoint")
+    model = BehaviorCloningNet()
     model.load_state_dict(payload["state_dict"])
-    return model, payload["config"]
+    return model.eval(), config

@@ -204,16 +204,26 @@ def install_rlds_catalog(monkeypatch, directory, *, shard_count=3, training=Fals
     for ordinal in range(shard_count):
         path = directory / f"fixture-{ordinal}.tfrecord"
         if training:
-            steps = 24
+            steps = 17
             episodes = []
-            for episode in range(4):
+            for episode in range(10):
                 features = rlds_features(episode % 2)
                 for key, (kind, values) in features.items():
                     if key.startswith("steps/"):
                         features[key] = kind, values[:len(values) // 2] * steps
-                features["steps/observation/image_0"] = 1, [rlds_jpeg(10 * (i + 1)) for i in range(steps)]
-                features["steps/observation/image_1"] = 1, [rlds_jpeg(0)] * steps
+                levels = [(step + episode) % 16 for step in range(16)]
+                state = [level // 4 - 1.5 for level in levels]
+                brightness = [level % 4 for level in levels]
+                features["steps/observation/image_0"] = 1, [rlds_jpeg(32 + 64 * b) for b in brightness] + [rlds_jpeg(0)]
+                features["steps/observation/image_1"] = 1, [rlds_jpeg(96)] * steps
                 features["steps/observation/image_2"] = 1, [rlds_jpeg(0)] * steps
+                features["steps/observation/state"] = 2, [
+                    v for x in [*state, 100.0] for v in (x, 1, 2, 3, 4, 5, 6)
+                ]
+                features["steps/action"] = 2, [
+                    v for x, b in zip([*state, 100.0], [*brightness, 100], strict=True)
+                    for v in (x + b, x - b, x, b, 2 * x, 2, int(b >= 2))
+                ]
                 features["steps/is_first"] = 3, [1] + [0] * (steps - 1)
                 features["steps/is_last"] = features["steps/is_terminal"] = 3, [0] * (steps - 1) + [1]
                 episodes.append(rlds_record(encode_rlds_example(features.items())))

@@ -7,7 +7,7 @@ figures with measured values from the GPU run.
 
 | Resource | Provisioning floor | Basis |
 | --- | --- | --- |
-| GPU | 1 CUDA-capable NVIDIA GPU supported by the installed PyTorch wheel | The frame-order model trains on one device. |
+| GPU | 1 CUDA-capable NVIDIA GPU supported by the installed PyTorch wheel | The behavior cloning model trains on one device. |
 | VRAM | 8 GiB | Allows room for the CUDA runtime, two image tensors per training pair, and model activations. |
 | Driver | NVIDIA driver compatible with the CUDA runtime in the Linux `torch==2.15.0` wheel | The lock pins PyTorch. Setup checks `torch.cuda.is_available()` and prints the wheel's `torch.version.cuda` and device name. |
 | RAM | 16 GiB | Allows room for Python, pack and loader workers, decoded pairs, and in-memory episode and frame metadata. |

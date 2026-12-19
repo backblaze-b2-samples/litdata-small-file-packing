@@ -25,7 +25,8 @@ Keep every run's evidence (counts, timings, device, versions, loss, checkpoint, 
 
 ## Flow
 - `POST /runs` writes a skeleton `report.json` (config, host, item and chunk counts) and queues the run.
-- Training mirrors live step, throughput and loss while the optimizer runs. The final report adds held-out accuracy, the number of pairs processed by the optimizer, and the number of pairs evaluated once on held-out episodes. The checkpoint and loss history are uploaded before the job reaches its terminal success state.
+- Training mirrors optimizer step, fit throughput and loss. The final report identifies the behavior cloning task and its inputs and target. It records fit, validation and held-out episode and eligible step counts, excluded steps, train and validation loss by epoch, and the checkpoint epoch selected by validation loss.
+- Held-out evaluation reports overall and per-dimension action MSE in original units and gripper accuracy. It compares them with the fit-set mean action and majority gripper class on the same held-out steps. The checkpoint and loss history are uploaded before the job reports success.
 - The run configuration shows the packed dataset version and batch size. Training adds the step limit or full-epoch setting. Benchmarks show DataLoader workers, per-object concurrency and the number of items selected.
 - `GET /runs/{id}` merges the report, the live status and a down-sampled loss curve (at most ~500 points); while this process runs the training, report and loss come from the in-memory mirror.
 - `GET /runs` reads each run's report and `status.json` concurrently (`reports.read_summaries`); `GET /datasets` does the same per dataset. Reading the statuses one after another took about 6 seconds with 14 datasets or 25 runs.
@@ -33,6 +34,7 @@ Keep every run's evidence (counts, timings, device, versions, loss, checkpoint, 
 ## Edge Cases
 - `host` is a hardware description (OS, architecture, CPU count), never the machine's hostname.
 - No checkpoint (benchmark or unfinished run): 404 on the checkpoint route.
+- Legacy training runs display a legacy label, optimizer loss and any available checkpoint download.
 - Delete while running: 409. Delete is scoped to `reports/<run-id>/`.
 
 ## UX States (if applicable)

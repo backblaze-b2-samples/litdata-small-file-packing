@@ -32,11 +32,11 @@ User journeys inside the application.
 ## Train from Streamed Batches
 
 - On `/datasets/<id>`, the run panel defaults to "Train"
-- User picks pairs per batch and max steps, or turns on "Full epoch" to train once on all training pairs
+- User picks the batch size and max steps, or turns on "Full epoch" for one fit pass over the steps with camera 0
 - A read-only "Device" field shows what the API host detected (CUDA, MPS or CPU)
 - Values saved on the Settings page pre-select these controls; unsaved ones start on their guidance value, so "Start run" works untouched
 - "Start run" queues the run and opens `/runs/<run-id>`, which polls "step N/M, loss X" and draws the loss chart, steps, throughput, device and versions while the run trains
-- The report shows device (CUDA, MPS or CPU), pair throughput, training loss, held-out accuracy, both pair counts and a "Download checkpoint.pt" button
+- The report shows device, items/s, train and validation loss, split counts, held-out action MSE and gripper accuracy with baselines, and the selected checkpoint epoch and download
 - See: [Streaming Training](features/streaming-training.md)
 
 ## Compare Packed and Per-File Reads

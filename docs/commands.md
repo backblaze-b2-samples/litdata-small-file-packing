@@ -18,8 +18,9 @@ cd services/api
 .venv/bin/python scripts/litpack.py optimize --dataset bridge-rlds --chunk-bytes 64MB
 ```
 
-The commands print JSON. The training report includes held-out accuracy,
-pair counts, and the checkpoint key. Open the web app with the same B2
+The commands print JSON. The training report includes held-out action MSE
+and gripper accuracy with baselines, split counts, train and validation loss,
+and the selected checkpoint epoch and key. Open the web app with the same B2
 configuration to see and delete the dataset and its runs. Follow the
 [cleanup step](walkthrough.md#7-delete-the-sample-dataset).
 

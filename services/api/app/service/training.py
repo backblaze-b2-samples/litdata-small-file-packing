@@ -1,12 +1,15 @@
-"""Train a pixels-only frame-order model on an ordered, validated BridgeData stream."""
+"""Train on ordered, verified RLDS steps and evaluate the selected checkpoint."""
 
 import os
 
 os.environ.setdefault("PYTORCH_ENABLE_MPS_FALLBACK", "1")
 
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Iterator, Sequence
-from itertools import batched
+from copy import deepcopy
+from itertools import batched, islice
+from math import ceil, isfinite
 from pathlib import Path
 from random import Random
 
@@ -15,68 +18,121 @@ import torch
 from PIL import Image
 from torch import nn
 
-from app.service.model import FrameOrderNet, pick_device, save_checkpoint
+from app.service.model import BehaviorCloningNet, pick_device, save_checkpoint
 from app.service.streaming import clear_cache, decode_frame, open_dataset
-from app.types.runs import ExactlyOnce
+from app.types.runs import BEHAVIOR_CLONING, TRAINING_INPUTS, TRAINING_TARGET, ExactlyOnce
 
-MIN_FRAME_GAP = 5
-IMAGE_SIZE = (48, 48)
-
-
-def split_episodes(manifest: Sequence[dict], *, seed: int) -> tuple[set[str], set[str]]:
-    bounds: dict[str, tuple[int, int]] = {}
-    for frame in manifest:
-        episode, step = frame["episode"], frame["step"]
-        first, last = bounds.get(episode, (step, step))
-        bounds[episode] = min(first, step), max(last, step)
-    eligible = sorted(episode for episode, (first, last) in bounds.items() if last - first >= MIN_FRAME_GAP)
-    if len(eligible) < 2:
-        raise ValueError(f"Frame-order training requires at least two episodes with frames {MIN_FRAME_GAP} steps apart")
-    Random(seed).shuffle(eligible)
-    split = max(1, len(eligible) // 5)
-    return set(eligible[split:]), set(eligible[:split])
+IMAGE_SIZE = (64, 64)
+STD_FLOOR = 1e-6
+GRIPPER_THRESHOLD = 0.5
+MAX_EPOCHS = 20
+PATIENCE = 3
+SPLITS = ("fit", "validation", "held_out")
 
 
-def frame_pairs(stream: Iterable[dict], episodes: set[str]) -> Iterator[tuple[dict, dict, int]]:
-    """Keep one pending frame and emit both orientations before advancing."""
-    first = None
-    for frame in stream:
-        if frame["episode"] not in episodes:
-            continue
-        if first is None or first["episode"] != frame["episode"]:
-            first = frame
-        elif frame["step"] - first["step"] >= MIN_FRAME_GAP:
-            yield first, frame, 1
-            yield frame, first, 0
-            first = None
+def split_episodes(manifest: Sequence[dict], *, seed: int) -> tuple[set[str], set[str], set[str]]:
+    episodes = sorted({step["episode"] for step in manifest})
+    if len(episodes) < 3:
+        raise ValueError("Behavior cloning requires at least three episodes for fit, validation and held-out")
+    Random(seed).shuffle(episodes)
+    reserved = max(2, (3 * len(episodes) + 5) // 10)
+    validation = reserved // 2
+    return set(episodes[reserved:]), set(episodes[:validation]), set(episodes[validation:reserved])
 
 
-def _validated_frames(dataset: Iterable[dict], manifest: Sequence[dict]) -> Iterator[dict]:
-    for index, (frame, expected) in enumerate(zip(dataset, manifest, strict=True)):
-        if frame["index"] != index or not frame["checksum_ok"] or frame["sha256"] != expected["checksum"] or any(
-            frame[key] != expected[key] for key in ("index", "episode", "step")
+def _validated_steps(dataset: Iterable[dict], manifest: Sequence[dict]) -> Iterator[dict]:
+    for index, (step, expected) in enumerate(zip(dataset, manifest, strict=True)):
+        if step["index"] != index or not step["checksum_ok"] or step["sha256"] != expected["checksum"] or any(
+            step[key] != expected[key] for key in ("index", "episode", "step")
         ):
-            raise ValueError("Ordered LitData frame does not match the BridgeData manifest")
-        yield frame
+            raise ValueError("Ordered LitData step does not match the BridgeData manifest")
+        yield step
 
 
-def _pixels(frame: dict) -> torch.Tensor:
-    image = decode_frame(frame[f"image_{frame['camera_slots'][0]}"]).resize(IMAGE_SIZE, Image.Resampling.BILINEAR)
-    return torch.from_numpy(np.array(image)).permute(2, 0, 1).float().div_(255)
+def _fit_statistics(steps, groups):
+    """One integrity pass using online population variance for eligible fit steps only."""
+    split_by_episode = {episode: split for split, episodes in groups.items() for episode in episodes}
+    counts: Counter[str] = Counter()
+    excluded = open_grippers = 0
+    mean = np.zeros((2, 7))
+    m2 = np.zeros_like(mean)
+    for step in steps:
+        if 0 not in step["camera_slots"]:
+            excluded += 1
+            continue
+        split = split_by_episode[step["episode"]]
+        counts[split] += 1
+        if split == "fit":
+            values = np.asarray([step["state"], step["action"]], dtype=np.float64)
+            delta = values - mean
+            mean += delta / counts["fit"]
+            m2 += delta * (values - mean)
+            open_grippers += step["action"][6] >= GRIPPER_THRESHOLD
+    for split in groups:
+        if not counts[split]:
+            raise ValueError(f"The {split.replace('_', '-')} split has no steps with a real image_0 view")
+    std = np.maximum(np.sqrt(m2 / counts["fit"]), STD_FLOOR)
+    normalization = {
+        "state_mean": mean[0].tolist(), "state_std": std[0].tolist(),
+        "action_mean": mean[1].tolist(), "action_std": std[1].tolist(),
+    }
+    sizes = {split: {"episodes": len(episodes), "eligible_steps": counts[split]} for split, episodes in groups.items()}
+    return normalization, sizes, excluded, open_grippers * 2 >= counts["fit"]
 
 
-def _batches(dataset, manifest, episodes, batch_size, device):
-    pairs = frame_pairs(_validated_frames(dataset, manifest), episodes)
-    for batch in batched(pairs, batch_size):
-        left, right, labels = zip(*batch, strict=True)
-        # Both orientations reuse the decoded tensors within this batch.
-        pixels = {frame["index"]: frame for frame in (*left, *right)}
-        images = {idx: _pixels(frame) for idx, frame in pixels.items()}
+def _batches(steps, episodes, batch_size, device):
+    eligible = (step for step in steps if step["episode"] in episodes and 0 in step["camera_slots"])
+    for batch in batched(eligible, batch_size):
+        pixels = np.stack([
+            np.asarray(decode_frame(step["image_0"]).resize(IMAGE_SIZE, Image.Resampling.BILINEAR))
+            for step in batch
+        ])
         yield (
-            torch.stack([images[frame["index"]] for frame in left]).to(device),
-            torch.stack([images[frame["index"]] for frame in right]).to(device),
-            torch.tensor(labels, dtype=torch.float32, device=device),
+            torch.from_numpy(pixels).to(device=device, dtype=torch.float32).permute(0, 3, 1, 2).div_(255),
+            torch.tensor([step["state"] for step in batch], dtype=torch.float32, device=device),
+            torch.tensor([step["action"] for step in batch], dtype=torch.float32, device=device),
         )
+
+
+@torch.inference_mode()
+def _validation_loss(model, batches, normal):
+    model.eval()
+    total = count = 0
+    for images, state, action in batches:
+        prediction = model(images, (state - normal["state_mean"]) / normal["state_std"])
+        target = (action - normal["action_mean"]) / normal["action_std"]
+        total += nn.functional.mse_loss(prediction, target, reduction="sum").item()
+        count += target.numel()
+    return total / count
+
+
+@torch.inference_mode()
+def _evaluate(model, batches, normal, action_mean, majority_open):
+    model.eval()
+    errors = torch.zeros((2, 7), dtype=torch.float64)
+    baseline = torch.tensor(action_mean, dtype=torch.float64)
+    count = correct = baseline_correct = 0
+    for images, state, action in batches:
+        standardized = model(images, (state - normal["state_mean"]) / normal["state_std"])
+        prediction = (standardized * normal["action_std"] + normal["action_mean"]).cpu().double()
+        target = action.cpu().double()
+        errors[0] += (prediction - target).square().sum(dim=0)
+        errors[1] += (baseline - target).square().sum(dim=0)
+        gripper = target[:, 6] >= GRIPPER_THRESHOLD
+        correct += ((prediction[:, 6] >= GRIPPER_THRESHOLD) == gripper).sum().item()
+        baseline_correct += (majority_open == gripper).sum().item()
+        count += len(target)
+    model_mse, baseline_mse = errors / count
+    if not torch.isfinite(errors).all():
+        raise ValueError("Held-out action errors are not finite")
+    return {
+        "held_out_mse": model_mse.mean().item(),
+        "held_out_mse_by_dimension": model_mse.tolist(),
+        "baseline_mse": baseline_mse.mean().item(),
+        "baseline_mse_by_dimension": baseline_mse.tolist(),
+        "held_out_gripper_accuracy": correct / count,
+        "baseline_gripper_accuracy": baseline_correct / count,
+    }
 
 
 def _gpu_utilization(device: torch.device) -> float | None:
@@ -103,82 +159,100 @@ def train(
     on_step: Callable[[dict], None] | None = None,
     on_stage: Callable[[str, str], None] | None = None,
 ) -> dict:
+    if batch_size < 1 or (not full_epoch and max_steps < 1):
+        raise ValueError("Batch size and optimizer step limit must be positive")
     stage = on_stage or (lambda _text, _device: None)
     torch.manual_seed(seed)
     device = pick_device()
     stage("opening the ordered BridgeData stream", device.type)
     clear_cache(cache_dir)
-    ds = open_dataset(dataset_id, version_no, cache_dir, max_cache_size="512MB")
-    train_episodes, held_out_episodes = split_episodes(manifest, seed=seed)
-    stage("training on frame pairs from the training episodes", device.type)
+    dataset = open_dataset(dataset_id, version_no, cache_dir, max_cache_size="512MB")
+    groups = dict(zip(SPLITS, split_episodes(manifest, seed=seed), strict=True))
+    stage("checking packed steps and computing fit-set statistics", device.type)
+    normalization, sizes, excluded, majority_open = _fit_statistics(_validated_steps(dataset, manifest), groups)
+    normal = {key: torch.tensor(values, dtype=torch.float32, device=device) for key, values in normalization.items()}
 
-    model = FrameOrderNet().to(device)
+    def batches(split):
+        return _batches(_validated_steps(dataset, manifest), groups[split], batch_size, device)
+
+    model = BehaviorCloningNet().to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
-    loss_fn = nn.BCEWithLogitsLoss()
+    loss_fn = nn.MSELoss()
     losses: list[tuple[int, float]] = []
-    train_samples = 0
+    train_curve, validation_curve = [], []
+    fit_items = 0
+    fit_seconds = 0.0
     epoch_seconds = None
-    started = time.perf_counter()
-    # Full-epoch mode counts the pairs from manifest metadata without decoding pixels.
-    total = (
-        (sum(1 for _ in frame_pairs(manifest, train_episodes)) + batch_size - 1) // batch_size
-        if full_epoch else max_steps
-    )
-    while len(losses) < total:
+    best_loss, best_epoch, best_weights = float("inf"), 0, None
+    steps_per_epoch = ceil(sizes["fit"]["eligible_steps"] / batch_size)
+    total = steps_per_epoch if full_epoch else min(max_steps, MAX_EPOCHS * steps_per_epoch)
+
+    for epoch in range(1, (1 if full_epoch else MAX_EPOCHS) + 1):
+        stage(f"fitting epoch {epoch} on BridgeData steps", device.type)
+        model.train()
         epoch_started = time.perf_counter()
-        before = len(losses)
-        for left, right, labels in _batches(ds, manifest, train_episodes, batch_size, device):
+        epoch_items, epoch_loss = 0, 0.0
+        remaining = total - len(losses)
+        fit_batches = batches("fit")
+        if remaining < steps_per_epoch:
+            fit_batches = islice(fit_batches, remaining)
+        for images, state, action in fit_batches:
             optimizer.zero_grad()
-            loss = loss_fn(model(left, right), labels)
+            prediction = model(images, (state - normal["state_mean"]) / normal["state_std"])
+            target = (action - normal["action_mean"]) / normal["action_std"]
+            loss = loss_fn(prediction, target)
+            value = loss.item()
+            if not isfinite(value):
+                raise ValueError("Training loss is not finite")
             loss.backward()
             optimizer.step()
             step = len(losses) + 1
-            train_samples += labels.numel()
-            losses.append((step, loss.detach().item()))
+            losses.append((step, value))
+            epoch_items += len(action)
+            epoch_loss += value * len(action)
             if on_step and (step <= 10 or step % 10 == 0 or step == total):
                 on_step({
                     "step": step, "total": total, "losses": losses, "device": device.type,
-                    "items_per_second": train_samples / (time.perf_counter() - started),
+                    "items_per_second": (fit_items + epoch_items) / (fit_seconds + time.perf_counter() - epoch_started),
                 })
-            if step == total and not full_epoch:
-                break
-        else:
-            if epoch_seconds is None:
-                epoch_seconds = time.perf_counter() - epoch_started
-        if len(losses) == before:
-            raise ValueError("The ordered BridgeData stream did not yield any training pairs")
-    elapsed = time.perf_counter() - started
+        duration = time.perf_counter() - epoch_started
+        fit_seconds += duration
+        fit_items += epoch_items
+        if epoch_seconds is None and epoch_items == sizes["fit"]["eligible_steps"]:
+            epoch_seconds = duration
+        train_curve.append({"epoch": epoch, "loss": epoch_loss / epoch_items})
+        stage(f"validating epoch {epoch} on separate episodes", device.type)
+        validation_loss = _validation_loss(model, batches("validation"), normal)
+        if not isfinite(validation_loss):
+            raise ValueError("Validation loss is not finite")
+        validation_curve.append({"epoch": epoch, "loss": validation_loss})
+        if validation_loss < best_loss:
+            best_loss, best_epoch = validation_loss, epoch
+            best_weights = deepcopy(model.state_dict())
+        if len(losses) == total or epoch - best_epoch >= PATIENCE:
+            break
 
-    stage("evaluating frame pairs on held-out episodes", device.type)
-    model.eval()
-    correct = held_out_samples = 0
-    with torch.inference_mode():
-        for left, right, labels in _batches(ds, manifest, held_out_episodes, batch_size, device):
-            correct += ((model(left, right) > 0) == labels).sum().item()
-            held_out_samples += labels.numel()
-    if not held_out_samples:
-        raise ValueError("The ordered BridgeData stream did not yield any held-out pairs")
-
+    model.load_state_dict(best_weights)
+    stage("evaluating the selected checkpoint on held-out episodes", device.type)
+    evaluation = _evaluate(model, batches("held_out"), normal, normalization["action_mean"], majority_open)
     count = len(manifest)
     exactly_once = ExactlyOnce(
         checked=True, expected=count, yielded=count, unique=count, checksum_mismatches=0, passed=True,
     )
     workdir.mkdir(parents=True, exist_ok=True)
     checkpoint = workdir / "checkpoint.pt"
-    stage("saving the checkpoint", device.type)
-    config = {"dataset_id": dataset_id, "version": version_no, "steps": len(losses), "batch_size": batch_size}
+    stage("saving the selected checkpoint", device.type)
+    config = {
+        "task": BEHAVIOR_CLONING, "dataset_id": dataset_id, "version": version_no,
+        "steps": len(losses), "batch_size": batch_size, "image_size": list(IMAGE_SIZE),
+        "split_seed": seed, "selected_epoch": best_epoch, "normalization": normalization,
+    }
     save_checkpoint(model.to("cpu"), str(checkpoint), config)
     return {
-        "device": device.type,
-        "steps": len(losses),
-        "train_samples": train_samples,
-        "held_out_samples": held_out_samples,
-        "held_out_accuracy": correct / held_out_samples,
-        "items_per_second": train_samples / elapsed,
-        "epoch_seconds": epoch_seconds,
-        "gpu_utilization": _gpu_utilization(device),
-        "losses": losses,
-        "exactly_once": exactly_once,
-        "checkpoint_path": checkpoint,
-        "dataset_len": len(ds),
+        "task": BEHAVIOR_CLONING, "inputs": list(TRAINING_INPUTS), "target": TRAINING_TARGET,
+        "split_counts": sizes, "selected_epoch": best_epoch, "excluded_no_primary_view": excluded,
+        "train_loss_curve": train_curve, "validation_loss_curve": validation_curve, **evaluation,
+        "device": device.type, "steps": len(losses), "items_per_second": fit_items / fit_seconds,
+        "epoch_seconds": epoch_seconds, "gpu_utilization": _gpu_utilization(device), "losses": losses,
+        "exactly_once": exactly_once, "checkpoint_path": checkpoint, "dataset_len": count,
     }

@@ -12,10 +12,11 @@ adapt, plus AI coding agents that extend it on their behalf.
 
 A reference app for the "too many small files" problem, built on LitData's own
 packing and streaming tools configured for Backblaze B2. It imports BridgeData V2
-JPEG episodes, packs the original bytes into LitData chunks, and verifies
-individual frames by position. A PyTorch model predicts frame order on CUDA,
-MPS or CPU and reports accuracy on held-out episodes. A benchmark compares
-packed reads with one request per JPEG. Any host with access to the B2 bucket
+RLDS episodes, packs their original camera bytes and step metadata into LitData
+chunks, and verifies individual steps by position. A PyTorch model predicts
+robot actions on CUDA, MPS or CPU and reports held-out results with baselines.
+A benchmark compares packed reads with one request per raw object.
+Any host with access to the B2 bucket
 can stream the packed version.
 
 Success = an engineer packs a dataset, sees every item come back exactly once with

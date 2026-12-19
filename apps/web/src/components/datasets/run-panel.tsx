@@ -74,22 +74,22 @@ export function RunPanel({ dataset, version, lastDevice, request }: {
                 </Tabs>
                 <FormDescription>
                   {field.value === "train"
-                    ? "Predicts which of two frames came first using pixels. The run reports accuracy on separate episodes."
+                    ? "Predicts robot actions from camera 0 and state, then compares with baselines on held-out episodes."
                     : "One cold packed epoch against one GET per raw file, on the same items."}
                 </FormDescription>
               </FormItem>
             )} />
             <div className="grid gap-4 sm:grid-cols-2">
-              <ChoiceField control={form.control} name="batch_size" label={kind === "train" ? "Pairs per batch" : "Batch size"} choices={BATCH_SIZES} guidance={String(GUIDANCE.batch_size)} />
+              <ChoiceField control={form.control} name="batch_size" label="Batch size" choices={BATCH_SIZES} guidance={String(GUIDANCE.batch_size)} />
               {kind === "train" && (
                 <>
                   <ChoiceField control={form.control} name="max_steps" label="Max steps" choices={MAX_STEPS} guidance={labelOf(MAX_STEPS, GUIDANCE.max_steps)}
-                    description={fullEpoch ? "Ignored while Full epoch is on." : "Optimizer steps before the run stops."} />
+                    description={fullEpoch ? "Ignored while Full epoch is on." : "Upper limit on optimizer steps. Validation can stop training earlier."} />
                   <FormField control={form.control} name="full_epoch" render={({ field }) => (
                     <FormItem className="flex flex-row items-center justify-between rounded-md border border-border p-3">
                       <div className="space-y-0.5">
                         <FormLabel>Full epoch</FormLabel>
-                        <FormDescription>Train on every pair from the training episodes once.</FormDescription>
+                        <FormDescription>Fit once on every step with camera 0 in the fit episodes.</FormDescription>
                       </div>
                       <FormControl><Switch checked={field.value} onCheckedChange={field.onChange} /></FormControl>
                     </FormItem>

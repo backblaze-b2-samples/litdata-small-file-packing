@@ -139,6 +139,11 @@ export interface DeviceInfo {
   device: string;
 }
 
+export interface EpochLoss {
+  epoch: number;
+  loss: number;
+}
+
 /** Result of hashing every streamed item over one full epoch. */
 export interface ExactlyOnce {
   checked: boolean;
@@ -359,6 +364,9 @@ export interface RunList {
 
 /** `reports/<run-id>/report.json` plus live status and the loss curve. */
 export interface RunReport {
+  baseline_gripper_accuracy: number | null;
+  baseline_mse: number | null;
+  baseline_mse_by_dimension: number[] | null;
   checkpoint_key: string | null;
   chunk_count: number | null;
   config: Record<string, number | boolean | string>;
@@ -367,11 +375,13 @@ export interface RunReport {
   device: string | null;
   epoch_read_seconds: number | null;
   exactly_once: ExactlyOnce | null;
+  excluded_no_primary_view: number | null;
   gpu_utilization: number | null;
-  held_out_accuracy: number | null;
-  /** Pairs evaluated once on held-out episodes. */
-  held_out_samples: number | null;
+  held_out_gripper_accuracy: number | null;
+  held_out_mse: number | null;
+  held_out_mse_by_dimension: number[] | null;
   host: string;
+  inputs: string[] | null;
   item_count: number | null;
   items_per_second: number | null;
   kind: string;
@@ -383,12 +393,16 @@ export interface RunReport {
   per_object: ReadSide | null;
   report_key: string;
   run_id: string;
+  selected_epoch: number | null;
+  split_counts: TrainingSplits | null;
   status: JobStatus;
   steps: number | null;
+  target: string | null;
+  task: string | null;
   torch_version: string | null;
-  /** Training pair presentations across all steps. */
-  train_samples: number | null;
+  train_loss_curve: EpochLoss[];
   training_epoch_seconds: number | null;
+  validation_loss_curve: EpochLoss[];
   version: number;
 }
 
@@ -405,6 +419,11 @@ export interface RunSummary {
   version: number;
 }
 
+export interface SplitSize {
+  eligible_steps: number;
+  episodes: number;
+}
+
 export interface StorageAccessDeniedDetail {
   code: string;
   message: string;
@@ -415,6 +434,12 @@ export interface StorageAccessDeniedDetail {
 
 export interface StorageAccessDeniedResponse {
   detail: StorageAccessDeniedDetail;
+}
+
+export interface TrainingSplits {
+  fit: SplitSize;
+  held_out: SplitSize;
+  validation: SplitSize;
 }
 
 /** Aggregate bucket figures behind the dashboard stat cards. */

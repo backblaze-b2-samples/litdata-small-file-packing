@@ -4,15 +4,15 @@
 ## Components
 
 <!-- gen:begin arch-components -->
-Pack BridgeData V2 RLDS steps into LitData chunks on Backblaze B2. Inspect steps by position, train a PyTorch model to predict frame order, and compare packed and per-file reads.
+Pack BridgeData V2 RLDS steps into LitData chunks on Backblaze B2. Train a PyTorch model to predict robot actions, inspect steps by position, and compare packed and per-file reads.
 
 - **apps/web/** - Next.js 16, React 19, Tailwind v4, shadcn/ui, TanStack Query, Recharts
   - Datasets (`/datasets`) - import BridgeData V2 RLDS shards and pack their steps into versioned LitData chunks
   - Chunk Explorer (`/datasets/[id]`) - browse one dataset's chunks, index and raw files
   - Item Inspector (`/datasets/[id]`) - read the item at any position through StreamingDataset
-  - Streaming Training (`/runs`) - train a frame-order model on CUDA, MPS or CPU
+  - Streaming Training (`/runs`) - train a behavior cloning model on CUDA, MPS or CPU
   - Read Comparison (`/runs`) - time packed reads against one request per file
-  - Run Reports (`/runs/[id]`) - loss, held-out accuracy, sample counts, checkpoints and read comparisons
+  - Run Reports (`/runs/[id]`) - loss, held-out action metrics, split counts, checkpoints and read comparisons
   - Dashboard (`/`) - dataset totals, latest throughput and loss
   - File Browser (`/files`) - browse, preview, download and delete objects within the configured key prefix
   - Settings (`/settings`) - theme and run-form defaults
@@ -56,7 +56,7 @@ runtime/   FastAPI routes - calls service, never repo directly
 | `service/records.py` | Key layout and the JSON records in B2 (`dataset.json`, `raw-manifest.jsonl`, `status.json`) |
 | `service/packing.py` | Write verified JPEG slots and step scalars into versioned LitData chunks |
 | `service/streaming.py` | `BridgeStreamingDataset`, `StreamingDataLoader` wiring, epoch digest and exactly-once check, random access |
-| `service/model.py`, `service/training.py` | Shared image encoder, episode holdout and frame-order training (CUDA, MPS, CPU) |
+| `service/model.py`, `service/training.py` | Image and state behavior cloning with episode splits (CUDA, MPS, CPU) |
 | `service/benchmark.py` | Cold packed epoch vs one GET per raw file on the same items |
 | `service/reports.py`, `service/runs.py` | Run lifecycle and `reports/<run-id>/` |
 | `service/datasets.py`, `service/explorer.py` | Dataset CRUD and versions; chunk table, raw listing, item inspector, dashboard totals |
@@ -198,7 +198,7 @@ See [docs/SECURITY.md](docs/SECURITY.md) for full security documentation.
 - **Create dataset**: `POST /datasets` (202) -> verify BridgeData RLDS shards -> stage and upload verified step objects -> write manifest -> write LitData chunks, index and ready version.
 - **New version**: `POST /datasets/{id}/versions` -> stage the original JPEGs from B2, verify digests and pack the next version.
 - **Inspect item**: `GET .../items/{position}` -> `StreamingDataset[position]` -> two ranged GETs on the chunk (the item's offset pair, then its bytes; nothing cached) -> re-hash against the manifest -> response carries the position and the stored item's own index
-- **Train**: `POST /runs` -> split episodes -> stream ordered pairs from a validated LitData index -> train on pixels and evaluate held-out pairs -> save loss, accuracy, counts and checkpoint.
+- **Train**: `POST /runs` -> split whole episodes -> stream verified steps from a validated LitData index -> standardize on fit steps -> fit on camera 0 and state -> select weights by validation loss -> compare held-out action metrics with fit-set baselines -> save the report and checkpoint.
 - **Benchmark**: `POST /runs` -> job: cold packed epoch over N items, then one `get_object` per raw file of those items -> `report.json`
 - **Bucket explorer**: unchanged from the kit (`GET /files`, presigned download/preview, delete by key)
 
@@ -295,9 +295,9 @@ Generated - **never hand-edit**; change the source and re-run the command:
 - [Datasets](docs/features/datasets.md) - import BridgeData V2 RLDS shards and pack their steps into versioned LitData chunks
 - [Chunk Explorer](docs/features/chunk-explorer.md) - browse one dataset's chunks, index and raw files
 - [Item Inspector](docs/features/item-inspector.md) - read the item at any position through StreamingDataset
-- [Streaming Training](docs/features/streaming-training.md) - train a frame-order model on CUDA, MPS or CPU
+- [Streaming Training](docs/features/streaming-training.md) - train a behavior cloning model on CUDA, MPS or CPU
 - [Read Comparison](docs/features/read-comparison.md) - time packed reads against one request per file
-- [Run Reports](docs/features/run-reports.md) - loss, held-out accuracy, sample counts, checkpoints and read comparisons
+- [Run Reports](docs/features/run-reports.md) - loss, held-out action metrics, split counts, checkpoints and read comparisons
 - [Dashboard](docs/features/dashboard.md) - dataset totals, latest throughput and loss
 - [File Browser](docs/features/file-browser.md) - browse, preview, download and delete objects within the configured key prefix
 - [Metadata Extraction](docs/features/metadata-extraction.md) - image dimensions and checksums in the file detail panel

@@ -17,6 +17,7 @@ from app.service.datasets import (
     DatasetNotFoundError,
     require_bridge_record,
 )
+from app.types import runs as run_types
 from app.types.datasets import DeleteResult, JobRef
 from app.types.runs import PresignedUrl, RunCreate, RunList, RunReport, RunSummary
 
@@ -51,6 +52,8 @@ def create_run(req: RunCreate) -> RunSummary:
         "item_count": ver.get("item_count"),
         "chunk_count": ver.get("chunk_count"),
     }
+    if req.kind == "train":
+        report.update(task=run_types.BEHAVIOR_CLONING, inputs=list(run_types.TRAINING_INPUTS), target=run_types.TRAINING_TARGET)
     reports.write_report(run_id, report)
     prefix = records.report_prefix(run_id)
     records.set_status(prefix, "queued", "waiting for the job worker", 0.0)
@@ -115,6 +118,7 @@ def _train(report: dict, manifest, prefix: str) -> None:
     finally:
         live.close()
     losses = result["losses"]
+    report.update(run_types.BehaviorCloningReport.model_validate(result).model_dump())
     report.update(
         device=result["device"], steps=result["steps"],
         items_per_second=round(result["items_per_second"], 2),
@@ -124,8 +128,6 @@ def _train(report: dict, manifest, prefix: str) -> None:
         loss_last=losses[-1][1] if losses else None,
         exactly_once=result["exactly_once"].model_dump(),
         item_count=result["dataset_len"],
-        held_out_accuracy=result["held_out_accuracy"],
-        train_samples=result["train_samples"], held_out_samples=result["held_out_samples"],
     )
     _finishing(prefix, "writing the loss metrics to B2", 0.96)
     reports.write_metrics(report["run_id"], losses)

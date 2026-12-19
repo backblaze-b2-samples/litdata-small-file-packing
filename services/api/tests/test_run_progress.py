@@ -38,6 +38,19 @@ def _once() -> ExactlyOnce:
     )
 
 
+def _training_metrics() -> dict:
+    return {
+        "task": "behavior_cloning", "inputs": ["image_0", "state"], "target": "action",
+        "split_counts": {split: {"episodes": 1, "eligible_steps": 5} for split in ("fit", "validation", "held_out")},
+        "selected_epoch": 1, "excluded_no_primary_view": 0,
+        "held_out_mse": 0.125, "held_out_mse_by_dimension": [0.125] * 7,
+        "baseline_mse": 0.5, "baseline_mse_by_dimension": [0.5] * 7,
+        "held_out_gripper_accuracy": 0.8, "baseline_gripper_accuracy": 0.6,
+        "train_loss_curve": [{"epoch": 1, "loss": 0.375}],
+        "validation_loss_curve": [{"epoch": 1, "loss": 0.25}],
+    }
+
+
 def test_train_shows_versions_loss_and_stats_while_running(bucket, monkeypatch, tmp_path):
     seen: dict = {}
 
@@ -56,7 +69,7 @@ def test_train_shows_versions_loss_and_stats_while_running(bucket, monkeypatch, 
             "device": "mps", "steps": 40, "items": 40, "seconds": 1.0, "items_per_second": 123.4,
             "epoch_seconds": None, "gpu_utilization": None, "losses": losses,
             "exactly_once": _once(), "checkpoint_path": ckpt, "dataset_len": 4,
-            "train_samples": 64, "held_out_samples": 8, "held_out_accuracy": 0.875,
+            **_training_metrics(),
         }
 
     monkeypatch.setattr(training, "train", fake_train)
@@ -179,7 +192,7 @@ def test_run_page_tiles_and_loss_match_the_status_line_while_b2_lags(bucket, mon
             "device": "mps", "steps": 150, "items": 150, "seconds": 1.0, "items_per_second": 50.0,
             "epoch_seconds": None, "gpu_utilization": None, "losses": losses,
             "exactly_once": _once(), "checkpoint_path": ckpt, "dataset_len": 4,
-            "train_samples": 64, "held_out_samples": 8, "held_out_accuracy": 0.875,
+            **_training_metrics(),
         }
 
     monkeypatch.setattr(training, "train", fake_train)
@@ -238,7 +251,7 @@ def test_succeeded_status_is_never_served_beside_the_live_report(bucket, monkeyp
             "device": "cpu", "steps": 40, "items": 40, "seconds": 1.0, "items_per_second": 151.0,
             "epoch_seconds": 14.5, "gpu_utilization": None, "losses": losses,
             "exactly_once": _once(), "checkpoint_path": ckpt, "dataset_len": 4,
-            "train_samples": 64, "held_out_samples": 8, "held_out_accuracy": 0.875,
+            **_training_metrics(),
         }
 
     monkeypatch.setattr(records, "set_status", spy)
@@ -247,6 +260,11 @@ def test_succeeded_status_is_never_served_beside_the_live_report(bucket, monkeyp
     runs.run_job(_report("train", batch_size=64, num_workers=0, max_steps=40, full_epoch=True))
 
     final = seen["at_success"]
+    assert final.task == "behavior_cloning"
+    assert final.selected_epoch == 1
+    assert final.held_out_mse == 0.125
+    assert final.validation_loss_curve[0].loss == 0.25
+    assert final.checkpoint_key == f"reports/{RUN_ID}/checkpoint.pt"
     assert final.items_per_second == 151.0
     assert final.training_epoch_seconds == 14.5
     assert final.exactly_once is not None
@@ -264,7 +282,7 @@ def test_train_wrap_up_after_the_last_step_advances_the_stage(bucket, monkeypatc
     def fake_train(*_a, on_step, on_stage, **_k):
         losses = [(s, 1.0 / s) for s in range(1, 51)]
         on_step({"step": 50, "total": 50, "losses": losses, "items_per_second": 1.0, "device": "cpu"})
-        on_stage("evaluating frame pairs on held-out episodes", "cpu")
+        on_stage("evaluating the selected checkpoint on held-out episodes", "cpu")
         assert reports.read_loss(RUN_ID)[-1].step == 50
         snapshot()
         ckpt = tmp_path / "checkpoint.pt"
@@ -273,7 +291,7 @@ def test_train_wrap_up_after_the_last_step_advances_the_stage(bucket, monkeypatc
             "device": "cpu", "steps": 50, "items": 50, "seconds": 1.0, "items_per_second": 1.0,
             "epoch_seconds": None, "gpu_utilization": None, "losses": losses,
             "exactly_once": _once(), "checkpoint_path": ckpt, "dataset_len": 4,
-            "train_samples": 64, "held_out_samples": 8, "held_out_accuracy": 0.875,
+            **_training_metrics(),
         }
 
     real_write_metrics, real_write_report = reports.write_metrics, reports.write_report
@@ -298,9 +316,9 @@ def test_train_wrap_up_after_the_last_step_advances_the_stage(bucket, monkeypatc
     runs.run_job(_report("train", batch_size=64, num_workers=0, max_steps=50, full_epoch=False))
 
     steps = [s for s, _ in seen]
-    wrap_up = steps[steps.index("train on fleet v1: evaluating frame pairs on held-out episodes"):]
+    wrap_up = steps[steps.index("train on fleet v1: evaluating the selected checkpoint on held-out episodes"):]
     assert wrap_up == [
-        "train on fleet v1: evaluating frame pairs on held-out episodes",
+        "train on fleet v1: evaluating the selected checkpoint on held-out episodes",
         "writing the loss metrics to B2",
         "uploading the checkpoint to B2 (2.0 MB)",
         "writing the run report to B2",
