@@ -59,3 +59,9 @@ configuration and end in a slash. The report records the projection before
 queueing, actual import stages, raw inventory, and source-to-B2 and packed
 readback for eight representative steps per shard. See
 [verification](../verification.md#non-live-verification).
+
+The [GPU host workflow](../../infra/gpu-vm/README.md) runs a separate
+one-shard throughput probe. It selects a whole-shard step tier and runs the
+same queued import and pack under a preparation deadline. The packed-index
+step limit allows the largest whole-shard selection to pass the 200,000-step
+target by up to the largest pinned shard's step count.

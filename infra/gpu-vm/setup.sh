@@ -60,7 +60,13 @@ configure_caches() {
       export UV_CACHE_DIR="$cache/uv"
       export XDG_CACHE_HOME="$cache/xdg"
       export TORCH_HOME="$cache/torch"
-      mkdir -p -- "$HF_HOME" "$UV_CACHE_DIR" "$XDG_CACHE_HOME" "$TORCH_HOME"
+      export LITDATA_CACHE_DIR="${LITDATA_CACHE_DIR:-$XDG_CACHE_HOME/litdata}"
+      case "$LITDATA_CACHE_DIR" in
+        /*) ;;
+        *) export LITDATA_CACHE_DIR="$PWD/$LITDATA_CACHE_DIR" ;;
+      esac
+      export TORCHINDUCTOR_CACHE_DIR="$LITDATA_CACHE_DIR/torchinductor"
+      mkdir -p -- "$HF_HOME" "$UV_CACHE_DIR" "$XDG_CACHE_HOME" "$TORCH_HOME" "$TORCHINDUCTOR_CACHE_DIR"
       return
     fi
   done <<< "$mounts"
@@ -90,7 +96,6 @@ sample_verify() {
   # already checked against the operator's allowlist.
   export ALLOWED_KEY_PREFIX="$SAMPLE_ROOT_PREFIX"
   export PYTHON_DOTENV_DISABLED=1
-  export LITDATA_CACHE_DIR="${LITDATA_CACHE_DIR:-$XDG_CACHE_HOME/litdata}"
   assert_cuda
   services/api/.venv/bin/python -B infra/gpu-vm/verify.py "$REPORT_DIR"
 }

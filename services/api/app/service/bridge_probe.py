@@ -17,8 +17,9 @@ from app.config import settings
 from app.repo import b2_bulk, bridgedata, rlds
 from app.service import bridge_steps, datasets, records, streaming
 from app.service.bridge_import import BridgePreparation, StageTiming
+from app.service.gpu_preparation import STAGES, project_gpu_tiers, tier_prefix
 from app.service.packing import CHUNK_BYTES
-from app.types.bridgedata import CAMERA_SLOTS, DEFAULT_SHARD_COUNT, BridgeShard
+from app.types.bridgedata import CAMERA_SLOTS, DEFAULT_SHARD_COUNT, GPU_TIERS, BridgeShard
 from app.types.datasets import DatasetCreate
 
 DEFAULT_RATES = {
@@ -173,6 +174,17 @@ def verify_dataset(
 
 def run_probe(report_path: Path, *, shard_count: int = DEFAULT_SHARD_COUNT, name: str | None = None) -> dict:
     """Write the projection before queue submission and retain partial evidence on failure."""
+    return _run_probe(report_path, shard_count=shard_count, name=name)
+
+
+def run_gpu_probe(report_path: Path, *, tier: int | None = None) -> dict:
+    """Measure one fresh shard or prepare the complete prefix for a selected step tier."""
+    return _run_probe(report_path, shard_count=1, gpu=True, tier=tier)
+
+
+def _run_probe(
+    report_path: Path, *, shard_count: int, name: str | None = None, gpu: bool = False, tier: int | None = None,
+) -> dict:
     report: dict = {}
 
     def write_report():
@@ -186,9 +198,24 @@ def run_probe(report_path: Path, *, shard_count: int = DEFAULT_SHARD_COUNT, name
             phase=os.environ.get("RLDS_PROBE_PHASE", "mac-rlds"), b2_prefix=scope, host=_host(), date=now.isoformat(),
             versions={"litdata": version("litdata"), "torch": version("torch"), "python": platform.python_version()},
         )
-        req = DatasetCreate(name=name or f"bridge-probe-{uuid4().hex}", source="bridgedata", shard_count=shard_count)
-        shards = datasets.select_shards(req.shard_count)
-        projection = _projection(shards, CHUNK_BYTES[req.chunk_bytes])
+        catalog = bridgedata.load_shard_catalog() if gpu else ()
+        if tier is not None:
+            if tier not in GPU_TIERS:
+                raise ValueError("Unknown GPU step tier")
+            shards = tier_prefix(catalog, tier)
+            if sum(pin.steps for pin in shards) < tier:
+                raise ValueError(f"GPU tier {tier} is unavailable in the pinned shard catalog")
+            report["tier"] = tier
+        elif gpu:
+            if not catalog:
+                raise ValueError("GPU probing requires a pinned shard")
+            shards = catalog[:1]
+        else:
+            shards = datasets.select_shards(shard_count)
+        req = DatasetCreate(name=name or f"bridge-probe-{uuid4().hex}", source="bridgedata", shard_count=len(shards))
+        if not gpu:
+            projection = _projection(shards, CHUNK_BYTES[req.chunk_bytes])
+            report.update(projected_create_seconds=sum(projection["per_stage"].values()), projection=projection)
         concurrency = int(os.environ.get("RLDS_UPLOAD_CONCURRENCY", "16"))
         if not 4 <= concurrency <= 64:
             raise ValueError("RLDS_UPLOAD_CONCURRENCY must be between 4 and 64")
@@ -199,19 +226,21 @@ def run_probe(report_path: Path, *, shard_count: int = DEFAULT_SHARD_COUNT, name
                      episodes=pin.episodes, steps=pin.steps, cache="pending")
                 for pin in shards
             ],
-            source_steps=source_steps, upload_concurrency=concurrency, checksums_match=False,
-            projected_create_seconds=sum(projection["per_stage"].values()), projection=projection,
-            dataset_id=records.slugify(req.name),
+            source_steps=source_steps, upload_concurrency=concurrency, dataset_id=records.slugify(req.name),
         )
+        if not gpu:
+            report["checksums_match"] = False
         write_report()
         started = time.perf_counter()
-        dataset, future = datasets.queue_bridge_dataset(req, force_fresh=True, upload_concurrency=concurrency)
+        dataset, future = datasets.queue_bridge_dataset(
+            req, force_fresh=True, upload_concurrency=concurrency, shards=shards,
+        )
         preparation = future.result()
         elapsed = time.perf_counter() - started
         if preparation is None:
             raise RuntimeError(datasets.get_dataset(dataset.dataset_id).status.message or "BridgeData import failed")
         if tuple(pin for pin, _ in preparation.shards) != shards:
-            raise RuntimeError("BridgeData queued import differed from the projected shard selection")
+            raise RuntimeError("BridgeData queued import differed from the pinned shard selection")
         for shard in report["shards"]:
             shard["cache"] = "fresh"
         report.update(
@@ -223,7 +252,15 @@ def run_probe(report_path: Path, *, shard_count: int = DEFAULT_SHARD_COUNT, name
             upload=_stage(preparation.upload, source_steps),
             pack={**_stage(preparation.pack, source_steps), "chunk_bytes": CHUNK_BYTES[req.chunk_bytes]},
         )
-        report.update(verify_dataset(dataset.dataset_id, preparation))
+        if gpu:
+            for stage in STAGES:
+                timing = report[stage]
+                timing["bytes_per_s"] = timing["bytes"] / timing["seconds"]
+            report.update(steps=source_steps, episodes=sum(pin.episodes for pin in shards), packed_steps=source_steps)
+            if tier is None:
+                report["tiers"], report["selected_tier"] = project_gpu_tiers(catalog, report)
+        else:
+            report.update(verify_dataset(dataset.dataset_id, preparation))
     except Exception as error:
         report["error"] = str(error)
         raise

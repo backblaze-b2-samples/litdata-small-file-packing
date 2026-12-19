@@ -81,19 +81,24 @@ def test_default_rlds_probe_reports_queued_create_inventory_and_parity(monkeypat
         assert all(isfinite(value) and value > 0 for value in result[stage].values())
 
 
-def test_gpu_probe_passes_shard_count_to_shared_cli(tmp_path):
+def test_gpu_probe_runs_shared_cli_with_selected_step_tier(tmp_path):
     import runpy
     from pathlib import Path
 
     script = Path(__file__).resolve().parents[3] / "infra/gpu-vm/verify.py"
     probe = runpy.run_path(str(script))["probe"]
 
-    def run(command, option, count, report_option, path):
-        assert (command, option, count, report_option) == ("bridge-probe", "--shard-count", "1", "--report")
+    calls = []
+
+    def run(command, *args):
+        *options, path = args
+        calls.append((command, options))
         Path(path).write_text('{"steps": 2073}')
 
     probe.__globals__["run"] = run
-    assert probe(1, tmp_path) == {"steps": 2073}
+    assert probe(tmp_path) == {"steps": 2073}
+    assert probe(tmp_path, tier=25_000) == {"steps": 2073}
+    assert calls == [("gpu-probe", ["--report"]), ("gpu-prepare", ["--tier", "25000", "--report"])]
 
 
 def test_gpu_training_evidence_retains_held_out_comparisons():
@@ -103,7 +108,7 @@ def test_gpu_training_evidence_retains_held_out_comparisons():
     script = Path(__file__).resolve().parents[3] / "infra/gpu-vm/verify.py"
     training_evidence = runpy.run_path(str(script))["training_evidence"]
     report = {
-        "device": "cuda", "checkpoint_key": "reports/run-1/checkpoint.pt", "steps": 5,
+        "device": "cuda", "checkpoint_verified": True, "steps": 5,
         "training_epoch_seconds": 1.0, "items_per_second": 12.0, "gpu_utilization": 75.0,
         "loss_first": 1.0, "loss_last": 0.25, "task": "behavior_cloning", "selected_epoch": 1,
         "held_out_mse": 0.025, "baseline_mse": 0.1,

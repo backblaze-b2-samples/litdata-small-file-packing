@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import signal
 import sys
 from pathlib import Path
 
@@ -24,6 +25,8 @@ if str(API_ROOT) not in sys.path:
     sys.path.insert(0, str(API_ROOT))
 
 from dotenv import load_dotenv  # noqa: E402
+
+from app.types.bridgedata import GPU_TIERS  # noqa: E402
 
 
 def emit(payload: dict) -> None:
@@ -165,6 +168,30 @@ def cmd_bridge_probe(a: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_gpu_preparation(a: argparse.Namespace) -> int:
+    from app.service.gpu_preparation import PREPARATION_SECONDS
+
+    tier = getattr(a, "tier", None)
+    handler = None
+    if tier is not None:
+        # A CLI worker can be blocked on storage or serialization. A process
+        # alarm enforces the deadline even when its threads cannot unwind.
+        handler = signal.signal(signal.SIGALRM, signal.SIG_DFL)
+        signal.setitimer(signal.ITIMER_REAL, PREPARATION_SECONDS)
+    try:
+        from app.service.bridge_probe import run_gpu_probe
+
+        run_gpu_probe(a.report, tier=tier)
+    except Exception as error:
+        sys.stderr.write(f"{a.command} failed: {error}\n")
+        return 1
+    finally:
+        if handler is not None:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, handler)
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="litpack", description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
@@ -202,6 +229,11 @@ def build_parser() -> argparse.ArgumentParser:
     probe = sub.add_parser("bridge-probe", help="verify the queued BridgeData V2 RLDS import")
     probe.add_argument("--shard-count", type=int, help="number of leading shards (default: three)")
     probe.add_argument("--report", type=Path, required=True, help="local JSON report path")
+    gpu_report = argparse.ArgumentParser(add_help=False)
+    gpu_report.add_argument("--report", type=Path, required=True, help="local JSON report path")
+    sub.add_parser("gpu-probe", parents=[gpu_report], help="measure one fresh RLDS shard and project GPU step tiers")
+    prepare = sub.add_parser("gpu-prepare", parents=[gpu_report], help="prepare a GPU step tier within 3,600 seconds")
+    prepare.add_argument("--tier", type=int, choices=GPU_TIERS, required=True)
     return p
 
 
@@ -209,10 +241,16 @@ def main(argv: list[str] | None = None) -> int:
     a = build_parser().parse_args(argv)
     if a.command in ("fetch-shard", "inspect-shard"):
         return cmd_shard(a)
-    if a.command != "bridge-probe":
+    if a.command not in ("bridge-probe", "gpu-probe", "gpu-prepare"):
         load_dotenv(API_ROOT.parents[1] / ".env")
+
+    from app.config.cache import configure_torch_cache
+
+    configure_torch_cache()
     handlers = {
         "bridge-probe": cmd_bridge_probe,
+        "gpu-probe": cmd_gpu_preparation,
+        "gpu-prepare": cmd_gpu_preparation,
         "import-bridge": cmd_import_bridge,
         "optimize": cmd_optimize,
         "inspect": cmd_inspect,

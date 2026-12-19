@@ -40,9 +40,9 @@ from botocore.config import Config
 from litdata.streaming.downloader import S3Downloader, register_downloader
 
 from app.config import settings
+from app.config.cache import cache_root as cache_root
 
 USER_AGENT_EXTRA = "b2ai-litdata-small-file-packing"
-_REPO_ROOT = Path(__file__).resolve().parents[4]
 
 
 def force_boto3_transport() -> None:
@@ -149,13 +149,6 @@ def version_prefix(dataset_id: str, version_no: int) -> str:
 def dataset_uri(dataset_id: str, version_no: int) -> str:
     """`s3://<bucket>/<root>optimized/<dataset_id>/v<n>` (no trailing slash)."""
     return f"s3://{settings.b2_bucket_name}/{version_prefix(dataset_id, version_no).rstrip('/')}"
-
-
-def cache_root() -> Path:
-    base = settings.litdata_cache_dir or str(_REPO_ROOT / ".local" / "litdata-cache")
-    path = Path(base).expanduser().resolve()
-    path.mkdir(parents=True, exist_ok=True)
-    return path
 
 
 @lru_cache(maxsize=1)

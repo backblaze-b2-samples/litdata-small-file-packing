@@ -4,7 +4,7 @@ import re
 from dataclasses import dataclass
 from typing import TypedDict
 
-MAX_FRAMES = 200_000
+GPU_TIERS = (25_000, 50_000, 100_000, 200_000)
 MAX_JPEG_BYTES = 2 * 1024 * 1024
 DEFAULT_SHARD_COUNT = 3
 _TRAIN_SHARDS = 1024

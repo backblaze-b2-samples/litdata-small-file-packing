@@ -88,22 +88,25 @@ def create_dataset(req: DatasetCreate) -> Dataset:
 
 def queue_bridge_dataset(
     req: DatasetCreate, *, force_fresh: bool = False, upload_concurrency: int = 16,
+    shards: tuple[BridgeShard, ...] | None = None,
 ) -> tuple[Dataset, Future[BridgePreparation | None]]:
     """Queue a verified RLDS import and pack the first version."""
     def finish(dataset_id, manifest, staging):
         return jobs.pack_version(dataset_id, 1, manifest, req.chunk_bytes, req.optimize_workers, staging=staging)
 
     return queue_rlds_dataset(
-        req, finish, allow_download=True, force_fresh=force_fresh, upload_concurrency=upload_concurrency,
+        req, finish, allow_download=True, force_fresh=force_fresh, upload_concurrency=upload_concurrency, shards=shards,
     )
 
 
 def queue_rlds_dataset(
     req: DatasetCreate, finish: jobs.RldsCompletion, *, allow_download: bool = False,
     force_fresh: bool = False, upload_concurrency: int = 16,
+    shards: tuple[BridgeShard, ...] | None = None,
 ) -> tuple[Dataset, Future[BridgePreparation | None]]:
     """Queue raw RLDS staging with a caller-supplied version completion operation."""
-    shards = select_shards(req.shard_count)
+    if shards is None:
+        shards = select_shards(req.shard_count)
     return _queue_creation(req, jobs.bridge_dataset_job, finish, shards, allow_download, force_fresh, upload_concurrency)
 
 

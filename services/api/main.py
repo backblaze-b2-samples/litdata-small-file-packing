@@ -27,6 +27,10 @@ from app.config import (  # noqa: E402
     REQUIRED_B2_SETTINGS,
     settings,
 )
+from app.config.cache import configure_torch_cache  # noqa: E402
+
+configure_torch_cache()
+
 from app.runtime import datasets, files, health, metrics, ratelimit, runs  # noqa: E402
 from app.service.files import warm_listing_cache  # noqa: E402
 

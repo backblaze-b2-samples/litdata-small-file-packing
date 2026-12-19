@@ -6,8 +6,13 @@ import re
 import stat
 from pathlib import Path
 
-from app.types.bridgedata import BRIDGE_ITEM_SCHEMA, MAX_FRAMES
+from app.repo.bridge_shards import CATALOG_PATH, load_shard_catalog
+from app.types.bridgedata import BRIDGE_ITEM_SCHEMA
 
+# Leave room for the final whole shard at the largest supported dataset size.
+# API-only deployments without the example catalog retain the base bound.
+_PINS = load_shard_catalog() if CATALOG_PATH.exists() else ()
+MAX_STEPS = 200_000 + max((pin.steps for pin in _PINS), default=0)
 MAX_INDEX_BYTES = 32 * 1024 * 1024
 _CHUNK_FILENAME = re.compile(r"chunk-[0-9]+-[0-9]+\.bin")
 _NULL_CONFIG_FIELDS = {
@@ -84,7 +89,7 @@ def validate_index(path: Path) -> dict:
             or not _bounded_int(config["chunk_bytes"], 2**32 - 1)
             or not _valid_schema(config)
             or not isinstance(chunks, list)
-            or not 0 < len(chunks) <= MAX_FRAMES
+            or not 0 < len(chunks) <= MAX_STEPS
         ):
             raise ValueError
         seen = set()
@@ -96,14 +101,14 @@ def validate_index(path: Path) -> dict:
                 or not isinstance(chunk["filename"], str)
                 or not _CHUNK_FILENAME.fullmatch(chunk["filename"])
                 or chunk["filename"] in seen
-                or not _bounded_int(chunk["chunk_size"], MAX_FRAMES)
+                or not _bounded_int(chunk["chunk_size"], MAX_STEPS)
                 or not _bounded_int(chunk["chunk_bytes"], 2**32 - 1)
                 or chunk["dim"] is not None
             ):
                 raise ValueError
             seen.add(chunk["filename"])
             count += chunk["chunk_size"]
-        if count > MAX_FRAMES:
+        if count > MAX_STEPS:
             raise ValueError
         return index
     except (OSError, ValueError, TypeError, KeyError, RecursionError):
