@@ -7,6 +7,7 @@ from typing import TypedDict
 GPU_TIERS = (25_000, 50_000, 100_000, 200_000)
 MAX_JPEG_BYTES = 2 * 1024 * 1024
 DEFAULT_SHARD_COUNT = 3
+RLDS_UPLOAD_CONCURRENCY = 32
 _TRAIN_SHARDS = 1024
 _TRAIN_SHARD_NAME = re.compile(r"bridge_dataset-train[.]tfrecord-([0-9]{5})-of-01024")
 CAMERA_SLOTS = range(4)

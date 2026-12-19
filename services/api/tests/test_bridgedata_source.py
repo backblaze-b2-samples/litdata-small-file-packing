@@ -27,6 +27,49 @@ def test_rlds_crc32c_and_tfrecord_mask():
     assert rlds.masked_crc32c(b"123456789") == 0xC78AB0E5
 
 
+@pytest.fixture
+def advance_reader_clock(monkeypatch):
+    from app.repo import rlds
+
+    now = 0.0
+    masked_crc32c = rlds.masked_crc32c
+    decode_episode = rlds.decode_episode
+
+    def advance(seconds):
+        nonlocal now
+        now += seconds
+
+    def timed_crc(data):
+        advance(2 if len(data) == 8 else 5)
+        return masked_crc32c(data)
+
+    def timed_decode(*args, **kwargs):
+        advance(11)
+        return decode_episode(*args, **kwargs)
+
+    monkeypatch.setattr(rlds, "perf_counter", lambda: now)
+    monkeypatch.setattr(rlds, "masked_crc32c", timed_crc)
+    monkeypatch.setattr(rlds, "decode_episode", timed_decode)
+    return advance
+
+
+def test_rlds_decode_timing_includes_record_reads_and_both_crcs(tmp_path, advance_reader_clock):
+    from app.repo import rlds
+
+    class TimedStream(BytesIO):
+        def read(self, size=-1):
+            advance_reader_clock(1)
+            return super().read(size)
+
+    path = write_rlds_fixture(tmp_path / "timed.tfrecord")
+    stream = TimedStream(path.read_bytes())
+    durations = []
+    episodes = list(rlds.iter_shard(SimpleNamespace(open=lambda _mode: stream), on_decode=durations.append))
+    assert [episode.record_ordinal for episode in episodes] == [0, 1]
+    # Header, payload and trailer reads (3), both CRC checks (7), and Example decoding (11).
+    assert durations == [21, 21]
+
+
 def test_rlds_example_from_independent_wire_hex():
     from app.repo import rlds
 
@@ -452,6 +495,29 @@ def _stage_steps(shards, dataset_id, staging, on_done=lambda _: None):
     stage = getattr(bridge_import, "stage_rlds_steps", None)
     assert callable(stage), "per-step RLDS staging is missing"
     return stage(shards, dataset_id, staging, on_done)
+
+
+def test_rlds_decode_timing_excludes_staging_writes(tmp_path, monkeypatch, advance_reader_clock):
+    from app.service import bridge_import
+
+    patch_placeholder(monkeypatch)
+    path = tmp_path / "timed.tfrecord"
+    pin = pinned_step_shard(path)
+    stage_object = bridge_import._stage_object
+    writes = []
+
+    def timed_write(staging, key, body):
+        writes.append(key)
+        advance_reader_clock(100)
+        return stage_object(staging, key, body)
+
+    monkeypatch.setattr(bridge_import, "_stage_object", timed_write)
+    durations = []
+    manifest = bridge_import.stage_rlds_steps(
+        ((pin, path),), "test-rlds", tmp_path / "stage", lambda _: None, on_decode=durations.append,
+    )
+    assert len(manifest) == 4 and len(writes) > len(manifest)
+    assert durations == [18, 18]
 
 
 def test_rlds_stage_inventory_and_canonical_step_objects(tmp_path, monkeypatch):

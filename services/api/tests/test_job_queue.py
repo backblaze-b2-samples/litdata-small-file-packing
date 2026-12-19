@@ -155,6 +155,30 @@ def test_put_many_counts_finished_uploads_even_while_an_earlier_one_is_slow(monk
     assert counted_in_time == [True]
 
 
+async def test_dataset_create_uses_default_raw_upload_concurrency(client, bucket, monkeypatch, tmp_path):
+    from tests.bridge_fixture import install_rlds_catalog
+
+    install_rlds_catalog(monkeypatch, tmp_path, shard_count=1)
+    monkeypatch.setattr(jobs, "cache_root", lambda: tmp_path)
+    monkeypatch.setenv("RLDS_UPLOAD_CONCURRENCY", "4")
+    put_many = b2_bulk.put_many
+    uploads = []
+
+    def track_uploads(items, *, concurrency, on_done):
+        uploads.append(concurrency)
+        return put_many(items, concurrency=concurrency, on_done=on_done)
+
+    monkeypatch.setattr(b2_bulk, "put_many", track_uploads)
+    response = await client.post("/datasets", json={
+        "name": "Concurrency fixture", "source": "bridgedata", "shard_count": 1,
+    })
+    assert response.status_code == 202
+    jobs.drain()
+    dataset = await client.get("/datasets/concurrency-fixture")
+    assert dataset.json()["status"]["state"] == "succeeded"
+    assert uploads == [32]
+
+
 async def test_queued_bridge_import_reports_sanitized_access_denied(client, bucket, monkeypatch, tmp_path, caplog):
     from botocore.exceptions import ClientError
 

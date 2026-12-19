@@ -19,7 +19,13 @@ from app.service import bridge_steps, datasets, records, streaming
 from app.service.bridge_import import BridgePreparation, StageTiming
 from app.service.gpu_preparation import STAGES, project_gpu_tiers, tier_prefix
 from app.service.packing import CHUNK_BYTES
-from app.types.bridgedata import CAMERA_SLOTS, DEFAULT_SHARD_COUNT, GPU_TIERS, BridgeShard
+from app.types.bridgedata import (
+    CAMERA_SLOTS,
+    DEFAULT_SHARD_COUNT,
+    GPU_TIERS,
+    RLDS_UPLOAD_CONCURRENCY,
+    BridgeShard,
+)
 from app.types.datasets import DatasetCreate
 
 DEFAULT_RATES = {
@@ -216,7 +222,7 @@ def _run_probe(
         if not gpu:
             projection = _projection(shards, CHUNK_BYTES[req.chunk_bytes])
             report.update(projected_create_seconds=sum(projection["per_stage"].values()), projection=projection)
-        concurrency = int(os.environ.get("RLDS_UPLOAD_CONCURRENCY", "16"))
+        concurrency = int(os.environ.get("RLDS_UPLOAD_CONCURRENCY", str(RLDS_UPLOAD_CONCURRENCY)))
         if not 4 <= concurrency <= 64:
             raise ValueError("RLDS_UPLOAD_CONCURRENCY must be between 4 and 64")
         source_steps = sum(pin.steps for pin in shards)

@@ -10,7 +10,7 @@ from app.repo import b2_bulk, bridgedata
 from app.repo.litdata_storage import cache_root
 from app.service import jobs, records, reports, streaming
 from app.service.bridge_import import BridgePreparation
-from app.types.bridgedata import BridgeShard
+from app.types.bridgedata import RLDS_UPLOAD_CONCURRENCY, BridgeShard
 from app.types.datasets import (
     Dataset,
     DatasetCreate,
@@ -87,7 +87,7 @@ def create_dataset(req: DatasetCreate) -> Dataset:
 
 
 def queue_bridge_dataset(
-    req: DatasetCreate, *, force_fresh: bool = False, upload_concurrency: int = 16,
+    req: DatasetCreate, *, force_fresh: bool = False, upload_concurrency: int = RLDS_UPLOAD_CONCURRENCY,
     shards: tuple[BridgeShard, ...] | None = None,
 ) -> tuple[Dataset, Future[BridgePreparation | None]]:
     """Queue a verified RLDS import and pack the first version."""
@@ -101,7 +101,7 @@ def queue_bridge_dataset(
 
 def queue_rlds_dataset(
     req: DatasetCreate, finish: jobs.RldsCompletion, *, allow_download: bool = False,
-    force_fresh: bool = False, upload_concurrency: int = 16,
+    force_fresh: bool = False, upload_concurrency: int = RLDS_UPLOAD_CONCURRENCY,
     shards: tuple[BridgeShard, ...] | None = None,
 ) -> tuple[Dataset, Future[BridgePreparation | None]]:
     """Queue raw RLDS staging with a caller-supplied version completion operation."""

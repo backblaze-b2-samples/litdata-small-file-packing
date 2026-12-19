@@ -9,6 +9,7 @@ from pathlib import Path
 from app.repo import b2_bulk, bridgedata, rlds
 from app.service import bridge_steps, records
 from app.types.bridgedata import (
+    RLDS_UPLOAD_CONCURRENCY,
     BridgeCameraObject,
     BridgeRawObject,
     BridgeShard,
@@ -95,7 +96,8 @@ def stage_rlds_steps(
 
 
 def upload_rlds_steps(
-    manifest: list[BridgeStepManifestItem], dataset_id: str, staging: Path, progress: Callable[[float], None], *, concurrency: int = 16,
+    manifest: list[BridgeStepManifestItem], dataset_id: str, staging: Path, progress: Callable[[float], None],
+    *, concurrency: int = RLDS_UPLOAD_CONCURRENCY,
 ) -> StageTiming:
     """Check object ownership before PUTs and verify each body as the uploader reads it."""
     started = time.perf_counter()

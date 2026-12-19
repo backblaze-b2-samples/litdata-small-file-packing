@@ -270,14 +270,17 @@ def decode_episode(payload: bytes, record_ordinal: int, *, include_file_path: bo
 def iter_shard(
     path: Path, *, include_file_path: bool = True, on_decode: Callable[[float], None] | None = None,
 ) -> Iterator[RldsEpisode]:
-    """Read episodes in file order with a zero-based record ordinal."""
+    """Read episodes in file order and optionally time framing, CRC checks and decoding."""
     with path.open("rb") as stream:
+        started = perf_counter() if on_decode is not None else 0.0
         for ordinal, payload in enumerate(iter_records(stream)):
-            started = perf_counter()
             episode = decode_episode(payload, ordinal, include_file_path=include_file_path)
             if on_decode is not None:
                 on_decode(perf_counter() - started)
             yield episode
+            if on_decode is not None:
+                # Resume the timer after the caller has handled the previous episode.
+                started = perf_counter()
 
 
 def summarize_shard(path: Path) -> tuple[int, int]:

@@ -299,9 +299,11 @@ upload transport. Set `RLDS_PROBE_REPORT` to enable the additional three-shard
 probe. It requires matching slash-terminated sample and allowed prefixes.
 `RLDS_PROBE_RATES` can name a JSON file with positive
 `download_mb_per_s`, `upload_mb_per_s`, `upload_objects_per_s` and
-`pack_mb_per_s` values. `RLDS_UPLOAD_CONCURRENCY` defaults to 16 and accepts
-4 through 64. `RLDS_PROBE_PHASE` defaults to `mac-rlds`. Both live imports
-clean up their own dataset prefixes. Live tests are excluded from
+`pack_mb_per_s` values. Raw RLDS uploads default to 32 concurrent requests.
+The probe accepts an `RLDS_UPLOAD_CONCURRENCY` override from 4 through 64.
+The probe's decode time measures TFRecord reads, framing, both CRC32C checks,
+and Example decoding within the download stage. `RLDS_PROBE_PHASE` defaults
+to `mac-rlds`. Both live imports clean up their own dataset prefixes. Live tests are excluded from
 `pnpm verify` and offline CI.
 
 The commands are deliberately composable: use the smaller commands while
