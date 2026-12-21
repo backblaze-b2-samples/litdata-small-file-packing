@@ -108,7 +108,6 @@ Known tech debt items. Agents update this when they discover or create tech debt
 - friction (unresolved after 3 rounds): Delete dataset dialog - "Deleting this dataset's objects from B2…" unchanged for about 30 s with no count or bar → a long wait with nothing advancing (.local/verify/B/r3-21-delete-in-flight.png)
 - friction (unresolved after 3 rounds): Files tree - v1 labelled "10 files" and optimized "94 files" under "Showing the 100 most recent" while Versions lists 19 chunks for v1 → per-folder counts read as totals (.local/verify/C/r3-23c-files-before-delete.png)
 - Run panel - after Next step, Start run lands flush with the bottom edge of a 900 px viewport → land the panel higher (.local/verify/A/r3-17b-next-step-train.png)
-- Empty states and dashboard copy - "generate small sensor files" / "generate raw sensor files" → the app imports BridgeData V2 RLDS shards; say so (.local/verify/A/r3-22-datasets-empty-settled.png)
 - Files page - "17,336 objects in this bucket" and "This bucket is empty" while only the app prefix is listed → scope the wording to the prefix (.local/verify/C/r3-27-files-after-delete.png)
 - Item inspector - tall blank card until "Read item" is clicked → auto-read position 0 or show an intentional empty state (.local/verify/A/r3-07-dataset-ready.png)
 - Danger zone - the code path sits on its own line so the next line starts with a comma → keep the sentence together (.local/verify/B/r3-07b-danger-zone-midimport.png)
