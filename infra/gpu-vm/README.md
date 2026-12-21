@@ -73,7 +73,7 @@ runs a full epoch on CUDA and reloads the selected checkpoint from B2.
 Open `.local/gpu-reports/summary.md` for the step results. The report directory
 contains the probe measurements and tier projections, measured preparation
 with verified shard identities and per-stage byte, object, step, and time
-counts, the read comparison, and held-out training metrics. All measurements
+counts, the read comparison, and training progress. All measurements
 come from the host run. Set `REPORT_DIR` to choose a different directory.
 
 The probe and any larger workload create datasets inside the GPU prefix. After

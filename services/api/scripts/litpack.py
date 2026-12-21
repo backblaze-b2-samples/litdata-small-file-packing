@@ -219,7 +219,7 @@ def build_parser() -> argparse.ArgumentParser:
     ins = sub.add_parser("inspect", parents=[versioned], help="read the item at one position through StreamingDataset")
     ins.add_argument("--position", "--index", dest="position", type=int, required=True,
                      help="LitData position in packing order (0 to items - 1); the output reports the stored item index too")
-    train = sub.add_parser("train", parents=[run], help="learn robot actions and compare with baselines on held-out episodes")
+    train = sub.add_parser("train", parents=[run], help="train on robot steps streamed from Backblaze B2")
     train.add_argument("--max-steps", type=int, choices=[50, 200, 1000])
     train.add_argument("--full-epoch", action="store_true", help="train for one complete pass over eligible fit steps")
     bench = sub.add_parser("benchmark", parents=[run], help="packed epoch vs one GET per raw JPEG and step JSON")

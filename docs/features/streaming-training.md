@@ -1,7 +1,7 @@
 # Feature: Streaming Training
 
-Train a behavior cloning model to predict the seven recorded robot actions
-from camera 0 and the seven robot state values at each BridgeData V2 step.
+Train from BridgeData V2 steps streamed from B2. The model predicts robot
+actions from the camera image, robot state, and language instruction.
 
 ## Start a run
 
@@ -27,8 +27,14 @@ cd services/api
    camera 0 with the existing JPEG bounds and resize to 64 by 64 RGB. The
    original JPEG bytes remain available for inspection.
 4. Fit a small CNN and MLP with mean squared error (MSE) on standardized
-   actions. Check validation loss after every fit epoch, including the last
-   partial epoch if the optimizer step budget runs out. A run stops after
+   actions. Concatenate image features, standardized state and a
+   mean-pooled 32-dimensional instruction embedding before the MLP. The
+   vocabulary uses the first 4,096 distinct words from eligible fit steps
+   in manifest order, with IDs assigned by sorted word. Tokenization takes
+   up to 64 lowercase alphanumeric words from the first 1,024 characters.
+   Unseen words use an unknown token. Instructions with no words use a
+   learnable `EMPTY` token, and their steps remain eligible. Check validation
+   loss after each fit epoch, including a final partial epoch. A run stops after
    three epochs without improvement, at 20 epochs, or at its step limit.
    Full-epoch mode uses one fit pass and one validation pass.
 5. Restore the weights with the lowest validation loss and evaluate once on
@@ -41,20 +47,13 @@ ten steps and every tenth step after that.
 
 ## Results
 
-The report shows held-out MSE in original action units, overall and for each
-of the seven dimensions. It also shows gripper accuracy using a threshold of
-0.5 on the final action component. Both baselines use the same held-out steps.
-The MSE baseline predicts the fit-set mean action. The accuracy baseline
-predicts the fit-set majority gripper class, choosing open on a tie.
-
-The report records the selected epoch, eligible steps and episode counts for
-each split, the excluded step count, the train and validation loss curves,
-the device, fit items/s and the first complete fit epoch's duration when
-available. Read benchmarks retain their separate DataLoader worker option.
+The loss curve shows training progress on steps streamed from B2. The training
+step is a demonstration of B2 streaming only.
 
 `checkpoint.pt` contains the selected weights, normalization statistics,
-split seed and selected epoch. `service/model.py::load_checkpoint` loads it on
-CPU with `weights_only=True` and refuses legacy checkpoint formats.
+the instruction vocabulary, split seed and selected epoch.
+`service/model.py::load_checkpoint` loads behavior-cloning checkpoints on CPU
+with `weights_only=True`, including earlier behavior-cloning checkpoints.
 
 ## Verification
 

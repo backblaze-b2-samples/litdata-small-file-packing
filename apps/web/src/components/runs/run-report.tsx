@@ -198,7 +198,11 @@ export function RunReportView({ report }: { report: RunReport }) {
           </CardHeader>
           <CardContent className="p-5 space-y-4">
             {isBehaviorCloning ? (
-              <p className="text-sm text-muted-foreground">Behavior cloning uses camera 0 and state to predict seven action values.</p>
+              <p className="text-sm text-muted-foreground">
+                {report.inputs?.includes("instruction")
+                  ? "Predicts robot actions from the camera image, robot state, and language instruction."
+                  : "Predicts robot actions from the camera image and robot state."}
+              </p>
             ) : (
               <p className="text-sm text-muted-foreground">Legacy training run</p>
             )}

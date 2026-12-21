@@ -198,7 +198,7 @@ See [docs/SECURITY.md](docs/SECURITY.md) for full security documentation.
 - **Create dataset**: `POST /datasets` (202) -> verify BridgeData RLDS shards -> stage and upload verified step objects -> write manifest -> write LitData chunks, index and ready version.
 - **New version**: `POST /datasets/{id}/versions` -> stage raw camera JPEGs and step JSON from B2, verify digests and pack the next version.
 - **Inspect item**: `GET .../items/{position}` -> `StreamingDataset[position]` -> two ranged GETs on the chunk (the item's offset pair, then its bytes; nothing cached) -> re-hash against the manifest -> response carries the position and the stored item's own index
-- **Train**: `POST /runs` -> split whole episodes -> stream verified steps from a validated LitData index -> standardize on fit steps -> fit on camera 0 and state -> select weights by validation loss -> compare held-out action metrics with fit-set baselines -> save the report and checkpoint.
+- **Train**: `POST /runs` -> split whole episodes -> stream verified steps from a validated LitData index -> standardize on fit steps -> fit on the camera image, robot state, and language instruction -> select weights by validation loss -> save the report and checkpoint.
 - **Benchmark**: `POST /runs` -> job: cold packed epoch over N items, then one `get_object` per raw file of those items -> `report.json`
 - **Bucket explorer**: unchanged from the kit (`GET /files`, presigned download/preview, delete by key)
 

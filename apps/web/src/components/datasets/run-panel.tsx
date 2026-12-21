@@ -91,7 +91,7 @@ export function RunPanel({ dataset, version, lastDevice, request }: {
                 </Tabs>
                 <FormDescription>
                   {field.value === "train"
-                    ? "Predicts robot actions from camera 0 and state, then compares with baselines on held-out episodes."
+                    ? "Streams steps from B2 to predict robot actions from the camera image, robot state, and language instruction."
                     : "One cold packed epoch against one GET per raw file, on the same items."}
                 </FormDescription>
               </FormItem>

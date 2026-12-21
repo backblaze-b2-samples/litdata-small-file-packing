@@ -19,6 +19,7 @@ it("renders held-out action and gripper comparisons, split sizes, and the select
   const report = {
     ...base,
     task: "behavior_cloning",
+    inputs: ["image_0", "state", "instruction"],
     held_out_mse: 0.0123, baseline_mse: 0.0456,
     held_out_gripper_accuracy: 0.95, baseline_gripper_accuracy: 0.55,
     held_out_mse_by_dimension: [0.01, 0.02, 0.03, 0.04, 0.05, 0.06, 0.07],
@@ -34,6 +35,7 @@ it("renders held-out action and gripper comparisons, split sizes, and the select
   } as unknown as RunReport;
   const markup = renderToStaticMarkup(createElement(RunReportView, { report }));
   expect(markup).toContain("Held-out action MSE");
+  expect(markup).toContain("camera image, robot state, and language instruction");
   for (const text of ["0.0123", "0.0456", "Mean action", "Majority gripper class", "95%", "55%",
     "action_0", "action_6", "0.17", "Selected checkpoint epoch", "Eligible steps", "112", "Validation",
     "Excluded steps without camera 0", "Validation loss"]) {
@@ -52,12 +54,13 @@ it("identifies a legacy training report and keeps its download available", () =>
 
 it("shows where the checkpoint is stored, relative to the sample root", () => {
   const report = {
-    ...base, task: "behavior_cloning",
+    ...base, task: "behavior_cloning", inputs: ["image_0", "state"],
     report_key: "litdata/private-root/reports/run-1/report.json",
     checkpoint_key: "litdata/private-root/reports/run-1/checkpoint.pt",
   } as unknown as RunReport;
   const markup = renderToStaticMarkup(createElement(RunReportView, { report }));
   expect(markup).toContain("Download checkpoint.pt");
   expect(markup).toContain("reports/run-1/checkpoint.pt");
+  expect(markup).toContain("camera image and robot state");
   expect(markup).not.toContain("private-root/reports/run-1/checkpoint.pt");
 });

@@ -62,11 +62,67 @@ def _ordered_steps(bridge, path):
     return streaming.open_dataset(bridge.dataset, 1, path)
 
 
+def test_instruction_vocab_uses_only_eligible_fit_steps():
+    entries = [
+        {"episode": "fit", "instruction": "  OPEN-the Drawer!", "cameras": [{"slot": 0}]},
+        {"episode": "fit", "instruction": "", "cameras": [{"slot": 0}]},
+        {"episode": "fit", "instruction": "excluded image", "cameras": [{"slot": 1}]},
+        {"episode": "held", "instruction": "held out", "cameras": [{"slot": 0}]},
+    ]
+    vocab = training._instruction_vocab(entries, {"fit"})
+    assert vocab == {"drawer": 2, "open": 3, "the": 4}
+    assert model.encode_instruction("Drawer, mystery!", vocab) == [2, 0]
+    assert model.encode_instruction(" _ ", vocab) == [1]
+
+
+def test_instruction_vocabulary_and_tokens_are_bounded():
+    entries = [
+        {"episode": "fit", "instruction": f"word{i}", "cameras": [{"slot": 0}]}
+        for i in range(4100)
+    ]
+    vocab = training._instruction_vocab(entries, {"fit"})
+    assert len(vocab) == 4096
+    assert model.encode_instruction("word4096", vocab) == [0]
+    assert len(model.encode_instruction("word1 " * 1000, vocab)) == 64
+    assert model.encode_instruction("long" * 1000, vocab) == [0]
+
+
+def test_instruction_pooling_averages_words_and_ignores_padding():
+    net = model.BehaviorCloningNet(4)
+    with torch.no_grad():
+        net.instruction_embedding.weight[1:].copy_(torch.tensor([[8.0], [2.0], [4.0]]).expand(-1, 32))
+    features = []
+    with torch.no_grad():
+        handle = net.head.register_forward_pre_hook(lambda _, args: features.append(args[0][:, -32:]))
+        try:
+            net(torch.zeros(3, 3, 64, 64), torch.zeros(3, 7), torch.tensor([[2, 3], [2, -1], [1, -1]]))
+        finally:
+            handle.remove()
+    assert torch.equal(features[0], torch.tensor([[3.0], [2.0], [8.0]]).expand(-1, 32))
+
+
+def test_checkpoint_rejects_invalid_instruction_ids(tmp_path):
+    path = tmp_path / "invalid.pt"
+    model.save_checkpoint(model.BehaviorCloningNet(), str(path), {
+        "task": "behavior_cloning", "instruction_vocabulary": {"open": 10000},
+    })
+    with pytest.raises(ValueError, match="instruction vocabulary"):
+        model.load_checkpoint(str(path))
+
+
+def test_training_rejects_manifest_instruction_mismatch():
+    entry = {"index": 0, "episode": "fit", "step": 0, "checksum": "digest", "instruction": "open"}
+    step = {**entry, "sha256": "digest", "checksum_ok": True, "instruction": "close"}
+    with pytest.raises(ValueError, match="does not match the BridgeData manifest"):
+        list(training._validated_steps([step], [entry]))
+
+
 @pytest.mark.parametrize("packed_bridge", ["training"], indirect=True)
 def test_training_learns_actions_and_reports_independent_held_out_metrics(packed_bridge, tmp_path, cpu_training):
     bridge = packed_bridge
     result = _train(bridge, tmp_path / "run")
     assert result.get("task") == "behavior_cloning"
+    assert result["inputs"] == ["image_0", "state", "instruction"]
     assert result["excluded_no_primary_view"] == 10
     assert result["split_counts"] == {
         "fit": {"episodes": 7, "eligible_steps": 112},
@@ -82,13 +138,17 @@ def test_training_learns_actions_and_reports_independent_held_out_metrics(packed
     restored.eval()
     assert config["split_seed"] == 7
     assert config["selected_epoch"] == result["selected_epoch"]
+    vocabulary = config["instruction_vocabulary"]
+    assert vocabulary == {word: index for index, word in enumerate(
+        ["caf\u00e9", "cloth", "cup", "fold", "pick", "the", "up"], start=2,
+    )}
     normal = {key: torch.tensor(values) for key, values in config["normalization"].items()}
     assert normal["action_mean"].tolist() == pytest.approx([1.5, -1.5, 0, 1.5, 0, 2, 0.5])
     assert normal["action_std"][5] > 0
     assert torch.isfinite((torch.tensor(2.0) - normal["action_mean"][5]) / normal["action_std"][5])
 
     _, _, held_out = training.split_episodes(bridge.manifest, seed=7)
-    original, states, expected = [], [], []
+    original, states, expected, instructions = [], [], [], []
     for step in _ordered_steps(bridge, tmp_path / "independent"):
         if step["episode"] in held_out and 0 in step["camera_slots"]:
             with Image.open(BytesIO(step["image_0"])) as image:
@@ -96,10 +156,13 @@ def test_training_learns_actions_and_reports_independent_held_out_metrics(packed
                 original.append(np.asarray(resized).transpose(2, 0, 1))
             states.append(step["state"])
             expected.append(step["action"])
+            instructions.append(torch.tensor(model.encode_instruction(step["instruction"], vocabulary)))
+    assert sum(ids.tolist() == [model.EMPTY_TOKEN_ID] for ids in instructions) == 2
     with torch.inference_mode():
         images = torch.tensor(np.stack(original), dtype=torch.float32) / 255
         state = (torch.tensor(states) - normal["state_mean"]) / normal["state_std"]
-        prediction = restored(images, state) * normal["action_std"] + normal["action_mean"]
+        ids = torch.nn.utils.rnn.pad_sequence(instructions, batch_first=True, padding_value=model.PADDING_TOKEN_ID)
+        prediction = restored(images, state, ids) * normal["action_std"] + normal["action_mean"]
     target = torch.tensor(expected)
     mse = (prediction - target).square().mean(dim=0)
     accuracy = ((prediction[:, 6] >= 0.5) == (target[:, 6] >= 0.5)).float().mean().item()

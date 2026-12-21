@@ -10,7 +10,7 @@ from app.types.datasets import JobStatus
 
 RunKind = Literal["train", "benchmark"]
 BEHAVIOR_CLONING = "behavior_cloning"
-TRAINING_INPUTS = ("image_0", "state")
+TRAINING_INPUTS = ("image_0", "state", "instruction")
 TRAINING_TARGET = "action"
 
 

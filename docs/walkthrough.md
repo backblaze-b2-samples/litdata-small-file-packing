@@ -1,5 +1,10 @@
 # BridgeData V2 walkthrough
 
+The default three shards yield 6,039 steps and 17,224 raw objects. A full read
+at the default chunk size takes an estimated 49 cold packed GETs. A warm pass
+can reuse all 19 chunks from disk. See the [storage evidence](evidence.md#read-comparison)
+for the request counts and throughput calculation.
+
 ## 1. Fetch and inspect a shard
 
 Clone the sample and install dependencies using the
@@ -54,12 +59,15 @@ location in the packed dataset. The stored index identifies the manifest entry.
 ## 4. Compare packed and per-file reads
 
 On the dataset page, under "Next step:" in "Overview", select the benchmark
-button for v1 and choose "Start run" using the defaults.
+button for v1, choose "All" for the item count to use the full dataset, and
+select "Start run".
 
 **Expected:**
 
 - The report compares a cold packed read with one GET per original camera JPEG
   and one GET per step JSON for the same manifest steps. It shows elapsed time, bytes, and request counts for each side.
+- To calculate MB/s for either side, divide the transferred bytes by elapsed
+  seconds and by 1,000,000.
 
 **In the app:** Check that the digests for "Packed (LitData chunks)" and
 "One GET per file" match and both checksum mismatch counts are zero.
@@ -67,28 +75,16 @@ button for v1 and choose "Start run" using the defaults.
 ## 5. Train to predict robot actions
 
 Return to the dataset, select the train button for v1 under "Next step:", and
-choose "Start run" with the defaults. The model takes the main camera image (camera 0) resized to 64 x 64
-pixels and the seven state values for that step. It learns to predict the
-seven action values recorded for the same step. The app assigns whole
-episodes to fit, validation, and held-out groups. Fit episodes train the
-model, validation episodes choose the checkpoint with the lowest validation
-loss, and held-out episodes evaluate that selected checkpoint.
+choose "Start run" with the defaults. The model takes the camera image,
+robot state, and language instruction for each step streamed from B2.
 
 **Expected:**
 
-- **Held-out action MSE** averages squared differences between predicted and
-  recorded action values. Compare it with the error from always predicting
-  the mean action from the fit episodes. Lower values indicate smaller
-  squared errors.
-- **Per-dimension errors** report MSE for each of the seven action values.
-  Use them to see which components contribute most to the overall error.
-- **Held-out gripper accuracy** is the fraction of open or closed predictions
-  that match the recorded gripper action. Compare it with the accuracy from
-  always predicting the most common gripper class in the fit episodes.
+- Training runs on data streamed from B2 and the training loss trends down.
+  The training step serves only as a demonstration of streaming from B2.
 
-**In the app:** Review the fit and validation loss curves, the selected
-checkpoint epoch, and the held-out metrics alongside their baselines.
-Download the selected checkpoint from the completed report.
+**In the app:** Watch the training loss chart and download the checkpoint
+from the completed report.
 
 ## 6. Check the stored files
 

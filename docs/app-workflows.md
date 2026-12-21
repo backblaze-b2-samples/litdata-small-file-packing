@@ -36,7 +36,7 @@ User journeys inside the application.
 - A read-only "Device" field shows what the API host detected (CUDA, MPS or CPU)
 - Values saved on the Settings page pre-select these controls; unsaved ones start on their guidance value, so "Start run" works untouched
 - "Start run" queues the run and opens `/runs/<run-id>`, which polls "step N/M, loss X" and draws the loss chart, steps, throughput, device and versions while the run trains
-- The report shows device, items/s, train and validation loss, split counts, held-out action MSE and gripper accuracy with baselines, and the selected checkpoint epoch and download
+- The report shows the loss curve for training on streamed B2 data and offers the selected checkpoint for download
 - See: [Streaming Training](features/streaming-training.md)
 
 ## Compare Packed and Per-File Reads

@@ -18,6 +18,7 @@ import torch
 from PIL import Image
 from torch import nn
 
+from app.service import model as cloning
 from app.service.model import BehaviorCloningNet, pick_device, save_checkpoint
 from app.service.streaming import clear_cache, decode_frame, open_dataset
 from app.types.runs import BEHAVIOR_CLONING, TRAINING_INPUTS, TRAINING_TARGET, ExactlyOnce
@@ -44,7 +45,7 @@ def split_episodes(manifest: Sequence[dict], *, seed: int) -> tuple[set[str], se
 def _validated_steps(dataset: Iterable[dict], manifest: Sequence[dict]) -> Iterator[dict]:
     for index, (step, expected) in enumerate(zip(dataset, manifest, strict=True)):
         if step["index"] != index or not step["checksum_ok"] or step["sha256"] != expected["checksum"] or any(
-            step[key] != expected[key] for key in ("index", "episode", "step")
+            step[key] != expected[key] for key in ("index", "episode", "step", "instruction")
         ):
             raise ValueError("Ordered LitData step does not match the BridgeData manifest")
         yield step
@@ -86,17 +87,35 @@ def _fit_statistics(steps, groups, on_checked: Callable[[int], None] | None = No
     return normalization, sizes, excluded, open_grippers * 2 >= counts["fit"]
 
 
-def _batches(steps, episodes, batch_size, device):
+def _instruction_vocab(manifest: Sequence[dict], fit_episodes: set[str]) -> dict[str, int]:
+    eligible = (
+        step for step in manifest
+        if step["episode"] in fit_episodes and any(camera["slot"] == 0 for camera in step["cameras"])
+    )
+    words: set[str] = set()
+    for word in (word for step in eligible for word in cloning.instruction_words(step["instruction"])):
+        words.add(word)
+        if len(words) == cloning.MAX_VOCAB_WORDS:
+            break
+    return {word: index for index, word in enumerate(sorted(words), cloning.FIRST_WORD_ID)}
+
+
+def _batches(steps, episodes, batch_size, device, vocabulary):
     eligible = (step for step in steps if step["episode"] in episodes and 0 in step["camera_slots"])
     for batch in batched(eligible, batch_size):
         pixels = np.stack([
             np.asarray(decode_frame(step["image_0"]).resize(IMAGE_SIZE, Image.Resampling.BILINEAR))
             for step in batch
         ])
+        instruction_ids = nn.utils.rnn.pad_sequence(
+            [torch.tensor(cloning.encode_instruction(step["instruction"], vocabulary), dtype=torch.long) for step in batch],
+            batch_first=True, padding_value=cloning.PADDING_TOKEN_ID,
+        ).to(device)
         yield (
             torch.from_numpy(pixels).to(device=device, dtype=torch.float32).permute(0, 3, 1, 2).div_(255),
             torch.tensor([step["state"] for step in batch], dtype=torch.float32, device=device),
             torch.tensor([step["action"] for step in batch], dtype=torch.float32, device=device),
+            instruction_ids,
         )
 
 
@@ -104,8 +123,8 @@ def _batches(steps, episodes, batch_size, device):
 def _validation_loss(model, batches, normal):
     model.eval()
     total = count = 0
-    for images, state, action in batches:
-        prediction = model(images, (state - normal["state_mean"]) / normal["state_std"])
+    for images, state, action, instruction_ids in batches:
+        prediction = model(images, (state - normal["state_mean"]) / normal["state_std"], instruction_ids)
         target = (action - normal["action_mean"]) / normal["action_std"]
         total += nn.functional.mse_loss(prediction, target, reduction="sum").item()
         count += target.numel()
@@ -118,8 +137,8 @@ def _evaluate(model, batches, normal, action_mean, majority_open):
     errors = torch.zeros((2, 7), dtype=torch.float64)
     baseline = torch.tensor(action_mean, dtype=torch.float64)
     count = correct = baseline_correct = 0
-    for images, state, action in batches:
-        standardized = model(images, (state - normal["state_mean"]) / normal["state_std"])
+    for images, state, action, instruction_ids in batches:
+        standardized = model(images, (state - normal["state_mean"]) / normal["state_std"], instruction_ids)
         prediction = (standardized * normal["action_std"] + normal["action_mean"]).cpu().double()
         target = action.cpu().double()
         errors[0] += (prediction - target).square().sum(dim=0)
@@ -187,10 +206,12 @@ def train(
     )
     normal = {key: torch.tensor(values, dtype=torch.float32, device=device) for key, values in normalization.items()}
 
-    def batches(split):
-        return _batches(_validated_steps(dataset, manifest), groups[split], batch_size, device)
+    vocabulary = _instruction_vocab(manifest, groups["fit"])
 
-    model = BehaviorCloningNet().to(device)
+    def batches(split):
+        return _batches(_validated_steps(dataset, manifest), groups[split], batch_size, device, vocabulary)
+
+    model = BehaviorCloningNet(len(vocabulary) + cloning.FIRST_WORD_ID).to(device)
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
     loss_fn = nn.MSELoss()
     losses: list[tuple[int, float]] = []
@@ -211,9 +232,9 @@ def train(
         fit_batches = batches("fit")
         if remaining < steps_per_epoch:
             fit_batches = islice(fit_batches, remaining)
-        for images, state, action in fit_batches:
+        for images, state, action, instruction_ids in fit_batches:
             optimizer.zero_grad()
-            prediction = model(images, (state - normal["state_mean"]) / normal["state_std"])
+            prediction = model(images, (state - normal["state_mean"]) / normal["state_std"], instruction_ids)
             target = (action - normal["action_mean"]) / normal["action_std"]
             loss = loss_fn(prediction, target)
             value = loss.item()
@@ -260,6 +281,7 @@ def train(
         "task": BEHAVIOR_CLONING, "dataset_id": dataset_id, "version": version_no,
         "steps": len(losses), "batch_size": batch_size, "image_size": list(IMAGE_SIZE),
         "split_seed": seed, "selected_epoch": best_epoch, "normalization": normalization,
+        "instruction_vocabulary": vocabulary,
     }
     save_checkpoint(model.to("cpu"), str(checkpoint), config)
     return {

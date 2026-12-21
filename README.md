@@ -8,13 +8,18 @@ The sample reads and writes through the [Backblaze B2](https://www.backblaze.com
 
 ## Results
 
-Import per-step raw logs reconstructed from the official BridgeData V2 RLDS release.
-Each step yields one JPEG per real camera view and one JSON object for its
-instruction, state, action, and provenance. The importer omits black
-placeholder views and preserves the original JPEG bytes. Open a packed step
-to see its views and checksum, compare packed reads with one GET per raw
-object, and train a model whose held-out action error and gripper accuracy
-are reported alongside baselines.
+The three default BridgeData V2 RLDS shards yield 6,039 steps. A full read
+requires 17,224 raw GETs, compared with an estimated 49 cold packed GETs
+at the default 16 MB chunk size. A warm pass can reuse all 19 chunks from
+disk. The [storage evidence](docs/evidence.md#read-comparison) explains the
+request counts and how to calculate throughput in MB/s from your run.
+
+The importer packs per-step raw logs reconstructed from the official
+BridgeData V2 RLDS release. It keeps the original camera JPEGs and stores
+each step's metadata as JSON. Training uses the camera image, robot state,
+and language instruction from steps streamed from B2. The run shows a
+falling training loss curve. The training step serves only as a demonstration
+of streaming from B2.
 
 <!-- gen:begin readme-screenshots -->
 
@@ -57,7 +62,7 @@ pnpm dev
 
 Open `http://localhost:3000`. In "Datasets", choose "New dataset", enter
 `bridge-rlds`, keep the default 16 MB chunk size, and choose "Create and pack".
-Follow the [walkthrough](docs/walkthrough.md) to inspect a step, train, and compare reads.
+Follow the [walkthrough](docs/walkthrough.md) to inspect a step, compare reads, and train.
 
 When the first version is ready, the chunk list shows the packed files and
 "Item inspector" displays the retained camera views and step metadata with their

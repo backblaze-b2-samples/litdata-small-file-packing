@@ -143,6 +143,8 @@ def install_rlds_catalog(monkeypatch, directory, *, shard_count=3, training=Fals
                 features["steps/observation/image_0"] = 1, [rlds_jpeg(32 + 64 * b) for b in brightness] + [rlds_jpeg(0)]
                 features["steps/observation/image_1"] = 1, [rlds_jpeg(96)] * steps
                 features["steps/observation/image_2"] = 1, [rlds_jpeg(0)] * steps
+                instructions = features["steps/language_instruction"][1]
+                instructions[0] = b""
                 features["steps/observation/state"] = 2, [
                     v for x in [*state, 100.0] for v in (x, 1, 2, 3, 4, 5, 6)
                 ]
