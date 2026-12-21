@@ -73,3 +73,7 @@ examples/bridgedata-v2/
 
 # Vercel CLI local link state (project IDs, pulled env). Never commit it.
 .vercel
+
+# Tool caches written when TMPDIR points at the checkout
+node-compile-cache/
+xcrun_db
