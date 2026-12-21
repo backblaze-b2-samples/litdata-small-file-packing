@@ -125,8 +125,11 @@ def test_rlds_step_roundtrip_preserves_float32_bits_and_canonical_json(staged_rl
     fixture = staged_rlds
     entry = fixture.manifest[0]
     assert "checksum" in entry, "RLDS staging must record an aggregate step checksum"
-    packing.optimize_version("rlds-sample", 1, fixture.manifest, staging=fixture.staging,
-                             chunk_bytes="4MB", num_workers=1)
+    uploaded: list[tuple[int, int]] = []
+    info = packing.optimize_version("rlds-sample", 1, fixture.manifest, staging=fixture.staging,
+                                    chunk_bytes="4MB", num_workers=1, on_upload=lambda n, total: uploaded.append((n, total)))
+    # Each chunk upload is reported, so the last stage of a pack visibly advances.
+    assert uploaded == [(n, info["chunk_count"]) for n in range(1, info["chunk_count"] + 1)]
     index = bucket.get_json(records.index_key("rlds-sample", 1))
     formats = index["config"]["types"]
     assert set(formats.values()) == {"bytes", "int", "str", "float"}

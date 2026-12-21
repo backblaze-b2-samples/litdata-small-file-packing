@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { useForm, useWatch } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -18,6 +18,7 @@ import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ChoiceField } from "@/components/datasets/choice-field";
 import { BATCH_SIZES, BENCHMARK_ITEMS, CONCURRENCY, GUIDANCE, MAX_STEPS, NUM_WORKERS, labelOf } from "@/lib/form-options";
 import { defaultRunForm, runCreateSchema, toRunCreate, type RunCreateValues } from "@/lib/dataset-schema";
+import { keepInViewWhileLayoutSettles } from "@/lib/keep-in-view";
 import { loadRunDefaults } from "@/lib/run-defaults";
 import { useCreateRun, useRunDevice } from "@/lib/queries";
 
@@ -32,6 +33,8 @@ export function RunPanel({ dataset, version, lastDevice, request }: {
   const kind = useWatch({ control: form.control, name: "kind" });
   const fullEpoch = useWatch({ control: form.control, name: "full_epoch" });
   const device = useRunDevice();
+  const panelRef = useRef<HTMLDivElement>(null);
+  const startRef = useRef<HTMLButtonElement>(null);
 
   // Start on the guidance values (SSR-safe), then apply what the user saved on
   // Settings once localStorage is readable in the browser.
@@ -39,9 +42,23 @@ export function RunPanel({ dataset, version, lastDevice, request }: {
     form.reset(defaultRunForm(loadRunDefaults()));
   }, [form]);
 
-  // The Overview's "Train on vN" / "Benchmark vN" buttons pick the tab here.
+  // The Overview's "Train on vN" / "Benchmark vN" buttons pick the tab here and
+  // bring the panel into view. This runs after the render that applied the
+  // request, and jumps instead of animating: a smooth scroll started from the
+  // click handler could stop short, leaving the chunk list on screen and the
+  // Start run button below the fold. Focusing the button keeps it in view.
+  // Sections above (chunk table, item inspector) can still be loading, so the
+  // landing is repeated while the layout settles, until the user scrolls.
   useEffect(() => {
-    if (request) form.setValue("kind", request.kind);
+    if (!request) return;
+    form.setValue("kind", request.kind);
+    const land = () => {
+      panelRef.current?.scrollIntoView({ behavior: "auto", block: "start" });
+      startRef.current?.scrollIntoView({ behavior: "auto", block: "nearest" });
+    };
+    land();
+    startRef.current?.focus({ preventScroll: true });
+    return keepInViewWhileLayoutSettles(land);
   }, [form, request]);
 
   const onSubmit = (v: RunCreateValues) => {
@@ -56,7 +73,7 @@ export function RunPanel({ dataset, version, lastDevice, request }: {
   };
 
   return (
-    <Card id="run-panel" tabIndex={-1} className="scroll-mt-6 focus-visible:outline-none">
+    <Card id="run-panel" ref={panelRef} className="scroll-mt-6">
       <CardHeader className="border-b border-border py-4 px-5">
         <CardTitle className="card-title">Run{version ? ` on v${version}` : ""}</CardTitle>
       </CardHeader>
@@ -126,7 +143,7 @@ export function RunPanel({ dataset, version, lastDevice, request }: {
                 </p>
               </div>
             )}
-            <Button type="submit" disabled={!version || create.isPending}>
+            <Button ref={startRef} type="submit" disabled={!version || create.isPending}>
               <Play aria-hidden className="h-3.5 w-3.5" />
               {create.isPending ? "Queuing..." : "Start run"}
             </Button>

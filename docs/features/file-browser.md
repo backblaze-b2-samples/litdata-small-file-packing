@@ -70,12 +70,13 @@ List, preview, download, and delete any object in the B2 bucket, including this 
 - File key contains `/`, spaces, `#`, `?`, `%`, reserved route names, or suffixes like `/download` and `/preview` → web client sends the key as a query parameter before calling get/download/preview/delete routes
 - B2 unreachable → persistent error state with retry
 - Empty bucket → prompt with a "Create a dataset" action
+- Empty newest-N list while the folder chips list subfolders (a cached listing from before an import started) → "No recent objects listed yet", pointing at the folders above; never "This bucket is empty"
 - Delete failure → API returns 500, toast error
 - Download presign slow or failed → the loading toast resolves into a success or an error toast; a browser that refuses the anchor click is reported, never silently swallowed
 - Cold bucket listing (nothing cached) → the one request that pays for the scan blocks; every later one is served from cache, including a stale snapshot while it refreshes in the background
 
 ## UX States
-- Empty: centered message with a "Create a dataset" action
+- Empty: centered message with a "Create a dataset" action, only when the folder listing has answered and lists no subfolder either; while it is still loading, the file list keeps its loading state
 - Loading: an on-screen "Loading files…" notice above the skeleton rows, escalating to "Still loading files…" plus an explanation at 4s and a "can take 20 seconds or more the first time, then it's cached" note at 12s. The words must never be `sr-only`: measured cold loads ran 2.8s-21s, and pulsing bars alone gave a sighted user no way to tell a slow listing from a hung one
 - Error: inline error state with Retry
 - Loaded: tree view with expand/collapse folders and focus/hover action menus

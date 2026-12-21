@@ -51,10 +51,8 @@ export default function DatasetPage() {
 
   const startRun = (kind: RunKindRequest["kind"]) => {
     if (nextVersion !== null) setPicked(nextVersion);
+    // The Run panel scrolls itself into view and focuses Start run once it has applied the request.
     setRunRequest({ kind, at: Date.now() });
-    const panel = document.getElementById("run-panel");
-    panel?.scrollIntoView({ behavior: "smooth", block: "start" });
-    panel?.focus({ preventScroll: true });
   };
 
   return (

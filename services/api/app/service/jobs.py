@@ -139,8 +139,10 @@ def bridge_dataset_job(
             download = bridge_import.StageTiming(
                 time.perf_counter() - started, sum(shard.size_bytes for shard in shards), len(shards),
             )
+            uploading = _Throttle(prefix, "uploading BridgeData RLDS objects to B2")
             upload = bridge_import.upload_rlds_steps(
-                manifest, did, staging, _Throttle(prefix, "uploading BridgeData RLDS objects to B2"),
+                manifest, did, staging,
+                lambda n, total: uploading(0.45 + 0.15 * n / total, f"{uploading.step}: {_of(n, total, 'objects')}"),
                 concurrency=upload_concurrency,
             )
             records.set_status(prefix, "running", f"writing the step manifest to B2 ({selected_count} steps)", 0.6)
@@ -219,13 +221,20 @@ def pack_version(did: str, version_no: int, manifest: list[dict], chunk_bytes: s
 
     def on_progress(done: int) -> None:
         fraction = 0.6 + 0.35 * done / max(total, 1)
-        # Once every item is packed, the writer still uploads its last chunk and index.
-        text = f"all {total:,} items packed, writing the last chunk and index" if done >= total else _of(done, total, "items")
+        # Once every item is packed, the writer still closes its final chunk before any upload starts.
+        text = f"all {total:,} items packed, closing the final chunk" if done >= total else _of(done, total, "items")
         records.set_status(prefix, "running", f"{step}: {text}", fraction, persist=False)
+
+    def on_upload(done: int, chunks: int) -> None:
+        # Chunks reach B2 only after packing, one by one, then the index.
+        records.set_status(
+            prefix, "running", f"{step}: uploading chunk {done:,} of {chunks:,} to B2", 0.95 + 0.05 * done / (chunks + 1),
+            persist=False,
+        )
 
     info = optimize_version(
         did, version_no, manifest, staging=staging,
-        chunk_bytes=chunk_bytes, num_workers=workers, on_progress=on_progress,
+        chunk_bytes=chunk_bytes, num_workers=workers, on_progress=on_progress, on_upload=on_upload,
     )
     _set_version(did, info)
     b2_bulk.invalidate_listing()

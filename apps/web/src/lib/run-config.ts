@@ -43,3 +43,12 @@ export function runConfigRows({ kind, version, config }: ReportConfig): ConfigRo
   }
   return rows;
 }
+
+/**
+ * A run's object key from `reports/<run-id>/` on, so the page shows where a file
+ * sits without the deployment's private root prefix in front of it.
+ */
+export function runRelativeKey(key: string, runId: string): string {
+  const at = key.lastIndexOf(`reports/${runId}/`);
+  return at >= 0 ? key.slice(at) : key;
+}

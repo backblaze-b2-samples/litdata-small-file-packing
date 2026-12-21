@@ -101,18 +101,29 @@ def _sample_positions(count: int, sample_size: int | None, rng: Random) -> set[i
     return {0, count - 1, *rng.sample(range(1, count - 1), sample_size - 2)}
 
 
-def _verify_sample(packed: dict, entry: dict, source: rlds.RldsStep, images: dict[int, bytes]) -> None:
-    keys = [obj["key"] for _, obj in bridge_steps.step_objects(entry)]
-    raw = b2_bulk.get_many(keys, concurrency=4)
-    checksum, _ = bridge_steps.verify_bodies(entry, raw, strict=True)
-    metadata = bridge_steps.source_metadata(entry["shard"], entry["record"], source, images)
-    canonical = bridge_steps.canonical_step_json(metadata)
-    if (
-        raw[0] != canonical or packed["step_json"] != canonical or raw[1:] != list(images.values())
-        or any(packed[f"image_{slot}"] != images.get(slot, b"") for slot in CAMERA_SLOTS)
-        or packed["index"] != entry["index"] or not packed["checksum_ok"] or packed["sha256"] != checksum
-    ):
-        raise RuntimeError(f"BridgeData source, raw and packed data disagree at step {entry['index']}")
+VERIFY_BATCH_STEPS = 64
+
+
+def _verify_samples(pending: list[tuple[dict, dict, rlds.RldsStep, dict[int, bytes]]]) -> None:
+    """Fetch the raw objects of the pending steps in one concurrent pass, then compare each step.
+
+    One pass per batch keeps B2 latency out of the per-step cost: a pool per step
+    paid a full round trip for every step checked.
+    """
+    keys = [obj["key"] for _, entry, _, _ in pending for _, obj in bridge_steps.step_objects(entry)]
+    bodies = iter(b2_bulk.get_many(keys, concurrency=RLDS_UPLOAD_CONCURRENCY))
+    for packed, entry, source, images in pending:
+        raw = [next(bodies) for _ in bridge_steps.step_objects(entry)]
+        checksum, _ = bridge_steps.verify_bodies(entry, raw, strict=True)
+        metadata = bridge_steps.source_metadata(entry["shard"], entry["record"], source, images)
+        canonical = bridge_steps.canonical_step_json(metadata)
+        if (
+            raw[0] != canonical or packed["step_json"] != canonical or raw[1:] != list(images.values())
+            or any(packed[f"image_{slot}"] != images.get(slot, b"") for slot in CAMERA_SLOTS)
+            or packed["index"] != entry["index"] or not packed["checksum_ok"] or packed["sha256"] != checksum
+        ):
+            raise RuntimeError(f"BridgeData source, raw and packed data disagree at step {entry['index']}")
+    pending.clear()
 
 
 def verify_dataset(
@@ -132,9 +143,13 @@ def verify_dataset(
     json_objects = jpeg_objects = episodes = sampled_steps = 0
     position = 0
     rng = Random(0)
+    pending: list[tuple[dict, dict, rlds.RldsStep, dict[int, bytes]]] = []
     with streaming.temporary_dataset("probe", dataset_id, 1) as packed:
         if len(packed) != len(manifest):
             raise RuntimeError("BridgeData packed item count differs from the manifest")
+        # Checking every step reads the chunks whole, in order; indexing one item
+        # costs two ranged GETs, which only suits a small sample.
+        packed_items = iter(packed) if sample_size is None else None
         for pin, path in preparation.shards:
             selected = _sample_positions(pin.steps, sample_size, rng)
             start = position
@@ -161,12 +176,17 @@ def verify_dataset(
                         else:
                             jpeg_objects += 1
                     if position - start in selected:
-                        _verify_sample(packed[position], entry, source, images)
+                        item = next(packed_items) if packed_items is not None else packed[position]
+                        pending.append((item, entry, source, images))
                         sampled_steps += 1
+                        if len(pending) >= VERIFY_BATCH_STEPS:
+                            _verify_samples(pending)
                     position += 1
             if (shard_episodes, position - start) != (pin.episodes, pin.steps):
                 raise RuntimeError("BridgeData readback counts differ from the pinned shard")
             episodes += shard_episodes
+        if pending:
+            _verify_samples(pending)
         if raw_sizes or placeholders or position != len(manifest):
             raise RuntimeError("BridgeData raw inventory contains unexpected objects, placeholders or steps")
         return {

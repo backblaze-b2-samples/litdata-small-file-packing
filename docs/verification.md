@@ -295,7 +295,9 @@ dotenv readers. CI uses this setting and deterministic BridgeData fixtures.
 To validate against an approved real bucket, run
 `RUN_LIVE_B2_TESTS=1 pnpm test:live:b2`. Live tests check B2 connectivity,
 BridgeData RLDS step and JPEG integrity against the official shard, and LitData's real B2
-upload transport. Set `RLDS_PROBE_REPORT` to enable the additional three-shard
+upload transport. The BridgeData test compares every step: it reads the packed
+chunks whole, in order, and fetches the raw objects in batches of 64 steps at
+32 concurrent GETs, so B2 latency is paid per batch, not per step. Set `RLDS_PROBE_REPORT` to enable the additional three-shard
 probe. It requires matching slash-terminated sample and allowed prefixes.
 `RLDS_PROBE_RATES` can name a JSON file with positive
 `download_mb_per_s`, `upload_mb_per_s`, `upload_objects_per_s` and

@@ -57,8 +57,12 @@ def pack_item(entry: dict, staging: Path) -> dict:
 def optimize_version(
     dataset_id: str, version_no: int, manifest: list[dict], *, staging: Path, chunk_bytes: str,
     num_workers: int, on_progress: Callable[[int], None] | None = None,
+    on_upload: Callable[[int, int], None] | None = None,
 ) -> dict:
-    """Serialize locally, then publish chunks before the index through the B2 boundary."""
+    """Serialize locally, then publish chunks before the index through the B2 boundary.
+
+    `on_progress(items)` counts packed items; `on_upload(done, total)` counts chunks uploaded to B2.
+    """
     started = time.perf_counter()
     prefix = version_prefix(dataset_id, version_no)
     raw_prefix = records.bridge_raw_prefix(dataset_id)
@@ -92,11 +96,13 @@ def optimize_version(
         if index["config"]["data_format"] != list(BRIDGE_ITEM_SCHEMA.values()) or total != len(manifest):
             raise RuntimeError("LitData produced an incomplete or unexpected BridgeData index")
         byte_count = 0
-        for chunk in chunks:
+        for done, chunk in enumerate(chunks, start=1):
             filename = chunk["filename"]
             body = (output / filename).read_bytes()
             b2_bulk.put_bytes(prefix + filename, body, "application/octet-stream")
             byte_count += len(body)
+            if on_upload:
+                on_upload(done, len(chunks))
         b2_bulk.put_bytes(records.index_key(dataset_id, version_no), index_body, "application/json")
     return _write_version_record(
         dataset_id, version_no, chunk_bytes, time.perf_counter() - started, len(chunks), total, byte_count + len(index_body),

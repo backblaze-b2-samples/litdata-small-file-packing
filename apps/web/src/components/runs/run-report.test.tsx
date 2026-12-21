@@ -49,3 +49,15 @@ it("identifies a legacy training report and keeps its download available", () =>
   expect(markup).not.toContain("Held-out action MSE");
   expect(markup).not.toContain("Training throughput");
 });
+
+it("shows where the checkpoint is stored, relative to the sample root", () => {
+  const report = {
+    ...base, task: "behavior_cloning",
+    report_key: "litdata/private-root/reports/run-1/report.json",
+    checkpoint_key: "litdata/private-root/reports/run-1/checkpoint.pt",
+  } as unknown as RunReport;
+  const markup = renderToStaticMarkup(createElement(RunReportView, { report }));
+  expect(markup).toContain("Download checkpoint.pt");
+  expect(markup).toContain("reports/run-1/checkpoint.pt");
+  expect(markup).not.toContain("private-root/reports/run-1/checkpoint.pt");
+});

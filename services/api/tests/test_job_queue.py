@@ -127,13 +127,17 @@ def test_pack_step_says_so_when_every_item_is_packed(bucket, monkeypatch, tmp_pa
     monkeypatch.setattr(records, "set_status", lambda p, s, step, *a, **k: (steps.append(step), real(p, s, step, *a, **k))[1])
     monkeypatch.setattr(jobs, "_set_version", lambda *_a: None)
 
-    def fake_optimize(*_a, on_progress=None, **_k):
+    def fake_optimize(*_a, on_progress=None, on_upload=None, **_k):
         on_progress(2000)
+        on_upload(1, 2)
         return {"version": 1, "chunk_count": 2, "status": "succeeded"}
 
     monkeypatch.setattr(jobs, "optimize_version", fake_optimize)
     jobs.pack_version("fleet", 1, [{}] * 2000, "16MB", 1, staging=tmp_path)
     assert any(s.startswith("packing v1 with LitData: all 2,000 items packed") for s in steps), steps
+    # The chunks are uploaded after packing: the text counts them instead of claiming the last one.
+    assert "packing v1 with LitData: uploading chunk 1 of 2 to B2" in steps
+    assert not any("last chunk" in s for s in steps), steps
 
 
 def test_put_many_counts_finished_uploads_even_while_an_earlier_one_is_slow(monkeypatch):

@@ -53,8 +53,8 @@ location in the packed dataset. The stored index identifies the manifest entry.
 
 ## 4. Compare packed and per-file reads
 
-On the dataset page, select "Benchmark v1" and choose
-"Start run" using the defaults.
+On the dataset page, under "Next step:" in "Overview", select the benchmark
+button for v1 and choose "Start run" using the defaults.
 
 **Expected:**
 
@@ -66,8 +66,8 @@ On the dataset page, select "Benchmark v1" and choose
 
 ## 5. Train to predict robot actions
 
-Return to the dataset, select "Train on v1", and choose "Start run" with the
-defaults. The model takes the main camera image (camera 0) resized to 64 x 64
+Return to the dataset, select the train button for v1 under "Next step:", and
+choose "Start run" with the defaults. The model takes the main camera image (camera 0) resized to 64 x 64
 pixels and the seven state values for that step. It learns to predict the
 seven action values recorded for the same step. The app assigns whole
 episodes to fit, validation, and held-out groups. Fit episodes train the

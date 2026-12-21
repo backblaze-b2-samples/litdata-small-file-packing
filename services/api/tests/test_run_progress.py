@@ -351,3 +351,33 @@ def test_benchmark_per_file_phase_shows_at_once_after_the_packed_epoch(bucket, m
         "one GET per raw file: 0%",
         "one GET per raw file: 1%",
     ]
+
+
+def test_train_bar_moves_through_the_fit_set_statistics_pass_and_epoch_one(bucket, monkeypatch, tmp_path):
+    """The bar sat at 5% through the stream open, the statistics pass (a full ordered
+    read of the packed steps) and epoch 1, then jumped to 80% at the first poll after it."""
+    prefix = records.report_prefix(RUN_ID)
+    progress: list[float] = []
+
+    def fake_train(*_a, on_step, on_stage, **_k):
+        on_stage("opening the ordered BridgeData stream", "mps")
+        for n in (0, 320, 640, 960):
+            on_stage(f"checking packed steps: {n} of 1,000 steps", "mps", n / 1000)
+            progress.append(records.get_status(prefix).progress)
+        on_stage("fitting epoch 1 on BridgeData steps", "mps")
+        progress.append(records.get_status(prefix).progress)
+        losses: list[tuple[int, float]] = []
+        for step in (1, 2, 10, 20):
+            losses = [(s, 1.0) for s in range(1, step + 1)]
+            on_step({"step": step, "total": 200, "losses": losses, "items_per_second": 1.0, "device": "mps"})
+            progress.append(records.get_status(prefix).progress)
+        raise RuntimeError("stop after epoch 1 started")
+
+    monkeypatch.setattr(training, "train", fake_train)
+    with pytest.raises(RuntimeError):
+        runs.run_job(_report("train", batch_size=64, num_workers=0, max_steps=200, full_epoch=False))
+
+    statistics, steps = progress[:4], progress[5:]
+    assert statistics == sorted(statistics) and statistics[0] == pytest.approx(0.05) and statistics[-1] > 0.2
+    # Step 1 never moves the bar back below the statistics pass, and each step moves it on.
+    assert progress == sorted(progress) and len(set(steps)) == len(steps)

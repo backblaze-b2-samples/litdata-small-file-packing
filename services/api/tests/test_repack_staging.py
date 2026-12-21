@@ -34,7 +34,7 @@ def test_new_version_packs_from_locally_staged_raw_files(bucket, monkeypatch, st
     monkeypatch.setattr(b2_bulk, "get_many", fake_get_many)
     seen: dict = {}
 
-    def fake_optimize(did, version_no, manifest, *, staging, chunk_bytes, num_workers, on_progress=None):
+    def fake_optimize(did, version_no, manifest, *, staging, chunk_bytes, num_workers, on_progress=None, on_upload=None):
         seen.update(staging=staging, workers=num_workers)
         seen["bytes"] = {o["key"]: (staging / o["key"]).read_bytes() for o in _objects(manifest)}
         return {"version": version_no, "chunk_count": 1, "status": "succeeded"}

@@ -28,6 +28,7 @@ GRIPPER_THRESHOLD = 0.5
 MAX_EPOCHS = 20
 PATIENCE = 3
 SPLITS = ("fit", "validation", "held_out")
+CHECK_TICK = 32  # report the fit-set statistics pass every this many packed steps
 
 
 def split_episodes(manifest: Sequence[dict], *, seed: int) -> tuple[set[str], set[str], set[str]]:
@@ -49,14 +50,19 @@ def _validated_steps(dataset: Iterable[dict], manifest: Sequence[dict]) -> Itera
         yield step
 
 
-def _fit_statistics(steps, groups):
-    """One integrity pass using online population variance for eligible fit steps only."""
+def _fit_statistics(steps, groups, on_checked: Callable[[int], None] | None = None):
+    """One integrity pass using online population variance for eligible fit steps only.
+
+    `on_checked(n)` reports every CHECK_TICK packed steps read and verified, so the run
+    page can show this full ordered read of the stream moving."""
     split_by_episode = {episode: split for split, episodes in groups.items() for episode in episodes}
     counts: Counter[str] = Counter()
     excluded = open_grippers = 0
     mean = np.zeros((2, 7))
     m2 = np.zeros_like(mean)
-    for step in steps:
+    for checked, step in enumerate(steps, 1):
+        if on_checked and checked % CHECK_TICK == 0:
+            on_checked(checked)
         if 0 not in step["camera_slots"]:
             excluded += 1
             continue
@@ -157,19 +163,28 @@ def train(
     lr: float = 3e-3,
     seed: int = 0,
     on_step: Callable[[dict], None] | None = None,
-    on_stage: Callable[[str, str], None] | None = None,
+    on_stage: Callable[..., None] | None = None,
 ) -> dict:
+    """`on_stage(text, device, setup=None)`: `setup` is the share of the fit-set statistics pass done."""
     if batch_size < 1 or (not full_epoch and max_steps < 1):
         raise ValueError("Batch size and optimizer step limit must be positive")
-    stage = on_stage or (lambda _text, _device: None)
+    stage = on_stage or (lambda *_args: None)
+    count = len(manifest)
     torch.manual_seed(seed)
     device = pick_device()
     stage("opening the ordered BridgeData stream", device.type)
     clear_cache(cache_dir)
     dataset = open_dataset(dataset_id, version_no, cache_dir, max_cache_size="512MB")
     groups = dict(zip(SPLITS, split_episodes(manifest, seed=seed), strict=True))
-    stage("checking packed steps and computing fit-set statistics", device.type)
-    normalization, sizes, excluded, majority_open = _fit_statistics(_validated_steps(dataset, manifest), groups)
+    checking = "checking packed steps and computing fit-set statistics"
+    stage(checking, device.type, 0.0)
+
+    def checked(n: int) -> None:
+        stage(f"{checking}: {n:,} of {count:,} steps", device.type, n / count)
+
+    normalization, sizes, excluded, majority_open = _fit_statistics(
+        _validated_steps(dataset, manifest), groups, on_checked=checked,
+    )
     normal = {key: torch.tensor(values, dtype=torch.float32, device=device) for key, values in normalization.items()}
 
     def batches(split):
@@ -235,7 +250,6 @@ def train(
     model.load_state_dict(best_weights)
     stage("evaluating the selected checkpoint on held-out episodes", device.type)
     evaluation = _evaluate(model, batches("held_out"), normal, normalization["action_mean"], majority_open)
-    count = len(manifest)
     exactly_once = ExactlyOnce(
         checked=True, expected=count, yielded=count, unique=count, checksum_mismatches=0, passed=True,
     )

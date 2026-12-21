@@ -87,6 +87,50 @@ def test_default_rlds_probe_reports_queued_create_inventory_and_parity(monkeypat
         assert all(isfinite(value) and value > 0 for value in result[stage].values())
 
 
+def test_full_verification_batches_b2_reads_instead_of_round_trips_per_step(monkeypatch, tmp_path):
+    """Checking every step must not cost serial B2 round trips per step.
+
+    The live test verifies all 2,073 steps of a shard. Per-step raw GETs plus two
+    ranged GETs per packed item took about 0.85 s per step against real B2, so
+    verification alone outran the test budget after the import had finished.
+    """
+    from app.repo import b2_bulk
+    from app.service import bridge_probe, datasets
+    from app.types.datasets import DatasetCreate
+
+    scope = "litdata/test/full-verify/"
+    monkeypatch.setattr(settings, "sample_root_prefix", scope)
+    monkeypatch.setattr(settings, "allowed_key_prefix", scope)
+    monkeypatch.setattr(settings, "b2_bucket_name", "fixture-bucket")
+    monkeypatch.setattr(settings, "litdata_cache_dir", str(tmp_path / "cache"))
+    monkeypatch.setattr(jobs, "cache_root", lambda: tmp_path)
+    patch_placeholder(monkeypatch)
+    paths = [tmp_path / f"{i}.tfrecord" for i in range(3)]
+    pins = tuple(pinned_step_shard(path, ordinal=i) for i, path in enumerate(paths))
+    monkeypatch.setattr(bridgedata, "load_shard_catalog", lambda: pins)
+    monkeypatch.setattr(bridgedata, "download_shard", lambda pin, **_: paths[pin.ordinal])
+    bucket = FakeBucket().install(monkeypatch)
+    requests = install_litdata_bucket(bucket, monkeypatch)
+    _, future = datasets.queue_bridge_dataset(DatasetCreate(name="full-verify", source="bridgedata", shard_count=3))
+    preparation = future.result()
+    assert preparation is not None
+    chunks = [key for key in bucket.objects if key.startswith(scope + "optimized/full-verify/v1/") and key.endswith(".bin")]
+    assert chunks
+    calls = []
+    get_many = b2_bulk.get_many
+    monkeypatch.setattr(b2_bulk, "get_many", lambda keys, **kw: calls.append(len(keys)) or get_many(keys, **kw))
+    requests.clear()
+
+    verified = bridge_probe.verify_dataset("full-verify", preparation, sample_size=None)
+
+    assert verified["checksums_match"] and verified["sampled_steps"] == verified["steps"] == 12
+    # All 39 raw objects in one concurrent pass, not one small pool per step.
+    assert calls == [39]
+    # Packed items come from whole-chunk downloads, never two ranged GETs per item.
+    chunk_requests = [request for request in requests if request[1] in chunks]
+    assert sorted(chunk_requests) == sorted([("HEAD", key) for key in chunks] + [("GET", key) for key in chunks])
+
+
 def test_gpu_probe_runs_shared_cli_with_selected_step_tier(tmp_path):
     import runpy
     from pathlib import Path

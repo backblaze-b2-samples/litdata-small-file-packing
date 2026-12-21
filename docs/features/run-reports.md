@@ -34,6 +34,7 @@ Keep every run's evidence (counts, timings, device, versions, loss, checkpoint, 
 ## Edge Cases
 - `host` is a hardware description (OS, architecture, CPU count), never the machine's hostname.
 - No checkpoint (benchmark or unfinished run): 404 on the checkpoint route.
+- A training report shows the checkpoint's key under its download button, from `reports/<run-id>/` on (without the deployment's root prefix).
 - Legacy training runs display a legacy label, optimizer loss and any available checkpoint download. The training throughput card reports steps per second for behavior cloning runs.
 - Delete while running: 409. Delete is scoped to `reports/<run-id>/`.
 

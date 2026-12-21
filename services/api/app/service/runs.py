@@ -146,7 +146,8 @@ def _finishing(prefix: str, text: str, value: float) -> None:
 
 
 LIVE_WRITE_SECONDS = 1.0
-# Status bands per benchmark phase: (start, width, label).
+# Status bands (start, width[, label]): training's fit-set statistics pass and optimizer steps; each benchmark phase.
+TRAIN_SETUP_BAND, TRAIN_STEPS_BAND = (0.05, 0.2), (0.25, 0.7)
 BENCH_PHASES = {
     "packed": (0.2, 0.4, "cold packed epoch through LitData"),
     "per_object": (0.6, 0.35, "one GET per raw file"),
@@ -170,11 +171,13 @@ class _LiveTrainWriter:
         self.pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="run-live")
         self.pending: Future | None = None
         self.last = 0.0
-        self.progress = 0.05
+        self.progress = TRAIN_SETUP_BAND[0]
 
-    def stage(self, text: str, device: str | None = None) -> None:
-        """A step that prints no loss (warm-up, or the wrap-up after the last step): memory
-        only (the UI polls it), at the bar's current position, and the device once known."""
+    def stage(self, text: str, device: str | None = None, setup: float | None = None) -> None:
+        """A step that prints no loss (warm-up, wrap-up): memory only (the UI polls it), the device
+        once known, and `setup` (share of the fit-set statistics pass done) moves the bar."""
+        if setup is not None:
+            self.progress = max(self.progress, TRAIN_SETUP_BAND[0] + TRAIN_SETUP_BAND[1] * min(setup, 1.0))
         records.set_status(self.prefix, "running", f"{self.label}: {text}", self.progress, persist=False)
         if device:
             self.report["device"] = device
@@ -182,7 +185,8 @@ class _LiveTrainWriter:
 
     def __call__(self, snap: dict) -> None:
         losses, step, total = snap["losses"], snap["step"], snap["total"]
-        args = (self.prefix, "running", f"step {step}/{total}, loss {losses[-1][1]:.3f}", min(0.95, step / max(total, 1)))
+        value = TRAIN_STEPS_BAND[0] + TRAIN_STEPS_BAND[1] * min(step / max(total, 1), 1.0)
+        args = (self.prefix, "running", f"step {step}/{total}, loss {losses[-1][1]:.3f}", max(self.progress, value))
         records.set_status(*args, persist=False)
         self.progress = args[3]
         self.report.update(

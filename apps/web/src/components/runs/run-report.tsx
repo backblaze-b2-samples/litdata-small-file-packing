@@ -13,7 +13,7 @@ import { ComparisonBars } from "@/components/runs/comparison-bars";
 import { LossChart } from "@/components/runs/loss-chart";
 import { startBrowserDownload } from "@/lib/browser-download";
 import { useCheckpointUrl } from "@/lib/queries";
-import { runConfigRows } from "@/lib/run-config";
+import { runConfigRows, runRelativeKey } from "@/lib/run-config";
 import { formatDate } from "@/lib/utils";
 
 function Metric({ label, value }: { label: string; value: string }) {
@@ -225,6 +225,11 @@ export function RunReportView({ report }: { report: RunReport }) {
               <Download aria-hidden className="h-3.5 w-3.5" />
               {checkpoint.isPending ? "Signing..." : "Download checkpoint.pt"}
             </Button>
+            {report.checkpoint_key && (
+              <p className="font-mono text-xs text-muted-foreground break-all">
+                {runRelativeKey(report.checkpoint_key, report.run_id)}
+              </p>
+            )}
           </CardContent>
         </Card>
       )}

@@ -96,10 +96,13 @@ def stage_rlds_steps(
 
 
 def upload_rlds_steps(
-    manifest: list[BridgeStepManifestItem], dataset_id: str, staging: Path, progress: Callable[[float], None],
+    manifest: list[BridgeStepManifestItem], dataset_id: str, staging: Path, progress: Callable[[int, int], None],
     *, concurrency: int = RLDS_UPLOAD_CONCURRENCY,
 ) -> StageTiming:
-    """Check object ownership before PUTs and verify each body as the uploader reads it."""
+    """Check object ownership before PUTs and verify each body as the uploader reads it.
+
+    `progress(done, total)` counts uploaded objects.
+    """
     started = time.perf_counter()
     raw_prefix = _owned_raw_prefix(dataset_id)
     count = total_bytes = 0
@@ -122,7 +125,7 @@ def upload_rlds_steps(
             for (role, obj), body in zip(objects, bodies, strict=True):
                 yield obj["key"], body, "application/json" if role == "step.json" else "image/jpeg"
 
-    uploaded = b2_bulk.put_many(uploads(), concurrency=concurrency, on_done=lambda n: progress(0.45 + 0.15 * n / count))
+    uploaded = b2_bulk.put_many(uploads(), concurrency=concurrency, on_done=lambda n: progress(n, count))
     if uploaded != count:
         raise RuntimeError("BridgeData raw step upload is incomplete")
     return StageTiming(time.perf_counter() - started, total_bytes, count)

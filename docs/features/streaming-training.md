@@ -34,6 +34,11 @@ cd services/api
 5. Restore the weights with the lowest validation loss and evaluate once on
    the held-out episodes. Ties in validation loss keep the earlier checkpoint.
 
+While a run trains, its progress bar fills from 5% to 25% during the one
+ordered pass of steps 2 and 3 (the status line counts the steps verified),
+then from 25% to 95% with the optimizer steps, reported for each of the first
+ten steps and every tenth step after that.
+
 ## Results
 
 The report shows held-out MSE in original action units, overall and for each

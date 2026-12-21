@@ -40,6 +40,17 @@ def test_split_requires_three_episodes():
         training.split_episodes(manifest, seed=7)
 
 
+def test_fit_statistics_reports_the_steps_it_has_checked():
+    groups = {"fit": {"a"}, "validation": {"b"}, "held_out": {"c"}}
+    steps = [
+        {"episode": "abc"[i % 3], "camera_slots": [0], "state": [0.0] * 7, "action": [float(i % 2)] * 7}
+        for i in range(70)
+    ]
+    checked: list[int] = []
+    training._fit_statistics(iter(steps), groups, on_checked=checked.append)
+    assert checked == [training.CHECK_TICK, 2 * training.CHECK_TICK]
+
+
 def _train(bridge, workdir, **options):
     return training.train(
         bridge.dataset, 1, cache_dir=workdir / "cache", workdir=workdir,

@@ -256,6 +256,11 @@ async def test_bridge_import_publishes_only_complete_versions(client, monkeypatc
         write_manifest(dataset_id, manifest)
 
     monkeypatch.setattr(records, "write_manifest", observe_manifest)
+    steps: list[str] = []
+    set_status = records.set_status
+    monkeypatch.setattr(
+        records, "set_status", lambda p, s, step, *a, **k: (steps.append(step), set_status(p, s, step, *a, **k))[1],
+    )
 
     def put_bytes(key, body, content_type):
         if failure == "index" and key.endswith("/index.json"):
@@ -285,6 +290,12 @@ async def test_bridge_import_publishes_only_complete_versions(client, monkeypatc
     assert result["item_count"] == sum(pin.steps for pin in pins) == 12
     assert manifest_stages == ["writing the step manifest to B2 (12 steps)"]
     manifest = records.read_manifest("bridge-sample")
+    # The two long stages count real work instead of holding one fixed line.
+    objects = sum(1 + len(entry["cameras"]) for entry in manifest)
+    assert f"uploading BridgeData RLDS objects to B2: {objects:,} of {objects:,} objects" in steps
+    chunks = result["versions"][0]["chunk_count"]
+    assert f"packing v1 with LitData: uploading chunk {chunks:,} of {chunks:,} to B2" in steps
+    assert not any("last chunk and index" in step for step in steps)
     assert [entry["shard"] for entry in manifest] == [pin.name for pin in pins for _ in range(pin.steps)]
     first = manifest[0]
     assert (first["index"], first["episode"], first["step"], first["record"]) == (0, f"{pins[0].name}#0", 0, 0)
@@ -355,13 +366,13 @@ def test_rlds_stage_and_upload_objects(bucket, monkeypatch, tmp_path, case):
 
     if case != "complete":
         with pytest.raises((ValueError, RuntimeError), match=match):
-            upload(manifest, dataset_id, staging, lambda _: None)
+            upload(manifest, dataset_id, staging, lambda *_: None)
         assert len(bucket.objects) == (1 if case == "short-upload" else 0)
         assert records.manifest_key(dataset_id) not in bucket.objects
         return
 
     progress = []
-    result = upload(manifest, dataset_id, staging, progress.append)
+    result = upload(manifest, dataset_id, staging, lambda n, _total: progress.append(n))
     expected_types = {}
     expected_cameras = [(16, 128), (64, 96), (16, 96, 128, 224), (64,)]
     for entry, values in zip(manifest, expected_cameras, strict=True):
