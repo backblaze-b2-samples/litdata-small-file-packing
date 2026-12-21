@@ -39,7 +39,7 @@ export default function DatasetsPage() {
               {[0, 1, 2].map((i) => <Skeleton key={i} className="h-8 w-full" />)}
             </div>
           ) : items.length === 0 ? (
-            <EmptyState icon={Database} title="No datasets yet" description="Create one to generate small sensor files and pack them with LitData." />
+            <EmptyState icon={Database} title="No datasets yet" description="Create one to import BridgeData V2 robot steps and pack them with LitData." />
           ) : (
             <Table>
               <TableHeader>

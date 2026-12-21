@@ -11,7 +11,7 @@ export default function FilesPage() {
         <div className="min-w-0">
           <h1 className="page-title">Files</h1>
           <p className="mt-1.5 max-w-prose text-sm text-muted-foreground">
-            Every object this app&apos;s key can list: raw sensor files,
+            Every object this app&apos;s key can list: raw camera images and step JSON,
             LitData chunks and run reports included. Click a file to preview it.
           </p>
         </div>

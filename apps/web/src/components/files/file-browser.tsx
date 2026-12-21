@@ -269,7 +269,7 @@ export function FileBrowser() {
             <EmptyState
               icon={FolderOpen}
               title="This bucket is empty"
-              description="Create a dataset to generate raw sensor files and LitData chunks."
+              description="Create a dataset to import BridgeData V2 steps and pack them into LitData chunks."
               action={
                 <Button asChild size="sm">
                   <Link href="/datasets">
