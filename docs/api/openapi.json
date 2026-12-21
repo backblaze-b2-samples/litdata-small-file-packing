@@ -44,6 +44,38 @@
         "title": "BenchmarkSummary",
         "type": "object"
       },
+      "CameraView": {
+        "properties": {
+          "frame_png_base64": {
+            "title": "Frame Png Base64",
+            "type": "string"
+          },
+          "raw_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Uri"
+          },
+          "slot": {
+            "maximum": 3.0,
+            "minimum": 0.0,
+            "title": "Slot",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slot",
+          "frame_png_base64",
+          "raw_uri"
+        ],
+        "title": "CameraView",
+        "type": "object"
+      },
       "ChunkInfo": {
         "description": "One LitData chunk file and the global item range it holds (from index.json).",
         "properties": {
@@ -158,13 +190,6 @@
             "title": "Item Count",
             "type": "integer"
           },
-          "labels": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Labels",
-            "type": "array"
-          },
           "name": {
             "title": "Name",
             "type": "string"
@@ -174,22 +199,11 @@
             "title": "Raw Prefix",
             "type": "string"
           },
-          "robots": {
-            "title": "Robots",
-            "type": "integer"
-          },
-          "seed": {
-            "title": "Seed",
-            "type": "integer"
-          },
-          "sessions_per_robot": {
-            "title": "Sessions Per Robot",
-            "type": "integer"
-          },
           "source": {
             "enum": [
               "synthetic",
-              "b2"
+              "b2",
+              "bridgedata"
             ],
             "title": "Source",
             "type": "string"
@@ -212,10 +226,6 @@
           "source",
           "raw_prefix",
           "item_count",
-          "robots",
-          "sessions_per_robot",
-          "seed",
-          "labels",
           "created_at",
           "versions",
           "status"
@@ -224,7 +234,8 @@
         "type": "object"
       },
       "DatasetCreate": {
-        "description": "Create a dataset: generate synthetic raw files (or adopt a raw prefix) and pack v1.",
+        "additionalProperties": false,
+        "description": "Import leading BridgeData V2 RLDS train shards and pack their steps into LitData chunks.",
         "properties": {
           "chunk_bytes": {
             "default": "16MB",
@@ -242,17 +253,6 @@
             "title": "Description",
             "type": "string"
           },
-          "item_count": {
-            "default": 2000,
-            "enum": [
-              500,
-              2000,
-              10000,
-              50000
-            ],
-            "title": "Item Count",
-            "type": "integer"
-          },
           "name": {
             "maxLength": 50,
             "minLength": 2,
@@ -269,58 +269,22 @@
             "title": "Optimize Workers",
             "type": "integer"
           },
-          "raw_prefix": {
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
-            ],
-            "description": "Existing raw prefix to pack (source=b2 only). Must sit inside the sample root.",
-            "title": "Raw Prefix"
-          },
-          "robots": {
-            "default": 2,
-            "enum": [
-              1,
-              2,
-              4,
-              8
-            ],
-            "title": "Robots",
-            "type": "integer"
-          },
-          "seed": {
-            "default": 7,
-            "maximum": 2147483647.0,
-            "minimum": 0.0,
-            "title": "Seed",
-            "type": "integer"
-          },
-          "sessions_per_robot": {
-            "default": 2,
-            "enum": [
-              1,
-              2,
-              4
-            ],
-            "title": "Sessions Per Robot",
+          "shard_count": {
+            "default": 3,
+            "description": "Number of leading catalog shards.",
+            "minimum": 1.0,
+            "title": "Shard Count",
             "type": "integer"
           },
           "source": {
-            "default": "synthetic",
-            "enum": [
-              "synthetic",
-              "b2"
-            ],
+            "const": "bridgedata",
             "title": "Source",
             "type": "string"
           }
         },
         "required": [
-          "name"
+          "name",
+          "source"
         ],
         "title": "DatasetCreate",
         "type": "object"
@@ -594,6 +558,26 @@
           "device"
         ],
         "title": "DeviceInfo",
+        "type": "object"
+      },
+      "EpochLoss": {
+        "properties": {
+          "epoch": {
+            "minimum": 1.0,
+            "title": "Epoch",
+            "type": "integer"
+          },
+          "loss": {
+            "minimum": 0.0,
+            "title": "Loss",
+            "type": "number"
+          }
+        },
+        "required": [
+          "epoch",
+          "loss"
+        ],
+        "title": "EpochLoss",
         "type": "object"
       },
       "ExactlyOnce": {
@@ -962,8 +946,24 @@
         "type": "object"
       },
       "ItemView": {
-        "description": "One item read by position through StreamingDataset random access (`ds[position]`).",
+        "description": "One RLDS step read by position through StreamingDataset random access.",
         "properties": {
+          "action": {
+            "items": {
+              "type": "number"
+            },
+            "maxItems": 7,
+            "minItems": 7,
+            "title": "Action",
+            "type": "array"
+          },
+          "cameras": {
+            "items": {
+              "$ref": "#/components/schemas/CameraView"
+            },
+            "title": "Cameras",
+            "type": "array"
+          },
           "checksum_ok": {
             "title": "Checksum Ok",
             "type": "boolean"
@@ -979,65 +979,100 @@
             ],
             "title": "Chunk Filename"
           },
-          "frame_png_base64": {
-            "title": "Frame Png Base64",
+          "episode": {
+            "title": "Episode",
             "type": "string"
           },
           "index": {
-            "description": "The stored item's own generated index. Chunks store items in packing order, so it can differ from the position.",
+            "description": "The stored step manifest index, which can differ from packing position.",
             "title": "Index",
             "type": "integer"
           },
-          "label": {
-            "title": "Label",
+          "instruction": {
+            "title": "Instruction",
             "type": "string"
           },
-          "lidar_xy": {
-            "items": {
-              "maxItems": 2,
-              "minItems": 2,
-              "prefixItems": [
-                {
-                  "type": "number"
-                },
-                {
-                  "type": "number"
-                }
-              ],
-              "type": "array"
-            },
-            "title": "Lidar Xy",
-            "type": "array"
+          "license_url": {
+            "title": "License Url",
+            "type": "string"
           },
           "manifest_sha256": {
             "title": "Manifest Sha256",
             "type": "string"
+          },
+          "packed_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Packed Uri"
           },
           "position": {
             "description": "The requested LitData position (0 to item_count - 1), in packing order.",
             "title": "Position",
             "type": "integer"
           },
+          "raw_uri": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Raw Uri"
+          },
+          "record": {
+            "title": "Record",
+            "type": "integer"
+          },
           "sha256": {
-            "description": "sha256 recomputed over the streamed bytes of the three files.",
+            "description": "Aggregate SHA-256 recomputed from packed metadata and camera bytes.",
             "title": "Sha256",
             "type": "string"
           },
-          "telemetry": {
-            "additionalProperties": {
+          "shard": {
+            "title": "Shard",
+            "type": "string"
+          },
+          "source_url": {
+            "title": "Source Url",
+            "type": "string"
+          },
+          "state": {
+            "items": {
               "type": "number"
             },
-            "title": "Telemetry",
-            "type": "object"
+            "maxItems": 7,
+            "minItems": 7,
+            "title": "State",
+            "type": "array"
+          },
+          "step": {
+            "title": "Step",
+            "type": "integer"
           }
         },
         "required": [
           "position",
           "index",
-          "label",
-          "frame_png_base64",
-          "lidar_xy",
-          "telemetry",
+          "cameras",
+          "episode",
+          "step",
+          "shard",
+          "record",
+          "instruction",
+          "state",
+          "action",
+          "source_url",
+          "license_url",
+          "raw_uri",
+          "packed_uri",
           "sha256",
           "manifest_sha256",
           "checksum_ok",
@@ -1078,6 +1113,16 @@
       "JobStatus": {
         "description": "Progress of the background job that last touched a dataset or run.",
         "properties": {
+          "error": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StorageAccessDeniedDetail"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "message": {
             "anyOf": [
               {
@@ -1145,6 +1190,7 @@
           "step",
           "progress",
           "message",
+          "error",
           "updated_at",
           "queue_position",
           "waiting_behind"
@@ -1199,6 +1245,10 @@
             "title": "Last Modified",
             "type": "string"
           },
+          "relative_path": {
+            "title": "Relative Path",
+            "type": "string"
+          },
           "size_bytes": {
             "title": "Size Bytes",
             "type": "integer"
@@ -1206,6 +1256,7 @@
         },
         "required": [
           "key",
+          "relative_path",
           "size_bytes",
           "last_modified"
         ],
@@ -1247,6 +1298,17 @@
             "title": "Bytes",
             "type": "integer"
           },
+          "checksum_mismatches": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Checksum Mismatches"
+          },
           "items": {
             "title": "Items",
             "type": "integer"
@@ -1270,6 +1332,18 @@
           "seconds": {
             "title": "Seconds",
             "type": "number"
+          },
+          "sha256": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "SHA-256 of the binary item digests in stored item-index order.",
+            "title": "Sha256"
           }
         },
         "required": [
@@ -1279,7 +1353,9 @@
           "requests",
           "request_count_method",
           "seconds",
-          "items_per_second"
+          "items_per_second",
+          "sha256",
+          "checksum_mismatches"
         ],
         "title": "ReadSide",
         "type": "object"
@@ -1387,6 +1463,47 @@
       "RunReport": {
         "description": "`reports/<run-id>/report.json` plus live status and the loss curve.",
         "properties": {
+          "baseline_gripper_accuracy": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Gripper Accuracy"
+          },
+          "baseline_mse": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Mse"
+          },
+          "baseline_mse_by_dimension": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 7,
+                "minItems": 7,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Baseline Mse By Dimension"
+          },
           "checkpoint_key": {
             "anyOf": [
               {
@@ -1467,6 +1584,18 @@
               }
             ]
           },
+          "excluded_no_primary_view": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Excluded No Primary View"
+          },
           "gpu_utilization": {
             "anyOf": [
               {
@@ -1478,9 +1607,64 @@
             ],
             "title": "Gpu Utilization"
           },
+          "held_out_gripper_accuracy": {
+            "anyOf": [
+              {
+                "maximum": 1.0,
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Held Out Gripper Accuracy"
+          },
+          "held_out_mse": {
+            "anyOf": [
+              {
+                "minimum": 0.0,
+                "type": "number"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Held Out Mse"
+          },
+          "held_out_mse_by_dimension": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "number"
+                },
+                "maxItems": 7,
+                "minItems": 7,
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Held Out Mse By Dimension"
+          },
           "host": {
             "title": "Host",
             "type": "string"
+          },
+          "inputs": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Inputs"
           },
           "item_count": {
             "anyOf": [
@@ -1580,6 +1764,28 @@
             "title": "Run Id",
             "type": "string"
           },
+          "selected_epoch": {
+            "anyOf": [
+              {
+                "minimum": 1.0,
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Selected Epoch"
+          },
+          "split_counts": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TrainingSplits"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "status": {
             "$ref": "#/components/schemas/JobStatus"
           },
@@ -1594,6 +1800,29 @@
             ],
             "title": "Steps"
           },
+          "target": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Target"
+          },
+          "task": {
+            "anyOf": [
+              {
+                "const": "behavior_cloning",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Task"
+          },
           "torch_version": {
             "anyOf": [
               {
@@ -1604,6 +1833,13 @@
               }
             ],
             "title": "Torch Version"
+          },
+          "train_loss_curve": {
+            "items": {
+              "$ref": "#/components/schemas/EpochLoss"
+            },
+            "title": "Train Loss Curve",
+            "type": "array"
           },
           "training_epoch_seconds": {
             "anyOf": [
@@ -1616,12 +1852,33 @@
             ],
             "title": "Training Epoch Seconds"
           },
+          "validation_loss_curve": {
+            "items": {
+              "$ref": "#/components/schemas/EpochLoss"
+            },
+            "title": "Validation Loss Curve",
+            "type": "array"
+          },
           "version": {
             "title": "Version",
             "type": "integer"
           }
         },
         "required": [
+          "task",
+          "inputs",
+          "target",
+          "split_counts",
+          "selected_epoch",
+          "held_out_mse",
+          "held_out_mse_by_dimension",
+          "baseline_mse",
+          "baseline_mse_by_dimension",
+          "held_out_gripper_accuracy",
+          "baseline_gripper_accuracy",
+          "excluded_no_primary_view",
+          "train_loss_curve",
+          "validation_loss_curve",
           "run_id",
           "dataset_id",
           "version",
@@ -1735,6 +1992,89 @@
         "title": "RunSummary",
         "type": "object"
       },
+      "SplitSize": {
+        "properties": {
+          "eligible_steps": {
+            "minimum": 1.0,
+            "title": "Eligible Steps",
+            "type": "integer"
+          },
+          "episodes": {
+            "minimum": 1.0,
+            "title": "Episodes",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "episodes",
+          "eligible_steps"
+        ],
+        "title": "SplitSize",
+        "type": "object"
+      },
+      "StorageAccessDeniedDetail": {
+        "properties": {
+          "code": {
+            "const": "storage_access_denied",
+            "title": "Code",
+            "type": "string"
+          },
+          "message": {
+            "title": "Message",
+            "type": "string"
+          },
+          "prefix": {
+            "title": "Prefix",
+            "type": "string"
+          },
+          "selected_count": {
+            "description": "Items selected before storage refused the operation.",
+            "minimum": 0.0,
+            "title": "Selected Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "code",
+          "message",
+          "prefix",
+          "selected_count"
+        ],
+        "title": "StorageAccessDeniedDetail",
+        "type": "object"
+      },
+      "StorageAccessDeniedResponse": {
+        "properties": {
+          "detail": {
+            "$ref": "#/components/schemas/StorageAccessDeniedDetail"
+          }
+        },
+        "required": [
+          "detail"
+        ],
+        "title": "StorageAccessDeniedResponse",
+        "type": "object"
+      },
+      "TrainingSplits": {
+        "properties": {
+          "fit": {
+            "$ref": "#/components/schemas/SplitSize"
+          },
+          "held_out": {
+            "$ref": "#/components/schemas/SplitSize"
+          },
+          "validation": {
+            "$ref": "#/components/schemas/SplitSize"
+          }
+        },
+        "required": [
+          "fit",
+          "validation",
+          "held_out"
+        ],
+        "title": "TrainingSplits",
+        "type": "object"
+      },
       "UploadStats": {
         "description": "Aggregate bucket figures behind the dashboard stat cards.",
         "properties": {
@@ -1839,7 +2179,7 @@
     }
   },
   "info": {
-    "description": "Local API for the LitData Small File Packing sample: generate small sensor files, pack them into LitData chunks on Backblaze B2, inspect items, stream batches into training and compare packed reads against one request per file. This contract documents the sample's local API, not a hosted public endpoint.",
+    "description": "Local API for the LitData Small File Packing sample: import BridgeData V2 RLDS train shards, pack and inspect robot steps in LitData chunks on Backblaze B2, predict robot actions, and compare packed reads against one request per raw object. This contract documents the sample's local API, not a hosted public endpoint.",
     "title": "LitData Small File Packing API",
     "version": "0.1.0"
   },
@@ -1887,6 +2227,16 @@
             },
             "description": "Successful Response"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageAccessDeniedResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -1904,6 +2254,7 @@
         ]
       },
       "post": {
+        "description": "Queue a BridgeData V2 RLDS import and pack its first version.",
         "operationId": "create_dataset_endpoint_datasets_post",
         "requestBody": {
           "content": {
@@ -1925,6 +2276,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageAccessDeniedResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "422": {
             "content": {
@@ -1956,6 +2317,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageAccessDeniedResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           }
         },
         "summary": "Dataset Stats Endpoint",
@@ -1988,6 +2359,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageAccessDeniedResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "422": {
             "content": {
@@ -2028,6 +2409,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageAccessDeniedResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "422": {
             "content": {
@@ -2078,6 +2469,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageAccessDeniedResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "422": {
             "content": {
@@ -2147,6 +2548,16 @@
             },
             "description": "Successful Response"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageAccessDeniedResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -2199,6 +2610,16 @@
             },
             "description": "Successful Response"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageAccessDeniedResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -2249,6 +2670,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageAccessDeniedResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "422": {
             "content": {
@@ -2310,6 +2741,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageAccessDeniedResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "422": {
             "content": {
@@ -2947,6 +3388,16 @@
             },
             "description": "Successful Response"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageAccessDeniedResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -2986,6 +3437,16 @@
             },
             "description": "Successful Response"
           },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageAccessDeniedResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -3017,6 +3478,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageAccessDeniedResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           }
         },
         "summary": "Device Endpoint",
@@ -3049,6 +3520,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageAccessDeniedResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "422": {
             "content": {
@@ -3089,6 +3570,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageAccessDeniedResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "422": {
             "content": {
@@ -3131,6 +3622,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StorageAccessDeniedResponse"
+                }
+              }
+            },
+            "description": "Forbidden"
           },
           "422": {
             "content": {

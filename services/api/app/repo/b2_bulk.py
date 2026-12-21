@@ -12,13 +12,15 @@ import threading
 import time
 from collections.abc import Callable, Iterable
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from contextlib import closing
 from dataclasses import dataclass, field
 from itertools import batched
 
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import ClientError
 
 from app.config import settings
-from app.repo.b2_client import _fetch_all_objects, _scoped_prefix, get_s3_client
+from app.repo.b2_client import _fetch_all_objects, _scoped_prefix, _split_key, get_s3_client
+from app.repo.b2_errors import THROTTLED_CODES, storage_operation
 from app.repo.list_cache import invalidate as invalidate_listing
 from app.repo.list_cache import snapshot as listing_snapshot
 
@@ -64,12 +66,10 @@ def _counted(counter: RequestCounter | None, fn: Callable, *args):
 
 
 def put_bytes(key: str, body: bytes, content_type: str = "application/octet-stream") -> None:
-    try:
+    with storage_operation("put_object", _split_key(key)[0]):
         get_s3_client().put_object(
             Bucket=settings.b2_bucket_name, Key=key, Body=body, ContentType=content_type
         )
-    except (ClientError, BotoCoreError) as e:
-        raise RuntimeError(f"B2 put_object failed for '{key}': {e}") from e
 
 
 def put_json(key: str, payload: dict | list) -> None:
@@ -77,23 +77,21 @@ def put_json(key: str, payload: dict | list) -> None:
 
 
 def put_file(key: str, path: str) -> None:
-    try:
+    with storage_operation("upload_file", _split_key(key)[0]):
         get_s3_client().upload_file(path, settings.b2_bucket_name, key)
-    except (ClientError, BotoCoreError) as e:
-        raise RuntimeError(f"B2 upload failed for '{key}': {e}") from e
 
 
-def get_bytes(key: str) -> bytes | None:
-    """Object body, or None when the key does not exist."""
-    try:
-        resp = get_s3_client().get_object(Bucket=settings.b2_bucket_name, Key=key)
-        return resp["Body"].read()
-    except ClientError as e:
-        if e.response.get("Error", {}).get("Code", "") in ("404", "NoSuchKey"):
-            return None
-        raise RuntimeError(f"B2 get_object failed for '{key}': {e}") from e
-    except BotoCoreError as e:
-        raise RuntimeError(f"B2 get_object failed for '{key}': {e}") from e
+def get_bytes(key: str, *, max_bytes: int | None = None) -> bytes | None:
+    """Read the object, or at most max_bytes + 1 so the caller can detect overflow."""
+    with storage_operation("get_object", _split_key(key)[0]):
+        try:
+            resp = get_s3_client().get_object(Bucket=settings.b2_bucket_name, Key=key)
+            with closing(resp["Body"]) as body:
+                return body.read() if max_bytes is None else body.read(max_bytes + 1)
+        except ClientError as e:
+            if e.response.get("Error", {}).get("Code") in ("404", "NoSuchKey"):
+                return None
+            raise
 
 
 def get_json(key: str) -> dict | list | None:
@@ -180,15 +178,13 @@ def list_child_prefixes(prefix: str) -> list[str]:
     client = get_s3_client()
     names: list[str] = []
     kwargs: dict = {"Bucket": settings.b2_bucket_name, "Prefix": prefix, "Delimiter": "/"}
-    try:
+    with storage_operation("list_objects_v2", prefix):
         while True:
             resp = client.list_objects_v2(**kwargs)
             names += [p["Prefix"][len(prefix) :].rstrip("/") for p in resp.get("CommonPrefixes", [])]
             if not resp.get("IsTruncated"):
                 return names
             kwargs["ContinuationToken"] = resp["NextContinuationToken"]
-    except (ClientError, BotoCoreError) as e:
-        raise RuntimeError(f"B2 list failed for '{prefix}': {e}") from e
 
 
 def list_folders(prefix: str) -> tuple[str, list[str]]:
@@ -208,10 +204,8 @@ def list_page(prefix: str, cursor: str | None, limit: int) -> tuple[list[dict], 
     kwargs: dict = {"Bucket": settings.b2_bucket_name, "Prefix": prefix, "MaxKeys": limit}
     if cursor:
         kwargs["ContinuationToken"] = cursor
-    try:
+    with storage_operation("list_objects_v2", prefix):
         resp = get_s3_client().list_objects_v2(**kwargs)
-    except (ClientError, BotoCoreError) as e:
-        raise RuntimeError(f"B2 list failed for '{prefix}': {e}") from e
     nxt = resp.get("NextContinuationToken") if resp.get("IsTruncated") else None
     return resp.get("Contents", []), nxt
 
@@ -229,19 +223,14 @@ def delete_prefix(prefix: str) -> int:
     client = get_s3_client()
     for start in range(0, len(keys), 1000):
         batch = [{"Key": k} for k in keys[start : start + 1000]]
-        try:
+        with storage_operation("delete_objects", prefix):
             _with_backoff(
                 lambda b=batch: client.delete_objects(
                     Bucket=settings.b2_bucket_name, Delete={"Objects": b, "Quiet": True}
                 )
             )
-        except (ClientError, BotoCoreError) as e:
-            raise RuntimeError(f"B2 delete_objects failed under '{prefix}': {e}") from e
     invalidate_listing()
     return len(keys)
-
-
-_THROTTLED = {"SlowDown", "ServiceUnavailable", "503", "TooManyRequests"}
 
 
 def _with_backoff(call: Callable, attempts: int = 6, first_delay: float = 2.0):
@@ -256,7 +245,7 @@ def _with_backoff(call: Callable, attempts: int = 6, first_delay: float = 2.0):
             return call()
         except ClientError as e:
             code = e.response.get("Error", {}).get("Code", "")
-            if code not in _THROTTLED or attempt == attempts - 1:
+            if code not in THROTTLED_CODES or attempt == attempts - 1:
                 raise
             time.sleep(delay)
             delay *= 2

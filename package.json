@@ -2,6 +2,8 @@
   "name": "litdata-small-file-packing",
   "private": true,
   "scripts": {
+    "gpu:setup": "bash infra/gpu-vm/setup.sh setup",
+    "gpu:verify": "bash infra/gpu-vm/setup.sh verify",
     "setup": "node scripts/setup.mjs",
     "doctor": "node scripts/doctor.mjs",
     "predev": "node scripts/doctor.mjs",
@@ -27,7 +29,7 @@
     "test:api": "cd services/api && .venv/bin/python -m pytest",
     "test:live:b2": "cd services/api && .venv/bin/python -m pytest live_tests -m live -s",
     "check:structure": "cd services/api && .venv/bin/python -m pytest tests/test_structure.py -v",
-    "test:e2e": "pnpm --filter @litdata-small-file-packing/web exec playwright test --project=chromium",
+    "test:e2e": "LITPACK_OFFLINE_E2E=1 pnpm --filter @litdata-small-file-packing/web exec playwright test --project=chromium",
     "test:verify": "pnpm --filter @litdata-small-file-packing/web exec playwright test --project=verify"
   },
   "devDependencies": {

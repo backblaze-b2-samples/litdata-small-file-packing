@@ -27,6 +27,10 @@ from app.config import (  # noqa: E402
     REQUIRED_B2_SETTINGS,
     settings,
 )
+from app.config.cache import configure_torch_cache  # noqa: E402
+
+configure_torch_cache()
+
 from app.runtime import datasets, files, health, metrics, ratelimit, runs  # noqa: E402
 from app.service.files import warm_listing_cache  # noqa: E402
 
@@ -96,6 +100,9 @@ class JSONFormatter(logging.Formatter):
         }
         if hasattr(record, "request_id"):
             log_entry["request_id"] = record.request_id
+        for field in ("error_code", "prefix"):
+            if hasattr(record, field):
+                log_entry[field] = getattr(record, field)
         if record.exc_info and record.exc_info[1]:
             log_entry["exception"] = str(record.exc_info[1])
         return json.dumps(log_entry)
@@ -117,9 +124,9 @@ logger = logging.getLogger("api")
 
 API_TITLE = "LitData Small File Packing API"
 API_DESCRIPTION = (
-    "Local API for the LitData Small File Packing sample: generate small sensor "
-    "files, pack them into LitData chunks on Backblaze B2, inspect items, stream "
-    "batches into training and compare packed reads against one request per file. "
+    "Local API for the LitData Small File Packing sample: import BridgeData V2 RLDS train shards, "
+    "pack and inspect robot steps in LitData chunks on Backblaze B2, predict robot actions, "
+    "and compare packed reads against one request per raw object. "
     "This contract documents the sample's local API, not a hosted public endpoint."
 )
 API_VERSION = "0.1.0"

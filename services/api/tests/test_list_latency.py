@@ -44,8 +44,8 @@ def bucket(monkeypatch):
 def test_dataset_list_reads_statuses_concurrently(bucket, monkeypatch):
     for i in range(8):
         did = f"fleet-{i}"
-        records.write_dataset({"dataset_id": did, "name": did, "description": "", "source": "synthetic",
-                               "raw_prefix": records.synthetic_raw_prefix(did), "item_count": 1, "robots": 1,
+        records.write_dataset({"dataset_id": did, "name": did, "description": "", "source": "bridgedata",
+                               "raw_prefix": records.bridge_raw_prefix(did), "item_count": 1, "robots": 1,
                                "sessions_per_robot": 1, "seed": 7, "labels": [], "created_at": "2026-11-29T00:00:00+00:00",
                                "versions": []})
         bucket.put_json(records.dataset_prefix(did) + "status.json", {"state": "succeeded", "step": "ready", "progress": 1.0, "updated_at": "2026-11-29T00:00:00+00:00"})

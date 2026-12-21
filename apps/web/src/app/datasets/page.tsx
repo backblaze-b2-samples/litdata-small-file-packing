@@ -23,7 +23,7 @@ export default function DatasetsPage() {
         <div className="min-w-0">
           <h1 className="page-title">Datasets</h1>
           <p className="text-sm text-muted-foreground mt-1.5 max-w-prose">
-            Each dataset is a corpus of small camera, lidar and telemetry files plus its LitData-packed versions,
+            Import BridgeData V2 camera frames and browse their LitData-packed versions,
             all stored in B2.
           </p>
         </div>
@@ -39,7 +39,7 @@ export default function DatasetsPage() {
               {[0, 1, 2].map((i) => <Skeleton key={i} className="h-8 w-full" />)}
             </div>
           ) : items.length === 0 ? (
-            <EmptyState icon={Database} title="No datasets yet" description="Create one to generate small sensor files and pack them with LitData." />
+            <EmptyState icon={Database} title="No datasets yet" description="Create one to import BridgeData V2 robot steps and pack them with LitData." />
           ) : (
             <Table>
               <TableHeader>

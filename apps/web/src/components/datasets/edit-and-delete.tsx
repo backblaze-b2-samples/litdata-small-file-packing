@@ -1,10 +1,10 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { AlertTriangle, Trash2 } from "lucide-react";
+import { AlertTriangle, Loader2, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import type { z } from "zod";
 import type { Dataset } from "@litdata-small-file-packing/shared";
@@ -86,7 +86,11 @@ export function EditDatasetForm({ dataset }: { dataset: Dataset }) {
 export function DatasetDangerZone({ dataset }: { dataset: Dataset }) {
   const router = useRouter();
   const remove = useDeleteDataset();
-  const adopted = dataset.source !== "synthetic";
+  const [confirming, setConfirming] = useState(false);
+  const ownsRaw = dataset.source !== "b2";
+  // The API refuses a delete while this dataset has a queued or running job, and
+  // the single job worker cannot stop a job once it started.
+  const busy = isActive(dataset.status);
   const onConfirm = () =>
     remove.mutate(dataset.dataset_id, {
       onSuccess: (r) => {
@@ -94,6 +98,7 @@ export function DatasetDangerZone({ dataset }: { dataset: Dataset }) {
         router.push("/datasets");
       },
       onError: (e) => toast.error("Couldn't delete the dataset", { description: e.message }),
+      onSettled: () => setConfirming(false),
     });
 
   return (
@@ -107,17 +112,28 @@ export function DatasetDangerZone({ dataset }: { dataset: Dataset }) {
           <AlertTitle>Deletes from your bucket</AlertTitle>
           <AlertDescription>
             Removes <code>optimized/{dataset.dataset_id}/</code>, every run report of this dataset
-            {adopted ? "" : `, and the raw files under raw/${dataset.dataset_id}-r01/ and its sibling robots`}.
-            {adopted ? " The adopted raw prefix is left untouched." : ""} There is no undo.
+            {ownsRaw ? ", and the raw files owned by this dataset" : ""}. There is no undo.
           </AlertDescription>
         </Alert>
-        <AlertDialog>
+        {/* Open until the delete settles: a large dataset takes many seconds to delete, and the
+            dialog is the one place that stays on screen whatever the page's scroll position. */}
+        <AlertDialog open={confirming} onOpenChange={(open) => !remove.isPending && setConfirming(open)}>
           <AlertDialogTrigger asChild>
-            <Button variant="destructive" disabled={isActive(dataset.status) || remove.isPending}>
+            <Button
+              variant="destructive"
+              disabled={busy || remove.isPending}
+              aria-describedby={busy ? "delete-dataset-unavailable" : undefined}
+            >
               <Trash2 aria-hidden className="h-3.5 w-3.5" />
-              Delete dataset
+              {remove.isPending ? "Deleting..." : "Delete dataset"}
             </Button>
           </AlertDialogTrigger>
+          {busy && (
+            <p id="delete-dataset-unavailable" className="text-sm text-muted-foreground">
+              Unavailable while this dataset&apos;s import or new version is queued or running. Delete becomes
+              available as soon as that job finishes or fails; a started job cannot be cancelled.
+            </p>
+          )}
           <AlertDialogContent>
             <AlertDialogHeader>
               <AlertDialogTitle>Delete {dataset.name}?</AlertDialogTitle>
@@ -126,10 +142,24 @@ export function DatasetDangerZone({ dataset }: { dataset: Dataset }) {
                 the bucket are not touched.
               </AlertDialogDescription>
             </AlertDialogHeader>
+            {remove.isPending && (
+              <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+                <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />
+                Deleting this dataset&apos;s objects from B2. A large dataset takes a while.
+              </p>
+            )}
             <AlertDialogFooter>
-              <AlertDialogCancel>Cancel</AlertDialogCancel>
-              <AlertDialogAction className={buttonVariants({ variant: "destructive" })} onClick={onConfirm}>
-                Delete
+              <AlertDialogCancel disabled={remove.isPending}>Cancel</AlertDialogCancel>
+              <AlertDialogAction
+                className={buttonVariants({ variant: "destructive" })}
+                disabled={remove.isPending}
+                onClick={(event) => {
+                  event.preventDefault(); // keep the dialog, and its pending state, on screen
+                  onConfirm();
+                }}
+              >
+                {remove.isPending && <Loader2 aria-hidden className="h-3.5 w-3.5 animate-spin motion-reduce:animate-none" />}
+                {remove.isPending ? "Deleting..." : "Delete"}
               </AlertDialogAction>
             </AlertDialogFooter>
           </AlertDialogContent>

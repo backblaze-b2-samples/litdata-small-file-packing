@@ -80,7 +80,7 @@ export function DesignPatterns() {
             <EmptyState
               icon={Inbox}
               title="No datasets yet"
-              description="Create a dataset to generate and pack sensor files."
+              description="Create a dataset to import and pack BridgeData V2 steps."
               action={
                 <Button size="sm" variant="outline">
                   New dataset

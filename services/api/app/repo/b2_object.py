@@ -6,10 +6,9 @@ repo/ layer; the cached S3 client is reused from `b2_client` for connection
 pooling.
 """
 
-from botocore.exceptions import BotoCoreError, ClientError
-
 from app.config import settings
-from app.repo.b2_client import get_s3_client
+from app.repo.b2_client import _split_key, get_s3_client
+from app.repo.b2_errors import storage_operation
 
 
 def get_object_bytes(key: str) -> bytes:
@@ -26,8 +25,6 @@ def get_object_bytes(key: str) -> bytes:
     RuntimeError contract the caller's 502 mapping relies on.
     """
     client = get_s3_client()
-    try:
+    with storage_operation("get_object", _split_key(key)[0]):
         response = client.get_object(Bucket=settings.b2_bucket_name, Key=key)
         return response["Body"].read()
-    except (ClientError, BotoCoreError) as e:
-        raise RuntimeError(f"B2 get_object failed for '{key}': {e}") from e

@@ -7,6 +7,7 @@ Security principles and implementation for LitData Small File Packing.
 
 - **Frontend -> API**: CORS-restricted to configured origins, scoped to `GET/POST/PATCH/DELETE/OPTIONS`. `allow_credentials` is `False` (no cookie/session auth today); enable it only alongside real auth and a tightened origin allowlist.
 - **API and LitData workers -> B2**: Authenticated via `B2_APPLICATION_KEY_ID` + `B2_APPLICATION_KEY`, signature v4. LitData receives the credentials only through `repo/litdata_storage.py::storage_options()`; they are passed to its spawned workers in memory, never written to disk.
+- The inspector, benchmark, and training open LitData through a shared guard. It bounds index reads to 32 MiB and checks the writer's field order, tree layout, chunk metadata and exact `bytes`, `int` and `str` serializer identifiers. The downloader requires that same read-only snapshot when workers open the index.
 - **Client -> B2**: Presigned GETs only: downloads (10-min expiry, `Content-Disposition: attachment`), inline previews, and the checkpoint download (10-min expiry). The browser never writes to B2.
 
 ## Authentication & Multi-Tenancy
@@ -28,12 +29,17 @@ A prefix-scoped key cannot list the bucket root: B2 answers `AccessDenied`. Set
 `/files/stats`) lists only under that prefix, in addition to confining key reads
 and deletes. Without it those two routes fail.
 
+The SDK adapters translate access denials before they reach dataset and job
+responses. Public error details use the key prefix from the app's request.
+Storage failure logs include the operation, a recognized error code, and the
+same prefix. The app discards the provider's diagnostic message and metadata.
+
 ## Prefix-scoped deletes
 
 - `repo/b2_bulk.py::delete_prefix` refuses an empty prefix, a prefix outside
   the sample root, and the sample root itself.
 - Deleting a dataset removes exactly `optimized/<id>/`, each of its runs'
-  `reports/<run-id>/`, and for synthetic datasets `raw/<id>-rNN/` for each of
+  `reports/<run-id>/`, its BridgeData prefix `raw/bridgedata/<id>/`, or for legacy synthetic datasets `raw/<id>-rNN/` for each of
   its own robots (trailing slash included, so a dataset named `fleet` never
   deletes `fleet-rover-r01/`). An adopted raw prefix (source `b2`) is never
   deleted.
@@ -47,7 +53,7 @@ and deletes. Without it those two routes fail.
   the API cannot be asked for an unbounded corpus or an arbitrary worker count.
 - Dataset IDs are slugified names matching `^[a-z0-9][a-z0-9-]{0,48}[a-z0-9]$`;
   run IDs are server-generated. Both are checked before any key is built.
-- An adopted `raw_prefix` must sit inside `<root>raw/` and may not contain `..`.
+- BridgeData raw keys are derived from the dataset ID and validated shard, record, step and camera slot ordinals.
 - Packing re-hashes every raw item against its manifest line and fails the
   version on a mismatch.
 - Run reports record a hardware description (OS, architecture, CPU count),
@@ -68,6 +74,7 @@ and deletes. Without it those two routes fail.
 
 - Presigned URLs force `Content-Disposition: attachment`
 - Prevents inline rendering of stored content (XSS mitigation); the frame preview uses an inline-signed URL for PNGs only
+- Checkpoints use PyTorch weights-only loading, and the sensor decoder disables pickle for NumPy arrays. Offline regression tests verify that neither loader executes pickle payloads.
 
 ## Response Hardening
 

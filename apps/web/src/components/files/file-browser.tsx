@@ -94,6 +94,14 @@ export function FileBrowser() {
   } = useFiles(folder, FILE_LIST_LIMIT);
   // Only used to say how much of the bucket this page is *not* showing.
   const { data: stats } = useFileStats();
+  // The same query as the folder chips (deduplicated): an empty newest-N list under
+  // listed folders is a listing that has not caught up (a cached scan from before
+  // an import started), not an empty bucket.
+  const { data: folderList, isLoading: foldersLoading } = useFolders(folder);
+  const hasSubfolders = (folderList?.folders.length ?? 0) > 0;
+  // An empty list is only "empty" once the folder listing has answered too: while
+  // it loads (for example mid-import), the empty-bucket state would be a false claim.
+  const listing = isLoading || (files.length === 0 && foldersLoading);
   const deleteMutation = useDeleteFile();
   const downloadMutation = useDownloadUrl();
   const downloadingKey = downloadMutation.isPending
@@ -228,9 +236,9 @@ export function FileBrowser() {
             Refresh
           </Button>
         </CardHeader>
-        <CardContent className="p-3" aria-busy={isLoading || isFetching}>
+        <CardContent className="p-3" aria-busy={listing || isFetching}>
           <FolderBar folder={folder} onOpen={openFolder} />
-          {isLoading ? (
+          {listing ? (
             <div className="space-y-2 px-1 py-1">
               {/* Visible language, not `sr-only`: this list needs a full bucket
                   listing (measured 2.8s-21s), and six pulsing bars with no
@@ -248,13 +256,20 @@ export function FileBrowser() {
               onRetry={() => refetch()}
               className="px-4"
             />
+          ) : files.length === 0 && hasSubfolders ? (
+            <EmptyState
+              icon={FolderOpen}
+              title="No recent objects listed yet"
+              description="The folders above hold objects this list has not picked up yet, for example while a dataset import is uploading. Open a folder above to list its objects."
+              className="px-4"
+            />
           ) : files.length === 0 && folder ? (
             <EmptyState icon={FolderOpen} title="No objects in this folder" description={folder} className="px-4" />
           ) : files.length === 0 ? (
             <EmptyState
               icon={FolderOpen}
               title="This bucket is empty"
-              description="Create a dataset to generate raw sensor files and LitData chunks."
+              description="Create a dataset to import BridgeData V2 steps and pack them into LitData chunks."
               action={
                 <Button asChild size="sm">
                   <Link href="/datasets">

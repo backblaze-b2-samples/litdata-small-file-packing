@@ -31,6 +31,8 @@ import { defineConfig, devices } from "@playwright/test";
  * first and miss a v4-only listener entirely.
  */
 const WEB_PORT = process.env.WEB_PORT ?? "3000";
+const OFFLINE = process.env.LITPACK_OFFLINE_E2E === "1";
+const API_URL = "http://127.0.0.1:18080";
 const BASE_URL = process.env.VERIFY_BASE_URL ?? `http://127.0.0.1:${WEB_PORT}`;
 
 export default defineConfig({
@@ -69,7 +71,25 @@ export default defineConfig({
       },
     },
   ],
-  webServer: {
+  webServer: OFFLINE ? [
+    {
+      command: ".venv/bin/python -m uvicorn tests.e2e_app:app --host 127.0.0.1 --port 18080 --lifespan off",
+      cwd: "../../services/api",
+      url: `${API_URL}/health`,
+      env: {
+        PYTHON_DOTENV_DISABLED: "1",
+        AWS_EC2_METADATA_DISABLED: "true",
+        API_CORS_ORIGINS: new URL(BASE_URL).origin,
+      },
+    },
+    {
+      command: "pnpm dev:web",
+      cwd: "../../",
+      url: BASE_URL,
+      timeout: 180_000,
+      env: { PORT: WEB_PORT, NEXT_PUBLIC_API_URL: API_URL, NEXT_TELEMETRY_DISABLED: "1" },
+    },
+  ] : {
     command: "pnpm dev",
     url: BASE_URL,
     // Never kill a dev server a human already had running; start one only when

@@ -38,6 +38,19 @@ def _once() -> ExactlyOnce:
     )
 
 
+def _training_metrics() -> dict:
+    return {
+        "task": "behavior_cloning", "inputs": ["image_0", "state"], "target": "action",
+        "split_counts": {split: {"episodes": 1, "eligible_steps": 5} for split in ("fit", "validation", "held_out")},
+        "selected_epoch": 1, "excluded_no_primary_view": 0,
+        "held_out_mse": 0.125, "held_out_mse_by_dimension": [0.125] * 7,
+        "baseline_mse": 0.5, "baseline_mse_by_dimension": [0.5] * 7,
+        "held_out_gripper_accuracy": 0.8, "baseline_gripper_accuracy": 0.6,
+        "train_loss_curve": [{"epoch": 1, "loss": 0.375}],
+        "validation_loss_curve": [{"epoch": 1, "loss": 0.25}],
+    }
+
+
 def test_train_shows_versions_loss_and_stats_while_running(bucket, monkeypatch, tmp_path):
     seen: dict = {}
 
@@ -56,6 +69,7 @@ def test_train_shows_versions_loss_and_stats_while_running(bucket, monkeypatch, 
             "device": "mps", "steps": 40, "items": 40, "seconds": 1.0, "items_per_second": 123.4,
             "epoch_seconds": None, "gpu_utilization": None, "losses": losses,
             "exactly_once": _once(), "checkpoint_path": ckpt, "dataset_len": 4,
+            **_training_metrics(),
         }
 
     monkeypatch.setattr(training, "train", fake_train)
@@ -141,27 +155,15 @@ def test_benchmark_progress_moves_during_both_read_phases(bucket, monkeypatch):
     assert writes.count(records.report_prefix(RUN_ID) + "status.json") <= 3
 
 
-def test_run_benchmark_reports_each_phase(monkeypatch, tmp_path):
+def test_run_benchmark_reports_each_phase(packed_bridge):
     calls: list[tuple[str, float]] = []
-    manifest = [{"index": i, "keys": [f"k{i}a", f"k{i}b"], "sha256": ""} for i in range(4)]
-
-    def fake_digest(*_a, on_items=None, **_k):
-        for n in (2, 4):
-            on_items(n)
-        return {"pairs": [(i, "", True) for i in range(4)], "seconds": 1.0, "dataset_len": 4}
-
-    def fake_get_many(keys, concurrency=32, counter=None, on_done=None):
-        for n in range(1, len(keys) + 1):
-            on_done(n)
-        return [b"x"] * len(keys)
-
-    monkeypatch.setattr(benchmark, "cache_dir_for", lambda *_a: tmp_path)
-    monkeypatch.setattr(benchmark, "epoch_digest", fake_digest)
-    monkeypatch.setattr(b2_bulk, "get_many", fake_get_many)
-    benchmark.run_benchmark("fleet", 1, manifest, items=None, on_progress=lambda phase, f: calls.append((phase, f)))
-    assert ("packed", 1.0) in calls and ("packed", 0.5) in calls
-    assert ("per_object", 1.0) in calls and ("per_object", 0.125) in calls
-    # The per-file phase is announced before its first GET finishes.
+    benchmark.run_benchmark(
+        packed_bridge.dataset, 1, packed_bridge.manifest,
+        items=None, batch_size=2, num_workers=0, on_progress=lambda phase, f: calls.append((phase, f)),
+    )
+    assert ("packed", 1.0) in calls and ("packed", 2 / len(packed_bridge.manifest)) in calls
+    raw_count = sum(1 + len(entry["cameras"]) for entry in packed_bridge.manifest)
+    assert ("per_object", 1.0) in calls and ("per_object", 1 / raw_count) in calls
     assert calls.index(("per_object", 0.0)) == calls.index(("packed", 1.0)) + 1
 
 
@@ -190,6 +192,7 @@ def test_run_page_tiles_and_loss_match_the_status_line_while_b2_lags(bucket, mon
             "device": "mps", "steps": 150, "items": 150, "seconds": 1.0, "items_per_second": 50.0,
             "epoch_seconds": None, "gpu_utilization": None, "losses": losses,
             "exactly_once": _once(), "checkpoint_path": ckpt, "dataset_len": 4,
+            **_training_metrics(),
         }
 
     monkeypatch.setattr(training, "train", fake_train)
@@ -248,6 +251,7 @@ def test_succeeded_status_is_never_served_beside_the_live_report(bucket, monkeyp
             "device": "cpu", "steps": 40, "items": 40, "seconds": 1.0, "items_per_second": 151.0,
             "epoch_seconds": 14.5, "gpu_utilization": None, "losses": losses,
             "exactly_once": _once(), "checkpoint_path": ckpt, "dataset_len": 4,
+            **_training_metrics(),
         }
 
     monkeypatch.setattr(records, "set_status", spy)
@@ -256,14 +260,18 @@ def test_succeeded_status_is_never_served_beside_the_live_report(bucket, monkeyp
     runs.run_job(_report("train", batch_size=64, num_workers=0, max_steps=40, full_epoch=True))
 
     final = seen["at_success"]
+    assert final.task == "behavior_cloning"
+    assert final.selected_epoch == 1
+    assert final.held_out_mse == 0.125
+    assert final.validation_loss_curve[0].loss == 0.25
+    assert final.checkpoint_key == f"reports/{RUN_ID}/checkpoint.pt"
     assert final.items_per_second == 151.0
     assert final.training_epoch_seconds == 14.5
     assert final.exactly_once is not None
 
 
 def test_train_wrap_up_after_the_last_step_advances_the_stage(bucket, monkeypatch, tmp_path):
-    """After "step 200/200" the run stopped workers, checked exactly-once, saved and
-    uploaded the checkpoint and wrote the report for 16-80 s with the line unchanged."""
+    """Keep the loss curve visible during held-out evaluation and checkpoint upload."""
     seen: list[tuple[str, float]] = []
     prefix = records.report_prefix(RUN_ID)
 
@@ -274,7 +282,8 @@ def test_train_wrap_up_after_the_last_step_advances_the_stage(bucket, monkeypatc
     def fake_train(*_a, on_step, on_stage, **_k):
         losses = [(s, 1.0 / s) for s in range(1, 51)]
         on_step({"step": 50, "total": 50, "losses": losses, "items_per_second": 1.0, "device": "cpu"})
-        on_stage("all 50 steps done, stopping the DataLoader workers", "cpu")
+        on_stage("evaluating the selected checkpoint on held-out episodes", "cpu")
+        assert reports.read_loss(RUN_ID)[-1].step == 50
         snapshot()
         ckpt = tmp_path / "checkpoint.pt"
         ckpt.write_bytes(b"x" * 2_000_000)
@@ -282,6 +291,7 @@ def test_train_wrap_up_after_the_last_step_advances_the_stage(bucket, monkeypatc
             "device": "cpu", "steps": 50, "items": 50, "seconds": 1.0, "items_per_second": 1.0,
             "epoch_seconds": None, "gpu_utilization": None, "losses": losses,
             "exactly_once": _once(), "checkpoint_path": ckpt, "dataset_len": 4,
+            **_training_metrics(),
         }
 
     real_write_metrics, real_write_report = reports.write_metrics, reports.write_report
@@ -306,9 +316,9 @@ def test_train_wrap_up_after_the_last_step_advances_the_stage(bucket, monkeypatc
     runs.run_job(_report("train", batch_size=64, num_workers=0, max_steps=50, full_epoch=False))
 
     steps = [s for s, _ in seen]
-    wrap_up = steps[steps.index("train on fleet v1: all 50 steps done, stopping the DataLoader workers"):]
+    wrap_up = steps[steps.index("train on fleet v1: evaluating the selected checkpoint on held-out episodes"):]
     assert wrap_up == [
-        "train on fleet v1: all 50 steps done, stopping the DataLoader workers",
+        "train on fleet v1: evaluating the selected checkpoint on held-out episodes",
         "writing the loss metrics to B2",
         "uploading the checkpoint to B2 (2.0 MB)",
         "writing the run report to B2",
@@ -341,3 +351,33 @@ def test_benchmark_per_file_phase_shows_at_once_after_the_packed_epoch(bucket, m
         "one GET per raw file: 0%",
         "one GET per raw file: 1%",
     ]
+
+
+def test_train_bar_moves_through_the_fit_set_statistics_pass_and_epoch_one(bucket, monkeypatch, tmp_path):
+    """The bar sat at 5% through the stream open, the statistics pass (a full ordered
+    read of the packed steps) and epoch 1, then jumped to 80% at the first poll after it."""
+    prefix = records.report_prefix(RUN_ID)
+    progress: list[float] = []
+
+    def fake_train(*_a, on_step, on_stage, **_k):
+        on_stage("opening the ordered BridgeData stream", "mps")
+        for n in (0, 320, 640, 960):
+            on_stage(f"checking packed steps: {n} of 1,000 steps", "mps", n / 1000)
+            progress.append(records.get_status(prefix).progress)
+        on_stage("fitting epoch 1 on BridgeData steps", "mps")
+        progress.append(records.get_status(prefix).progress)
+        losses: list[tuple[int, float]] = []
+        for step in (1, 2, 10, 20):
+            losses = [(s, 1.0) for s in range(1, step + 1)]
+            on_step({"step": step, "total": 200, "losses": losses, "items_per_second": 1.0, "device": "mps"})
+            progress.append(records.get_status(prefix).progress)
+        raise RuntimeError("stop after epoch 1 started")
+
+    monkeypatch.setattr(training, "train", fake_train)
+    with pytest.raises(RuntimeError):
+        runs.run_job(_report("train", batch_size=64, num_workers=0, max_steps=200, full_epoch=False))
+
+    statistics, steps = progress[:4], progress[5:]
+    assert statistics == sorted(statistics) and statistics[0] == pytest.approx(0.05) and statistics[-1] > 0.2
+    # Step 1 never moves the bar back below the statistics pass, and each step moves it on.
+    assert progress == sorted(progress) and len(set(steps)) == len(steps)

@@ -1,4 +1,4 @@
-"""Run reports in B2: `reports/<run-id>/report.json`, `metrics.jsonl`, `checkpoint.pt`, `status.json`."""
+"""Training and benchmark reports, loss metrics and checkpoints stored in B2."""
 
 import json
 import os
@@ -20,9 +20,12 @@ _live_lock = threading.Lock()
 _live: dict[str, tuple[dict, list[tuple[int, float]]]] = {}
 
 
-def set_live(run_id: str, report: dict, losses: list[tuple[int, float]]) -> None:
+def set_live(run_id: str, report: dict, losses: list[tuple[int, float]] | None = None) -> None:
+    """Update the live report and keep the last loss points during stage transitions."""
     with _live_lock:
-        _live[run_id] = (dict(report), list(losses))
+        previous = _live.get(run_id)
+        points = list(losses) if losses is not None else previous[1] if previous else []
+        _live[run_id] = (dict(report), points)
 
 
 def clear_live(run_id: str) -> None:

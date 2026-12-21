@@ -8,6 +8,7 @@ const base: JobStatus = {
   step: "waiting for the job worker",
   progress: 0,
   message: null,
+  error: null,
   updated_at: "2026-11-29T00:00:00Z",
   queue_position: null,
   waiting_behind: null,

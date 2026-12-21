@@ -65,7 +65,7 @@ export function RunsTable({ runs, showDataset = true }: { runs: RunSummary[]; sh
               <JobStatusBadge status={r.status} />
             </TableCell>
             <TableCell className="uppercase text-xs">{r.device ?? "n/a"}</TableCell>
-            <TableCell className="text-right tabular-nums">{formatRate(r.items_per_second)}</TableCell>
+            <TableCell className="text-right tabular-nums">{formatRate(r.items_per_second, r.kind === "train" ? "samples/s" : "items/s")}</TableCell>
             <TableCell className="text-right tabular-nums">
               {r.final_loss === null ? "n/a" : r.final_loss.toFixed(3)}
             </TableCell>

@@ -50,6 +50,8 @@ const CI_JOBS = ["verify-agent-docs", "verify-api", "verify-web"];
  *  chain lives in package.json and must not be pasted into docs. */
 const DOCUMENTED_COMMANDS = [
   "pnpm run setup",
+  "pnpm gpu:setup",
+  "pnpm gpu:verify",
   "pnpm check:agent-docs",
   "pnpm wait-ready",
   "pnpm contract:export",
@@ -68,6 +70,8 @@ const DOCUMENTED_COMMANDS = [
 const SCRIPT_ENTRY_POINTS = {
   "check:agent-docs": "scripts/check-agent-docs.mjs",
   setup: "scripts/setup.mjs",
+  "gpu:setup": "infra/gpu-vm/setup.sh setup",
+  "gpu:verify": "infra/gpu-vm/setup.sh verify",
   doctor: "scripts/doctor.mjs",
   "wait-ready": "scripts/wait-ready.mjs",
 };
@@ -200,7 +204,7 @@ export function checkGateClaims(packageJsonText, ciText, docSurfaces) {
       return;
     }
 
-    failures.push(`${message} — ${detail}`);
+    failures.push(`${message} - ${detail}`);
   };
 
   if (packageJsonText) {
@@ -209,7 +213,7 @@ export function checkGateClaims(packageJsonText, ciText, docSurfaces) {
       passes.push("package.json is valid JSON");
     } catch (error) {
       failures.push(
-        `package.json is valid JSON — parse failed: ${error.message}`,
+        `package.json is valid JSON - parse failed: ${error.message}`,
       );
     }
   }

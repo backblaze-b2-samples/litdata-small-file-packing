@@ -53,6 +53,16 @@ export function ComparisonBars({ packed, perObject }: { packed: ReadSide; perObj
           ))}
         </TableBody>
       </Table>
+      {sides.some((side) => side.sha256) && (
+        <dl className="space-y-2 text-xs">
+          {sides.map((side) => (
+            <div key={side.method}>
+              <dt>{LABEL[side.method] ?? side.method} SHA-256 ({side.checksum_mismatches} checksum mismatches)</dt>
+              <dd className="break-all font-mono text-muted-foreground">{side.sha256}</dd>
+            </div>
+          ))}
+        </dl>
+      )}
       <ul className="space-y-1 text-xs text-muted-foreground">
         {sides.map((s) => (
           <li key={s.method}>

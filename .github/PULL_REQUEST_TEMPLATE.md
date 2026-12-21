@@ -27,20 +27,15 @@
 ## UI evidence
 
 <!-- Add screenshots or screen recordings for UI changes. Write "N/A - no UI changes" when not relevant.
-     Redact credentials, `.env` contents, and API keys before attaching anything — screenshots are a leak
+     Redact credentials, `.env` contents, and API keys before attaching anything - screenshots are a leak
      surface (AGENTS.md section 12). -->
 
 ## Docs
 
-- [ ] Updated relevant docs in this PR (see the doc update mapping in AGENTS.md section 9)
-- [ ] N/A - no docs needed because:
+- Updated relevant docs in this PR (see the doc update mapping in AGENTS.md section 9)
+- N/A - no docs needed because:
 
 ## Risk / rollback
 
 - Risk:
 - Rollback:
-
-## Review ownership
-
-<!-- Request the appropriate reviewer manually. Current repo-wide ownership status is documented in
-     `docs/dev-workflows.md` under "Review ownership". -->

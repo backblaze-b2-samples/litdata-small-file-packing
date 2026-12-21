@@ -90,11 +90,8 @@ export function VersionsCard({ dataset }: { dataset: Dataset }) {
           <TableBody>
             {dataset.versions.map((v) => (
               <TableRow key={v.version}>
-                <TableCell>
-                  <div className="font-medium">v{v.version}</div>
-                  <div className="font-mono text-[11px] text-muted-foreground break-all">{v.uri}</div>
-                </TableCell>
-                <TableCell><JobStatusBadge status={{ state: v.status, step: "", progress: 0, message: null, updated_at: v.created_at, queue_position: null, waiting_behind: null }} /></TableCell>
+                <TableCell className="font-medium">v{v.version}</TableCell>
+                <TableCell><JobStatusBadge status={{ state: v.status, step: "", progress: 0, message: null, error: null, updated_at: v.created_at, queue_position: null, waiting_behind: null }} /></TableCell>
                 <TableCell>{v.chunk_bytes}</TableCell>
                 <TableCell className="text-right tabular-nums">{v.chunk_count ?? "n/a"}</TableCell>
                 <TableCell className="text-right tabular-nums">{v.item_count?.toLocaleString("en-US") ?? "n/a"}</TableCell>

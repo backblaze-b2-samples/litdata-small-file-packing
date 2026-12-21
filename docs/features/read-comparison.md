@@ -2,7 +2,7 @@
 # Feature: Read Comparison
 
 ## Purpose
-Measure, on the same items, one cold packed epoch against one GET per raw file, so the cost of the small-file layout is a number instead of a claim.
+Measure, on the same RLDS steps, one cold packed epoch against one GET per retained JPEG and one GET per step JSON, so the cost of the small-file layout is a number instead of a claim.
 
 ## Used By
 - UI: `/datasets/[id]` run panel (kind "Benchmark reads"), results on `/runs/[id]`, latest result on the dashboard
@@ -21,12 +21,13 @@ Measure, on the same items, one cold packed epoch against one GET per raw file, 
 - `RunCreate`: benchmark_items (500, 2,000, all), per_object_concurrency (8, 32, 64), batch_size, num_workers. The run panel shows and requires the two benchmark fields only for a benchmark and does not send max_steps or full_epoch
 
 ## Outputs
-- `report.json` `packed` and `per_object`: items, bytes, requests, request-count method, seconds, items/s; exactly-once result when all items were read
+- Each side in `report.json` records items, bytes, requests, the counting method, seconds, items per second, a SHA-256 digest and the number of checksum mismatches.
+- The packed path hashes the JPEG bytes and reconstructed canonical JSON for each step. The raw path hashes the GET bodies and validates each object digest. Each side reports a digest of its step checksums in stored index order. The exactly-once check validates IDs, counts and step checksums against the manifest for full and partial runs.
 
 ## Flow
 - Clear `<cache>/bench/<id>/v<n>/`, then stream with `StreamingDataLoader` (no shuffle) until N items are yielded; record which indices came back.
-- Packed requests: for every file LitData fetched into the cold cache, 1 HEAD + 1 GET (or 1 ranged GET per 8 MiB part above 8 MiB), which is what boto3 `download_file` sends. The report labels this method.
-- Per object: fetch exactly the same items' raw files, one `get_object` per file, at the chosen concurrency. Requests are counted exactly with a botocore `before-send` hook scoped to the benchmark's own threads.
+- The packed count combines one logical index GET with an estimate for chunks in the cold cache. The estimate uses one HEAD and one GET per chunk, or one ranged GET per 8 MiB part above 8 MiB. Retries are excluded.
+- Per object: fetch exactly the same steps' JPEG and JSON objects, one `get_object` per object, at the chosen concurrency. Requests are counted exactly with a botocore `before-send` hook scoped to the benchmark's own threads.
 
 ## Edge Cases
 - Prefetched chunks beyond the N items still count on the packed side: that is real cost.
@@ -43,7 +44,7 @@ Measure, on the same items, one cold packed epoch against one GET per raw file, 
 - Focused verify command: `cd services/api && .venv/bin/python -m pytest tests/test_datasets_api.py -k accounting`
 - Default pre-PR verify command: `pnpm verify`
 - Full local verify command: `pnpm verify:full` when E2E/live prerequisites apply
-- Pass criteria: per-object requests are at least 3 per item; packed requests are a small fraction of that
+- On intact BridgeData fixtures, both digests match and the raw path sends one GET per object. Damage to either raw object type or the packed step produces a mismatch in the persisted report.
 
 ## Related Docs
 - [README.md](../../README.md)

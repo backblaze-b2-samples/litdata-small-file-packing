@@ -1,15 +1,17 @@
-"""Dataset lifecycle: create (generate or adopt raw files, then pack v1), read, edit, re-pack, delete."""
+"""Dataset lifecycle: import BridgeData and pack v1, read, edit, re-pack, delete."""
 
 import logging
 import shutil
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from collections.abc import Callable
+from concurrent.futures import Future, ThreadPoolExecutor
 
-from app.repo import b2_bulk
+from app.repo import b2_bulk, bridgedata
 from app.repo.litdata_storage import cache_root
 from app.service import jobs, records, reports, streaming
+from app.service.bridge_import import BridgePreparation
+from app.types.bridgedata import RLDS_UPLOAD_CONCURRENCY, BridgeShard
 from app.types.datasets import (
-    LABELS,
     Dataset,
     DatasetCreate,
     DatasetList,
@@ -58,33 +60,74 @@ def _ensure_idle(dataset_id: str) -> None:
         raise DatasetConflictError("A job is still running for this dataset; wait for it to finish")
 
 
-def _validated_raw_prefix(raw_prefix: str | None) -> str:
-    prefix = (raw_prefix or "").strip()
-    if prefix and not prefix.endswith("/"):
-        prefix += "/"
-    if not prefix or not records.inside_root(prefix) or not prefix.startswith(records.raw_root()):
-        raise DatasetError(f"raw_prefix must sit inside {records.raw_root()} (the sample's raw root)")
-    return prefix
+def require_bridge_record(dataset_id: str) -> dict:
+    record = require_record(dataset_id)
+    if record["source"] != "bridgedata":
+        raise DatasetConflictError("This legacy dataset can only be deleted")
+    return record
+
+
+def read_step_manifest(dataset_id: str) -> tuple[dict, ...]:
+    try:
+        return records.read_manifest(dataset_id)
+    except records.UnsupportedManifest as error:
+        raise DatasetConflictError(str(error)) from None
+
+
+def select_shards(count: int) -> tuple[BridgeShard, ...]:
+    catalog = bridgedata.load_shard_catalog()
+    if not 1 <= count <= len(catalog):
+        raise DatasetError(f"BridgeData shard count must be between 1 and {len(catalog)}")
+    return catalog[:count]
 
 
 def create_dataset(req: DatasetCreate) -> Dataset:
+    dataset, _ = queue_bridge_dataset(req)
+    return dataset
+
+
+def queue_bridge_dataset(
+    req: DatasetCreate, *, force_fresh: bool = False, upload_concurrency: int = RLDS_UPLOAD_CONCURRENCY,
+    shards: tuple[BridgeShard, ...] | None = None,
+) -> tuple[Dataset, Future[BridgePreparation | None]]:
+    """Queue a verified RLDS import and pack the first version."""
+    def finish(dataset_id, manifest, staging):
+        return jobs.pack_version(dataset_id, 1, manifest, req.chunk_bytes, req.optimize_workers, staging=staging)
+
+    return queue_rlds_dataset(
+        req, finish, allow_download=True, force_fresh=force_fresh, upload_concurrency=upload_concurrency, shards=shards,
+    )
+
+
+def queue_rlds_dataset(
+    req: DatasetCreate, finish: jobs.RldsCompletion, *, allow_download: bool = False,
+    force_fresh: bool = False, upload_concurrency: int = RLDS_UPLOAD_CONCURRENCY,
+    shards: tuple[BridgeShard, ...] | None = None,
+) -> tuple[Dataset, Future[BridgePreparation | None]]:
+    """Queue raw RLDS staging with a caller-supplied version completion operation."""
+    if shards is None:
+        shards = select_shards(req.shard_count)
+    return _queue_creation(req, jobs.bridge_dataset_job, finish, shards, allow_download, force_fresh, upload_concurrency)
+
+
+def _queue_creation(req: DatasetCreate, job: Callable, *job_args) -> tuple[Dataset, Future]:
+    with _enqueue_lock:
+        return _create_and_submit(req, job, *job_args)
+
+
+def _create_and_submit(req: DatasetCreate, job: Callable, *job_args) -> tuple[Dataset, Future]:
     dataset_id = records.slugify(req.name)
     if not records.valid_id(dataset_id):
         raise DatasetError("Name must contain at least two letters or digits")
     if records.read_dataset(dataset_id) is not None:
         raise DatasetConflictError(f"A dataset named '{dataset_id}' already exists")
-    synthetic = req.source == "synthetic"
     record = {
         "dataset_id": dataset_id,
         "name": req.name.strip(),
         "description": req.description.strip(),
         "source": req.source,
-        "raw_prefix": records.synthetic_raw_prefix(dataset_id) if synthetic else _validated_raw_prefix(req.raw_prefix),
-        "item_count": req.item_count if synthetic else 0,
-        "robots": req.robots,
-        "sessions_per_robot": req.sessions_per_robot,
-        "seed": req.seed,
-        "labels": list(LABELS),
+        "raw_prefix": records.bridge_raw_prefix(dataset_id),
+        "item_count": 0,
         "created_at": records.now().isoformat(),
         "versions": [jobs.queued_version(dataset_id, 1, req.chunk_bytes)],
     }
@@ -92,9 +135,12 @@ def create_dataset(req: DatasetCreate) -> Dataset:
     prefix = records.dataset_prefix(dataset_id)
     records.set_status(prefix, "queued", "waiting for the job worker", 0.0)
     ref = JobRef(kind="dataset", id=dataset_id, label=f"pack {dataset_id} v1")
-    jobs.submit(jobs.create_dataset_job, record, req.chunk_bytes, req.optimize_workers, prefix=prefix, ref=ref)
-    logger.info("Dataset queued: %s (%s, %d items)", dataset_id, req.source, record["item_count"])
-    return to_model(record)
+    future = jobs.submit(
+        job, record, req.chunk_bytes, *job_args,
+        prefix=prefix, ref=ref,
+    )
+    logger.info("BridgeData dataset queued: %s", dataset_id)
+    return to_model(record), future
 
 
 def list_datasets(cursor: str | None = None, limit: int = 50) -> DatasetList:
@@ -117,7 +163,7 @@ def get_dataset(dataset_id: str) -> Dataset:
 
 
 def update_dataset(dataset_id: str, req: DatasetUpdate) -> Dataset:
-    require_record(dataset_id)
+    require_bridge_record(dataset_id)
 
     def change(record: dict) -> None:
         if req.name is not None:
@@ -153,23 +199,30 @@ def create_version(dataset_id: str, req: VersionCreate) -> DatasetVersion:
     version row; the status the job persists when it starts) happen off the
     request path: under bulk load each B2 PUT took seconds, and the dialog sat
     on a disabled "Queuing..." button for ~8 s waiting for them."""
-    record = require_record(dataset_id)
+    record = require_bridge_record(dataset_id)
     prefix = records.dataset_prefix(dataset_id)
     with _enqueue_lock:  # two fast clicks must not both pass the idle check
         _ensure_idle(dataset_id)
-        if not any(v["status"] == "succeeded" for v in record["versions"]) and not records.read_manifest(dataset_id):
+        manifest = read_step_manifest(dataset_id)
+        if not manifest and not any(v["status"] == "succeeded" for v in record["versions"]):
             raise DatasetConflictError("The dataset has no raw manifest yet")
         version_no = max((v["version"] for v in record["versions"]), default=0) + 1
         queued = jobs.queued_version(dataset_id, version_no, req.chunk_bytes)
         records.set_status(prefix, "queued", f"v{version_no} waiting for the job worker", 0.0, persist=False)
     _bookkeeping.submit(_add_queued_version, dataset_id, queued)
     ref = JobRef(kind="dataset", id=dataset_id, label=f"pack {dataset_id} v{version_no}")
-    jobs.submit(jobs.new_version_job, dataset_id, version_no, req.chunk_bytes, req.optimize_workers, prefix=prefix, ref=ref)
+    selected_count = record["item_count"]
+    jobs.submit(
+        jobs.new_version_job, dataset_id, version_no, req.chunk_bytes, req.optimize_workers, selected_count,
+        prefix=prefix, ref=ref,
+    )
     return DatasetVersion.model_validate(queued)
 
 
 def owned_raw_prefixes(record: dict) -> list[str]:
     """Raw prefixes this dataset created (one per robot). Adopted raw prefixes are never owned."""
+    if record["source"] == "bridgedata":
+        return [records.bridge_raw_prefix(record["dataset_id"])]
     if record["source"] != "synthetic":
         return []
     base = records.raw_root() + record["dataset_id"]

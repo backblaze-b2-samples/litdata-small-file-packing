@@ -1,4 +1,6 @@
+import ipaddress
 import socket
+from types import SimpleNamespace
 
 import pytest
 from httpx import ASGITransport, AsyncClient
@@ -8,30 +10,38 @@ from main import app
 
 @pytest.fixture(autouse=True)
 def deny_external_network(monkeypatch):
-    """Normal API tests are hermetic; live service checks live outside tests/.
+    """Block external connections in normal API tests and permit local IPC."""
+    install_network_guard(monkeypatch)
 
-    Only *external* connections are rejected. Loopback stays open so in-process
-    localhost servers and platform event-loop self-pipes (e.g. asyncio's
-    socketpair emulation on Windows) keep working — the goal is to block real
-    B2/external traffic, not all sockets."""
 
-    real_connect = socket.socket.connect
-    loopback_hosts = {"127.0.0.1", "::1", "localhost", ""}
+def install_network_guard(monkeypatch):
+    message = "External network access is forbidden in normal API tests; mock the repo boundary"
 
-    def blocked_connect(self, address, *args, **kwargs):
-        # Unix-domain sockets are local IPC, never network: on Linux, PyTorch's
-        # DataLoader workers hand tensors back over one (multiprocessing's
-        # resource sharer), so blocking them breaks multi-worker tests on CI.
-        if getattr(socket, "AF_UNIX", None) is not None and self.family == socket.AF_UNIX:
-            return real_connect(self, address, *args, **kwargs)
-        host = address[0] if isinstance(address, (tuple, list)) else address
-        if host in loopback_hosts:
-            return real_connect(self, address, *args, **kwargs)
-        raise AssertionError(
-            "External network access is forbidden in normal API tests; mock the repo boundary"
-        )
+    def is_loopback(host):
+        if host in (None, "", "localhost", b"localhost"):
+            return True
+        try:
+            return ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            return False
 
-    monkeypatch.setattr(socket.socket, "connect", blocked_connect)
+    def guard_connect(connect):
+        def blocked_connect(sock, address, *args, **kwargs):
+            if sock.family != socket.AF_UNIX and not is_loopback(address[0]):
+                raise AssertionError(message)
+            return connect(sock, address, *args, **kwargs)
+        return blocked_connect
+
+    real_lookup = socket.getaddrinfo
+
+    def blocked_lookup(host, *args, **kwargs):
+        if not is_loopback(host):
+            raise AssertionError(message)
+        return real_lookup(host, *args, **kwargs)
+
+    monkeypatch.setattr(socket.socket, "connect", guard_connect(socket.socket.connect))
+    monkeypatch.setattr(socket.socket, "connect_ex", guard_connect(socket.socket.connect_ex))
+    monkeypatch.setattr(socket, "getaddrinfo", blocked_lookup)
 
 
 @pytest.fixture
@@ -39,6 +49,51 @@ async def client():
     transport = ASGITransport(app=app)
     async with AsyncClient(transport=transport, base_url="http://test") as ac:
         yield ac
+
+
+@pytest.fixture
+def packed_bridge(monkeypatch, tmp_path, request):
+    """Run the production BridgeData pack against fixture RLDS shards and an in-memory B2."""
+    from app.config import settings
+    from app.repo import bridgedata
+    from app.service import bridge_import, bridge_steps, packing, records, streaming
+    from tests.bridge_fixture import install_rlds_catalog
+    from tests.fake_b2 import FakeBucket, install_litdata_bucket
+
+    monkeypatch.setattr(settings, "sample_root_prefix", "litdata/private-run/phase/")
+    monkeypatch.setattr(settings, "b2_bucket_name", "fixture-bucket")
+    monkeypatch.setattr(settings, "litdata_cache_dir", str(tmp_path / "cache"))
+    bucket = FakeBucket().install(monkeypatch)
+    mode = getattr(request, "param", None)
+    training = mode == "training"
+    if mode == "workers":
+        monkeypatch.setitem(packing.CHUNK_BYTES, "4MB", 7100)
+    pins = install_rlds_catalog(monkeypatch, tmp_path, shard_count=1, training=training)
+    dataset = "bridge-fixture"
+    raw_prefix = records.bridge_raw_prefix(dataset)
+    staging = tmp_path / "staging"
+    manifest = bridge_import.stage_rlds_steps(
+        ((pin, bridgedata.download_shard(pin, allow_download=False)) for pin in pins), dataset, staging, lambda _: None,
+    )
+    for entry in manifest:
+        for _, obj in bridge_steps.step_objects(entry):
+            bucket.put_bytes(obj["key"], (staging / obj["key"]).read_bytes())
+    version = packing.optimize_version(
+        dataset, 1, manifest if training else list(reversed(manifest)), staging=staging,
+        chunk_bytes="4MB", num_workers=1,
+    )
+    records.write_dataset({
+        "dataset_id": dataset, "source": "bridgedata", "raw_prefix": raw_prefix, "versions": [version],
+    })
+    records.write_manifest(dataset, manifest)
+    index_key = records.index_key(dataset, 1)
+    requests = install_litdata_bucket(bucket, monkeypatch)
+    yield SimpleNamespace(
+        bucket=bucket, dataset=dataset, manifest=manifest, requests=requests, index_key=index_key,
+        raw_prefix=raw_prefix,
+    )
+    streaming.forget_dataset(dataset)
+    records.read_manifest.cache_clear()
 
 
 @pytest.fixture(autouse=True)
@@ -57,7 +112,7 @@ def clear_list_cache():
 
 @pytest.fixture(autouse=True)
 def reset_rate_limiter():
-    """Reset the per-IP rate-limit counters before each test — otherwise the
+    """Reset the per-IP rate-limit counters before each test , otherwise the
     whole suite shares one client IP and accumulates hits across tests."""
     from app.runtime import ratelimit
 
@@ -107,3 +162,16 @@ def isolate_download_counter(tmp_path, monkeypatch):
     monkeypatch.setattr(settings, "download_count_file", str(counter_path))
     monkeypatch.setattr(counter, "_count", 0)
     yield
+
+
+@pytest.fixture
+def staged_rlds(monkeypatch, tmp_path):
+    from app.service import bridge_import
+    from tests.bridge_fixture import patch_placeholder, pinned_step_shard
+
+    patch_placeholder(monkeypatch)
+    path = tmp_path / "sample.tfrecord"
+    shard = pinned_step_shard(path)
+    staging = tmp_path / "raw-staging"
+    manifest = bridge_import.stage_rlds_steps(((shard, path),), "rlds-sample", staging, lambda _: None)
+    return SimpleNamespace(staging=staging, manifest=manifest, shard=shard, path=path)

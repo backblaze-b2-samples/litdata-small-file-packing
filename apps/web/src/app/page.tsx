@@ -14,7 +14,7 @@ export default function DashboardPage() {
         <div>
           <h1 className="page-title">Dashboard</h1>
           <p className="text-sm text-muted-foreground mt-1.5 max-w-prose">
-            Small sensor files packed into LitData chunks on Backblaze B2: totals, the latest throughput and the latest
+            BridgeData V2 robot steps packed into LitData chunks on Backblaze B2: totals, the latest throughput and the latest
             read comparison.
           </p>
         </div>

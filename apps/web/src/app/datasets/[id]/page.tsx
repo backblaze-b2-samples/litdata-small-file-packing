@@ -33,6 +33,16 @@ export default function DatasetPage() {
   if (error) return <ErrorState error={error} onRetry={() => refetch()} />;
   if (isLoading || !dataset) return <Skeleton className="h-96 w-full" />;
 
+  if (dataset.source !== "bridgedata") {
+    return (
+      <div className="space-y-6">
+        <h1 className="page-title">{dataset.name}</h1>
+        <p className="text-sm text-muted-foreground">This legacy dataset is available for deletion.</p>
+        <DatasetDangerZone dataset={dataset} />
+      </div>
+    );
+  }
+
   const ready = dataset.versions.filter((v) => v.status === "succeeded").map((v) => v.version);
   const version = picked !== undefined && ready.includes(picked) ? picked : ready[ready.length - 1];
   const readyItems = dataset.versions.find((v) => v.version === version)?.item_count ?? dataset.item_count;
@@ -41,10 +51,8 @@ export default function DatasetPage() {
 
   const startRun = (kind: RunKindRequest["kind"]) => {
     if (nextVersion !== null) setPicked(nextVersion);
+    // The Run panel scrolls itself into view and focuses Start run once it has applied the request.
     setRunRequest({ kind, at: Date.now() });
-    const panel = document.getElementById("run-panel");
-    panel?.scrollIntoView({ behavior: "smooth", block: "start" });
-    panel?.focus({ preventScroll: true });
   };
 
   return (
@@ -88,13 +96,9 @@ export default function DatasetPage() {
             </div>
           )}
           <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-3">
-            <div><dt className="text-muted-foreground">Source</dt><dd className="capitalize">{dataset.source}</dd></div>
-            <div><dt className="text-muted-foreground">Items</dt><dd className="tabular-nums">{dataset.item_count.toLocaleString("en-US")} ({(dataset.item_count * 3).toLocaleString("en-US")} files)</dd></div>
-            <div><dt className="text-muted-foreground">Robots x sessions</dt><dd>{dataset.robots} x {dataset.sessions_per_robot}</dd></div>
-            <div><dt className="text-muted-foreground">Seed</dt><dd className="font-mono">{dataset.seed}</dd></div>
-            <div><dt className="text-muted-foreground">Labels</dt><dd>{dataset.labels.join(", ")}</dd></div>
+            <div><dt className="text-muted-foreground">Source</dt><dd>BridgeData V2</dd></div>
+            <div><dt className="text-muted-foreground">Frames</dt><dd>{dataset.item_count.toLocaleString("en-US")}</dd></div>
             <div><dt className="text-muted-foreground">Created</dt><dd>{formatDate(dataset.created_at)}</dd></div>
-            <div className="sm:col-span-3"><dt className="text-muted-foreground">Raw prefix</dt><dd className="font-mono text-xs break-all">{dataset.raw_prefix}</dd></div>
           </dl>
         </CardContent>
       </Card>

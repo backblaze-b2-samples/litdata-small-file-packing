@@ -1,4 +1,5 @@
 import json
+import os
 from pathlib import Path
 
 from pydantic import field_validator
@@ -61,7 +62,7 @@ class Settings(BaseSettings):
     # whole object in memory to recompute checksums and image fields.
     max_file_size: int = 100 * 1024 * 1024  # 100MB
 
-    # Root key prefix for everything this sample writes: raw sensor files
+    # Root key prefix for everything this sample writes: raw step objects
     # (`raw/`), LitData datasets (`optimized/`) and run reports (`reports/`).
     # Must sit inside ALLOWED_KEY_PREFIX when that is set (checked at startup).
     sample_root_prefix: str = "litdata/"
@@ -154,4 +155,4 @@ class Settings(BaseSettings):
         return [o.strip() for o in self.api_cors_origins.split(",") if o.strip()]
 
 
-settings = Settings()
+settings = Settings(_env_file=None) if os.environ.get("PYTHON_DOTENV_DISABLED") == "1" else Settings()

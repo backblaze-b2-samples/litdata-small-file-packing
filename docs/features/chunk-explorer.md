@@ -20,16 +20,16 @@ Show what LitData actually wrote for one dataset version, and the raw small file
 
 ## Outputs
 - `ChunkList`: per chunk the key, size, item count and position range (from `index.json` in order; shown as "Positions"), plus the `index.json` and `version.json` keys
-- `RawFileList`: one page of raw keys with size and modified time; `next_cursor` is the S3 continuation token
+- `RawFileList` returns a page of raw keys with size, modified time, and dataset-relative display path. `next_cursor` is the S3 continuation token.
 
 ## Flow
 - Read `index.json` once per version (cached in process: a packed version never changes).
 - List `optimized/<id>/v<n>/` for real object sizes and join them to the chunk table.
-- The Raw files tab pages through the dataset's raw prefix; PNG frames preview through a presigned GET.
+- The Raw files tab pages through the dataset's raw prefix and displays relative paths. JPEG and PNG previews use the full key for the presigned GET.
 
 ## Edge Cases
 - Version not ready: 400 with its state.
-- A synthetic dataset's raw listing filters to its own `<id>-rNN/` robots, so a neighbouring dataset with a longer name never appears.
+- The raw listing is restricted to `raw/bridgedata/<id>/`.
 - Downloads use the kit's presigned GET, so bytes never pass through the API.
 
 ## UX States (if applicable)

@@ -22,6 +22,7 @@ import type {
   RunList,
   RunReport,
   RunSummary,
+  StorageAccessDeniedDetail,
   UploadStats,
   VersionCreate,
 } from "@litdata-small-file-packing/shared";
@@ -54,6 +55,7 @@ export class ApiError extends Error {
   constructor(
     message: string,
     public readonly status: number,
+    public readonly storageError?: StorageAccessDeniedDetail,
   ) {
     super(message);
     this.name = "ApiError";
@@ -71,6 +73,14 @@ export class ApiError extends Error {
   get isConflict(): boolean {
     return this.status === 409;
   }
+}
+
+function isStorageAccessDenied(detail: unknown): detail is StorageAccessDeniedDetail {
+  if (typeof detail !== "object" || detail === null) return false;
+  const { code, message, prefix, selected_count } = detail as Partial<StorageAccessDeniedDetail>;
+  return code === "storage_access_denied" && typeof message === "string" &&
+    typeof prefix === "string" && typeof selected_count === "number" &&
+    Number.isSafeInteger(selected_count) && selected_count >= 0;
 }
 
 /**
@@ -102,9 +112,13 @@ async function apiFetch<T>(path: string, init?: RequestInit): Promise<T> {
     throw networkError();
   }
   if (!res.ok) {
-    const body = await res.json().catch(() => ({}));
+    const body = await res.json().catch(() => null);
+    const detail: unknown = body?.detail;
+    if (res.status === 403 && isStorageAccessDenied(detail)) {
+      throw new ApiError(detail.message, res.status, detail);
+    }
     throw new ApiError(
-      body.detail || `API error: ${res.status}`,
+      typeof detail === "string" && detail ? detail : `API error: ${res.status}`,
       res.status,
     );
   }

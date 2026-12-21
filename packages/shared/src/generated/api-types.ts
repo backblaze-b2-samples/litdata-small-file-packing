@@ -18,6 +18,12 @@ export interface BenchmarkSummary {
   version: number;
 }
 
+export interface CameraView {
+  frame_png_base64: string;
+  raw_uri: string | null;
+  slot: number;
+}
+
 /**
  * One LitData chunk file and the global item range it holds (from
  * index.json).
@@ -54,37 +60,26 @@ export interface Dataset {
   dataset_id: string;
   description: string;
   item_count: number;
-  labels: string[];
   name: string;
   /** Key prefix holding this dataset's raw small files. */
   raw_prefix: string;
-  robots: number;
-  seed: number;
-  sessions_per_robot: number;
   source: string;
   status: JobStatus;
   versions: DatasetVersion[];
 }
 
 /**
- * Create a dataset: generate synthetic raw files (or adopt a raw prefix)
- * and pack v1.
+ * Import leading BridgeData V2 RLDS train shards and pack their steps into
+ * LitData chunks.
  */
 export interface DatasetCreate {
   chunk_bytes?: string;
   description?: string;
-  item_count?: number;
   name: string;
   optimize_workers?: number;
-  /**
-   * Existing raw prefix to pack (source=b2 only). Must sit inside the
-   * sample root.
-   */
-  raw_prefix?: string | null;
-  robots?: number;
-  seed?: number;
-  sessions_per_robot?: number;
-  source?: string;
+  /** Number of leading catalog shards. */
+  shard_count?: number;
+  source: string;
 }
 
 export interface DatasetList {
@@ -142,6 +137,11 @@ export interface DeleteResult {
  */
 export interface DeviceInfo {
   device: string;
+}
+
+export interface EpochLoss {
+  epoch: number;
+  loss: number;
 }
 
 /** Result of hashing every streamed item over one full epoch. */
@@ -248,30 +248,35 @@ export interface HealthStatus {
   status: string;
 }
 
-/**
- * One item read by position through StreamingDataset random access
- * (`ds[position]`).
- */
+/** One RLDS step read by position through StreamingDataset random access. */
 export interface ItemView {
+  action: number[];
+  cameras: CameraView[];
   checksum_ok: boolean;
   chunk_filename: string | null;
-  frame_png_base64: string;
+  episode: string;
   /**
-   * The stored item's own generated index. Chunks store items in packing
-   * order, so it can differ from the position.
+   * The stored step manifest index, which can differ from packing
+   * position.
    */
   index: number;
-  label: string;
-  lidar_xy: unknown[][];
+  instruction: string;
+  license_url: string;
   manifest_sha256: string;
+  packed_uri: string | null;
   /**
    * The requested LitData position (0 to item_count - 1), in packing
    * order.
    */
   position: number;
-  /** sha256 recomputed over the streamed bytes of the three files. */
+  raw_uri: string | null;
+  record: number;
+  /** Aggregate SHA-256 recomputed from packed metadata and camera bytes. */
   sha256: string;
-  telemetry: Record<string, number>;
+  shard: string;
+  source_url: string;
+  state: number[];
+  step: number;
 }
 
 /**
@@ -287,6 +292,7 @@ export interface JobRef {
 
 /** Progress of the background job that last touched a dataset or run. */
 export interface JobStatus {
+  error: StorageAccessDeniedDetail | null;
   message: string | null;
   /** 0..1 fraction of the current job. */
   progress: number;
@@ -316,6 +322,7 @@ export interface PresignedUrl {
 export interface RawFile {
   key: string;
   last_modified: string;
+  relative_path: string;
   size_bytes: number;
 }
 
@@ -327,12 +334,15 @@ export interface RawFileList {
 /** One side of the read comparison, measured on this run. */
 export interface ReadSide {
   bytes: number;
+  checksum_mismatches: number | null;
   items: number;
   items_per_second: number;
   method: string;
   request_count_method: string;
   requests: number;
   seconds: number;
+  /** SHA-256 of the binary item digests in stored item-index order. */
+  sha256: string | null;
 }
 
 /** Start a training or benchmark run against one dataset version. */
@@ -354,6 +364,9 @@ export interface RunList {
 
 /** `reports/<run-id>/report.json` plus live status and the loss curve. */
 export interface RunReport {
+  baseline_gripper_accuracy: number | null;
+  baseline_mse: number | null;
+  baseline_mse_by_dimension: number[] | null;
   checkpoint_key: string | null;
   chunk_count: number | null;
   config: Record<string, number | boolean | string>;
@@ -362,8 +375,13 @@ export interface RunReport {
   device: string | null;
   epoch_read_seconds: number | null;
   exactly_once: ExactlyOnce | null;
+  excluded_no_primary_view: number | null;
   gpu_utilization: number | null;
+  held_out_gripper_accuracy: number | null;
+  held_out_mse: number | null;
+  held_out_mse_by_dimension: number[] | null;
   host: string;
+  inputs: string[] | null;
   item_count: number | null;
   items_per_second: number | null;
   kind: string;
@@ -375,10 +393,16 @@ export interface RunReport {
   per_object: ReadSide | null;
   report_key: string;
   run_id: string;
+  selected_epoch: number | null;
+  split_counts: TrainingSplits | null;
   status: JobStatus;
   steps: number | null;
+  target: string | null;
+  task: string | null;
   torch_version: string | null;
+  train_loss_curve: EpochLoss[];
   training_epoch_seconds: number | null;
+  validation_loss_curve: EpochLoss[];
   version: number;
 }
 
@@ -393,6 +417,29 @@ export interface RunSummary {
   run_id: string;
   status: JobStatus;
   version: number;
+}
+
+export interface SplitSize {
+  eligible_steps: number;
+  episodes: number;
+}
+
+export interface StorageAccessDeniedDetail {
+  code: string;
+  message: string;
+  prefix: string;
+  /** Items selected before storage refused the operation. */
+  selected_count: number;
+}
+
+export interface StorageAccessDeniedResponse {
+  detail: StorageAccessDeniedDetail;
+}
+
+export interface TrainingSplits {
+  fit: SplitSize;
+  held_out: SplitSize;
+  validation: SplitSize;
 }
 
 /** Aggregate bucket figures behind the dashboard stat cards. */

@@ -12,6 +12,8 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "next-env.d.ts",
+    // Gitignored local verify scratch specs; a fresh clone never has them.
+    "e2e/verify/**",
   ]),
   // Generated shadcn/ui components — do not modify or lint strictly
   {

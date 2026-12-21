@@ -3,7 +3,7 @@
 
 This is the authoritative control surface for all coding agents. Read this first.
 
-This sample packs small robot sensor files into LitData chunks on Backblaze B2 and streams them into PyTorch training. Keep changes inside that story; build a different use case as its own sample.
+This sample packs BridgeData V2 camera frames into LitData chunks on Backblaze B2 and streams them into PyTorch training. Keep changes inside that story and build a different use case as its own sample.
 
 ## Instruction Authority
 
@@ -31,7 +31,7 @@ These pieces are shared scaffolding rather than app-specific code: keep them, an
 **Keep as-is (do not strip, rename, or replace)**
 - **UI kit / design system.** `apps/web/src/components/ui/` (shadcn primitives), the design tokens in `apps/web/src/app/globals.css`, and the `/design` reference page. Build new screens with these primitives; never edit the generated `components/ui/` files directly. Restyling happens through tokens in `globals.css`.
 - **File Explorer.** `/files` route, `apps/web/src/app/files/`, and `apps/web/src/components/files/`. The Files sidebar entry in `apps/web/src/components/layout/app-sidebar.tsx` stays.
-- **Datasets and Runs.** `/datasets`, `/datasets/[id]` (chunk explorer, item inspector, run panel), `/runs`, `/runs/[id]`. This sample has no upload screen on purpose: sensor data comes from the generator or an existing raw prefix.
+- **Datasets and Runs.** `/datasets`, `/datasets/[id]` (chunk explorer, item inspector, run panel), `/runs`, `/runs/[id]`. This sample has no upload screen on purpose: the dataset importer downloads official BridgeData V2 RLDS shards.
 - The sidebar nav itself (Dashboard, Datasets, Runs, Files, Settings, plus the Design System utility link).
 
 **Adapt to this app**
@@ -54,23 +54,23 @@ These pieces are shared scaffolding rather than app-specific code: keep them, an
 - All request/response data validated at boundary (Pydantic models)
 - No shared mutable state across layers
 
-**Frontend**: shadcn/ui components in `src/components/ui/` are generated — never modify them.
+**Frontend**: shadcn/ui components in `src/components/ui/` are generated - never modify them.
 
-**Data fetching**: every API call flows through TanStack Query hooks in `apps/web/src/lib/queries.ts`. No bare `useEffect + fetch` patterns. To add or change a frontend-consumed endpoint, edit only `runtime/<router>.py` and its Pydantic models, then run `pnpm contract:export && pnpm gen:api`. The route registry, the shared types and the query keys are GENERATED — never hand-edit `apps/web/src/lib/generated/**` or `packages/shared/src/generated/**`; `pnpm gen:check` fails if you do, and the next `pnpm gen:api` discards the edit.
+**Data fetching**: every API call flows through TanStack Query hooks in `apps/web/src/lib/queries.ts`. No bare `useEffect + fetch` patterns. To add or change a frontend-consumed endpoint, edit only `runtime/<router>.py` and its Pydantic models, then run `pnpm contract:export && pnpm gen:api`. The route registry, the shared types and the query keys are GENERATED - never hand-edit `apps/web/src/lib/generated/**` or `packages/shared/src/generated/**`; `pnpm gen:check` fails if you do, and the next `pnpm gen:api` discards the edit.
 
-**API contract**: *every* route change — including backend-only routes — re-exports `docs/api/openapi.json` (`pnpm contract:export`), or `pnpm test:api` fails. A backend-only route additionally goes in `serverOnly` in `scripts/gen/api-gen.config.json` (and its mirror in `apps/web/src/lib/api-contract.test.ts`), or `pnpm test:web` fails.
+**API contract**: *every* route change - including backend-only routes - re-exports `docs/api/openapi.json` (`pnpm contract:export`), or `pnpm test:api` fails. A backend-only route additionally goes in `serverOnly` in `scripts/gen/api-gen.config.json` (and its mirror in `apps/web/src/lib/api-contract.test.ts`), or `pnpm test:web` fails.
 
 ## 4. Quality Expectations
 
-- **DRY** — do not duplicate logic, types, or constants. Extract shared code only when used in 2+ places.
-- Structured JSON logging only — no `print()` statements
+- **DRY** - do not duplicate logic, types, or constants. Extract shared code only when used in 2+ places.
+- Structured JSON logging only - no `print()` statements
 - No raw SDK calls outside `repo/` layer
 - Authored Python files under `services/api/app/` stay under 300 lines
 - Tests added or updated for every behavior change
 - Docs updated in same PR as code changes
 - Lint clean before merge
 - Prefer boring, composable libraries over clever abstractions
-- No implicit type assumptions — use typed models
+- No implicit type assumptions - use typed models
 
 ## 5. Mechanical Enforcement
 
@@ -86,13 +86,13 @@ These pieces are shared scaffolding rather than app-specific code: keep them, an
 | Import ordering | `ruff` rule I001 |
 | Frontend strict equality | `eslint` rule eqeqeq |
 | No unused vars | `eslint` + `ruff` rules |
-| This file stays agent-sized (≥ 1 KB, ≤ 20 KB, ≤ 258 lines — 250 of prose plus the 8 region-marker lines) | `pnpm check:agent-docs` (budget: `scripts/agent-docs/limits.mjs`) |
+| This file stays agent-sized (≥ 1 KB, ≤ 20 KB, ≤ 258 lines - 250 of prose plus the 8 region-marker lines) | `pnpm check:agent-docs` (budget: `scripts/agent-docs/limits.mjs`) |
 | The generated API seam (`packages/shared/src/generated/`, `apps/web/src/lib/generated/`) matches `docs/api/openapi.json` | `pnpm gen:check` (`scripts/gen-api.mjs`) |
 | The generated doc regions match `docs/exec-plans/sample.json`, and every `gen:begin`/`gen:end` pair is intact | `pnpm gen:check` (`scripts/gen-docs.mjs`) |
 | Agent shims stay thin pointers to AGENTS.md (non-empty, ≤ 1 KB, ≤ 20 lines) | `pnpm check:agent-docs` |
 | The instruction-trust boundary names authoritative sources and untrusted embedded content | `pnpm check:agent-docs` |
 | Secret-handling rule stays in the "Secret Handling" section, phrased as a prohibition, and `docs/SECURITY.md` links to that heading by anchor | `pnpm check:agent-docs` |
-| Every setup/verify command is named in AGENTS.md, README, and dev-workflows; `setup`, `doctor`, and `check:agent-docs` still point at their scripts; and `package.json` still composes the expected gates | `pnpm check:agent-docs` |
+| Every setup/verify command is named in AGENTS.md and dev-workflows; `setup`, `doctor`, and `check:agent-docs` still point at their scripts; and `package.json` still composes the expected gates | `pnpm check:agent-docs` |
 | CI runs the three verify gates it claims to | `pnpm check:agent-docs` |
 | `docs/api/openapi.json` matches the FastAPI app | `tests/test_openapi_contract.py` (also `pnpm contract:check`) |
 | Frontend `API_CLIENT_ROUTES` and the OpenAPI artifact agree in both directions | `apps/web/src/lib/api-contract.test.ts` (also `pnpm contract:check`) |
@@ -100,14 +100,14 @@ These pieces are shared scaffolding rather than app-specific code: keep them, an
 | The required B2 variables are declared once, in `app/config/b2_required_vars.json`, and read by both `app/config/settings.py` and `scripts/doctor.mjs` | `tests/test_b2_required_vars.py` |
 | Env files ignored; example/template env files trackable | `pnpm check:agent-docs` |
 | Relative Markdown links resolve, and every `#anchor` matches a real heading | `pnpm check:agent-docs` (`scripts/agent-docs/doc-links.mjs`) |
-| If the README ships a Vercel deploy button, it deploys the whole app — a root `vercel.json` declaring `web` + `api` services (one project), or buttons covering both Projects — backed by `infra/vercel/README.md` | `pnpm check:agent-docs` |
-| FastAPI `API_TITLE`/description (and the OpenAPI artifact) derive from the frontend `APP_NAME` — one display name, not a copy that drifts on rebrand | `pnpm check:agent-docs` (`scripts/agent-docs/branding.mjs`) |
+| If the README ships a Vercel deploy button, it deploys the whole app - a root `vercel.json` declaring `web` + `api` services (one project), or buttons covering both Projects - backed by `infra/vercel/README.md` | `pnpm check:agent-docs` |
+| FastAPI `API_TITLE`/description (and the OpenAPI artifact) derive from the frontend `APP_NAME` - one display name, not a copy that drifts on rebrand | `pnpm check:agent-docs` (`scripts/agent-docs/branding.mjs`) |
 | The display name is not hardcoded in frontend source outside `app-config.ts` (components import `APP_NAME`) | `pnpm check:agent-docs` |
 | One B2 attribution token across `user_agent_extra` (custom user agent) and `utm_content` (Backblaze links) | `pnpm check:agent-docs` |
 
 `pnpm check:agent-docs` is CI-blocking (job `verify-agent-docs`) and the first
 gate inside `pnpm verify`. It asserts the *set* of verify gates, not a literal
-command chain — that literal lives only in `package.json`. The env-file rules
+command chain - that literal lives only in `package.json`. The env-file rules
 ask git which repo-tracked `.gitignore` matches each path, so a path (or, with
 no git work tree, the whole group) that git cannot answer for is reported as
 `SKIPPED` instead of passing or failing; see
@@ -116,38 +116,39 @@ no git work tree, the whole group) that git cannot answer for is reported as
 ## 6. Commands
 
 <!-- gen:begin agents-commands -->
+Commands are grouped below by setup and local development, generation, and verification. Choose the commands for your task.
+
 ```bash
-# Run
-pnpm run setup         # idempotent cold-start setup (.env copy, deps, venv)
-pnpm run doctor        # preflight environment check (also runs before pnpm dev)
-pnpm dev               # start both frontend and backend
-pnpm dev:web           # frontend only
-pnpm dev:api           # backend only
-pnpm wait-ready        # block until web + API answer, then exit (no sleep/curl polling)
+pnpm gpu:setup
+pnpm gpu:verify
+pnpm run setup
+pnpm run doctor
+pnpm dev
+pnpm dev:web
+pnpm dev:api
+pnpm wait-ready
 
-# Generate
-pnpm contract:export   # export deterministic FastAPI OpenAPI JSON
-pnpm contract:check    # check OpenAPI artifact + frontend client routes
-pnpm gen:api           # regenerate shared types, client routes and query keys
-pnpm gen:docs          # regenerate the doc regions from docs/exec-plans/sample.json
-pnpm gen:check         # fail if any generated file or doc region is stale
+pnpm contract:export
+pnpm contract:check
+pnpm gen:api
+pnpm gen:docs
+pnpm gen:check
 
-# Test & Lint
-pnpm check:agent-docs  # agent instruction/documentation drift check
-pnpm verify            # credential-free canonical non-live pre-PR suite
-pnpm verify:api        # backend half of verify (lint, tests, structure)
-pnpm verify:web        # frontend half of verify (generator drift, lint, unit tests, typecheck + build)
-pnpm verify:full       # doctor + verify + Playwright E2E (requires browser + live local app prerequisites)
-pnpm lint              # frontend lint (eslint)
-pnpm typecheck         # frontend TypeScript check without producing a build
-pnpm build             # frontend type check + build
-pnpm test:web          # frontend unit tests (vitest)
-pnpm lint:api          # backend lint (ruff)
-pnpm test:api          # backend tests (pytest)
-pnpm test:live:b2      # opt-in real B2 connectivity test (requires explicit flag)
-pnpm check:structure   # structural boundary tests
-pnpm test:e2e          # this app's own Playwright smoke suite (project: chromium)
-pnpm test:verify       # throwaway app verification specs in apps/web/e2e/verify/ (project: verify)
+pnpm check:agent-docs
+pnpm verify
+pnpm verify:api
+pnpm verify:web
+pnpm verify:full
+pnpm lint
+pnpm typecheck
+pnpm build
+pnpm test:web
+pnpm lint:api
+pnpm test:api
+pnpm test:live:b2
+pnpm check:structure
+pnpm test:e2e
+pnpm test:verify
 ```
 <!-- gen:end agents-commands -->
 
@@ -162,12 +163,12 @@ then `pnpm verify:api` (backend lint, backend tests, structural boundary tests),
 then `pnpm verify:web` (generator drift, frontend lint, unit tests, typecheck +
 build). CI (`.github/workflows/ci.yml`) runs those three as parallel jobs on
 every PR and push to `main`. Use `pnpm verify:full` locally when browser/E2E and
-live-service prerequisites are available — see
+live-service prerequisites are available - see
 [docs/verification.md](docs/verification.md#non-live-verification) for the list.
 
 `pnpm verify` supports parallel agents when each uses a separate Git worktree;
 run it only once at a time within one checkout because Next.js locks `.next`
-during the build. A warm local run is normally about 30 seconds; see
+during the build. See
 `docs/verification.md` for the worktree, slow-run, and interrupted-run recovery
 workflows. `pnpm verify` needs `services/api/.venv` to exist (run
 `pnpm run setup`); without it `pnpm verify:api` fails with a bare "no such file"
@@ -250,6 +251,6 @@ If documentation and implementation conflict, update docs in the same PR. Docume
 
 - Never provision, deploy, migrate, publish, or create an externally reachable preview without the user's explicit approval.
 - For approved Railway or Vercel work, follow the selected platform's delivery
-  contract — [infra/railway/README.md](infra/railway/README.md) or
-  [infra/vercel/README.md](infra/vercel/README.md) — for configuration, review,
+  contract - [infra/railway/README.md](infra/railway/README.md) or
+  [infra/vercel/README.md](infra/vercel/README.md) - for configuration, review,
   verification, rollback, and cleanup.

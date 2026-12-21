@@ -2,12 +2,12 @@
 
 from fastapi import APIRouter
 
-from app.runtime.datasets import _call
+from app.runtime.datasets import STORAGE_FORBIDDEN, _call
 from app.service import runs
 from app.types.datasets import DeleteResult
 from app.types.runs import DeviceInfo, PresignedUrl, RunCreate, RunList, RunReport, RunSummary
 
-router = APIRouter()
+router = APIRouter(responses=STORAGE_FORBIDDEN)
 
 
 @router.get("/runs", response_model=RunList)

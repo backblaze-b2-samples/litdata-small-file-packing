@@ -2,7 +2,7 @@
 # Feature: Metadata Extraction
 
 ## Purpose
-Extract rich metadata (checksums, image/PDF fields) from stored objects, on demand, for the bucket explorer's detail panel. For this sample's sensor files that means PNG camera frames get their 32x32 dimensions, and `.npy` lidar sweeps, `.json` telemetry, LitData `chunk-*.bin` files and `checkpoint.pt` get size, MD5 and SHA-256.
+Extract rich metadata (checksums, image/PDF fields) from stored objects, on demand, for the bucket explorer's detail panel. Raw JPEGs include image dimensions. LitData chunks and checkpoints show size, MD5 and SHA-256.
 
 ## Used By
 - API: `GET /files-by-key/detail?key=…` — the **only** path that returns a full `FileMetadataDetail`; recomputes it on demand for an already-stored object
