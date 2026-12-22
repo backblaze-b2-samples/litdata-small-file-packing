@@ -1,41 +1,11 @@
 ## Summary
 
-<!-- What changed and why? Keep it short. -->
+<!-- Describe what changed. -->
 
-## Issue
+## Why
 
-<!-- Example: Closes #123 -->
-
-## Scope
-
-<!-- Name the main files, routes, docs, or behaviors touched. -->
+<!-- Identify the behavior that prompted this change and explain the decision. -->
 
 ## Verification
 
-<!-- Record the outcome of each command: pass, fail, or not run. -->
-
-| Command | Result | Notes |
-| --- | --- | --- |
-| `pnpm verify` |  |  |
-| `pnpm verify:full` |  |  |
-
-### Skipped checks
-
-<!-- Explain every skipped or partially run check, including `pnpm verify:full` when browser/live-service
-     prerequisites are unavailable or irrelevant. -->
-
-## UI evidence
-
-<!-- Add screenshots or screen recordings for UI changes. Write "N/A - no UI changes" when not relevant.
-     Redact credentials, `.env` contents, and API keys before attaching anything - screenshots are a leak
-     surface (AGENTS.md section 12). -->
-
-## Docs
-
-- Updated relevant docs in this PR (see the doc update mapping in AGENTS.md section 9)
-- N/A - no docs needed because:
-
-## Risk / rollback
-
-- Risk:
-- Rollback:
+<!-- Record the checks you ran and their results. Use make verify for offline coverage. -->

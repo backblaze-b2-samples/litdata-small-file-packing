@@ -76,6 +76,15 @@ def test_benchmark_reports_cold_reads_and_distinguishes_transformed_bytes(
     result = json.loads(capture.out)
     assert result["version"] == "v1" and result["read_order"] == ["packed", "raw"]
     assert "packed" in capture.err.lower() and SOURCE in capture.err
+    progress = [
+        line.split(",", 1)[0] for line in capture.err.splitlines()
+        if line.startswith(("Packed read ", "Raw read "))
+    ]
+    boundaries = [line for line in progress if not line.endswith("1 of 2")]
+    assert boundaries == [
+        "Packed read 0 of 2", "Packed read 2 of 2",
+        "Raw read 0 of 2", "Raw read 2 of 2",
+    ]
     assert sorted(raw_reads) == [SOURCE + "a", SOURCE + "b"]
     assert result["raw"]["requests"]["count"] == 2
     assert result["raw"]["requests"]["label"] == "estimated"
@@ -116,6 +125,37 @@ def test_benchmark_refuses_folder_sources_and_corrupt_raw_objects(s3, bundles, t
     assert main(["benchmark", "sample", "--workers", "1", "--json"]) == 1
     capture = capsys.readouterr()
     assert not capture.out and "SHA-256" in capture.err
+    assert not any("/runs/" in key for key in s3.objects)
+
+
+@pytest.mark.parametrize(("field", "value", "message"), [
+    ("index", 0, "invalid or repeated item index"),
+    ("converted", b"changed", "failed packed checksum verification"),
+])
+def test_benchmark_rejects_repeated_or_corrupt_packed_items(
+    s3, bundles, tmp_path, monkeypatch, capsys, field, value, message,
+):
+    from b2_dataset_chunks import benchmark
+    from b2_dataset_chunks.cli import main
+
+    objects = bundles[True]
+    seed(s3, objects)
+    data = tmp_path / "bucket"
+    store_objects(data, objects)
+    install_transport(monkeypatch, data, tmp_path / "requests")
+    open_version = benchmark.open_verified_version
+
+    def alter_second(item):
+        return {**item, field: value} if item["index"] == 1 else item
+
+    def open_with_transform(*args, **kwargs):
+        return open_version(*args, transform=alter_second, **kwargs)
+
+    monkeypatch.setattr(benchmark, "open_verified_version", open_with_transform)
+    assert main(["benchmark", "sample", "--workers", "1", "--json"]) == 1
+    result = capsys.readouterr()
+    assert not result.out and message in result.err
+    assert "Raw read" not in result.err
     assert not any("/runs/" in key for key in s3.objects)
 
 

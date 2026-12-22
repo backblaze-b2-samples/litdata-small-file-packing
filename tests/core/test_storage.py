@@ -198,6 +198,31 @@ def test_storage_errors_remove_provider_details(code, wrapped, denied):
     assert caught.value.__context__ is None
 
 
+@pytest.mark.parametrize("code", ["403", "Forbidden"])
+def test_head_reports_the_refused_prefix_without_provider_details(s3, monkeypatch, code):
+    from b2_dataset_chunks.storage import B2Storage, StorageError, load_config
+
+    prefix = ROOT + "sample/raw/"
+    key = prefix + "sample.txt"
+    storage = B2Storage(load_config())
+    assert storage.head(key, scope=prefix) is None
+
+    def deny(**kwargs):
+        assert kwargs["Key"] == key
+        raise ClientError(
+            {"Error": {"Code": code, "Message": "private diagnostics fixture-bucket"}},
+            "HeadObject",
+        )
+
+    monkeypatch.setattr(s3, "head_object", deny)
+    with pytest.raises(StorageError, match="B2 access denied") as caught:
+        storage.head(key, scope=prefix)
+    message = str(caught.value)
+    assert prefix in message and "docs/setup-b2.md" in message
+    assert "private diagnostics" not in message and BUCKET not in message
+    assert caught.value.__cause__ is None and caught.value.__context__ is None
+
+
 def test_network_guard_refuses_external_dns_and_connect():
     with pytest.raises(AssertionError, match="External network"):
         socket.getaddrinfo("example.test", 443)
