@@ -51,10 +51,43 @@ b2-dataset-chunks list support-files --prefix "$B2_SAMPLE_ROOT"
 
 Open the export directory shown in the terminal. Item zero is `001.json`, the JSON label for the first support message. To keep the text and label together in one item, follow the [custom item example](docs/adapt.md#2-build-your-own-item).
 
+### Load items in your training code
+
+Try the loader on `support-files` before deleting it. Run this from the clone with the same B2 settings. `uv sync` creates the project environment for Python imports. The globally installed command has its own environment.
+
+```bash
+uv sync --locked --python 3.12
+.venv/bin/python - <<'PY'
+import os
+
+from litdata import StreamingDataLoader
+from b2_dataset_chunks import open_dataset
+
+dataset = open_dataset("support-files", prefix=os.environ["B2_SAMPLE_ROOT"])
+loader = StreamingDataLoader(dataset, batch_size=4, num_workers=0, collate_fn=list)
+batch = next(iter(loader))
+print([(item["path"], len(item["data"])) for item in batch])
+PY
+```
+
+Each default item has `path` (str), `data` (bytes), `index` (int), and `checksum` (str). `collate_fn=list` keeps the items together without stacking variable-length bytes. For a full training example, see [Adapt the sample](docs/adapt.md).
+
+### Clean up
+
 When you're done, preview deletion of the B2 objects this sample owns for `support-files` and confirm at the prompt. The exported copy stays on disk.
 
 ```bash
 b2-dataset-chunks delete support-files --prefix "$B2_SAMPLE_ROOT"
+```
+
+## Benchmark your own data
+
+`pack --folder` writes only the packed version to B2. `benchmark` rejects it because there are no raw objects to read. For a per-file baseline, upload your folder and pack the completed raw upload. Replace `my-data` and `./my-files` with your dataset name and folder.
+
+```bash
+b2-dataset-chunks upload my-data ./my-files --prefix "$B2_SAMPLE_ROOT"
+b2-dataset-chunks pack my-data --prefix "$B2_SAMPLE_ROOT"
+b2-dataset-chunks benchmark my-data --prefix "$B2_SAMPLE_ROOT"
 ```
 
 ## When to use it
@@ -68,7 +101,6 @@ For files already suitable for efficient sequential reads, measure before adding
 - Packing stages inputs and verifies the packed copy locally. Allow disk space for both and use one writer per dataset.
 - Each open dataset owns a temporary chunk cache. The cache is removed when the dataset is released, so a new training run downloads the chunks it needs again.
 - Training code defines the model and how it batches the item fields. The BridgeData trainer expects BridgeData items.
-- The comparison needs a recorded raw source in B2. If you want to compare your local files, upload them before packing.
 
 ## FAQ
 

@@ -402,6 +402,17 @@ def test_pack_missing_raw_upload_suggests_both_source_flags(s3, capsys):
     assert all(option in error for option in ("upload", "--folder", "--from-prefix"))
 
 
+@pytest.mark.parametrize(("command", "expected"), [
+    ("pack", ("Without --folder or --from-prefix", "dataset's completed raw upload")),
+    ("benchmark", ("requires a raw source in B2", "upload then pack", "pack --from-prefix",
+                   "Versions packed with --folder are unsupported")),
+])
+def test_packing_and_benchmark_help_explain_raw_sources(command, expected, capsys):
+    assert invoke(command, "--help") == 0
+    help_text = " ".join(capsys.readouterr().out.split())
+    assert all(phrase in help_text for phrase in expected)
+
+
 def test_all_cli_arguments_have_help(capsys):
     from b2_dataset_chunks.cli import build_parser
 

@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# GPU setup and verification for the BridgeData example only. Other datasets do not need this script.
 # Run from the sample repository root on the GPU host.
 # Step functions are called by name from run_step.
 # shellcheck disable=SC2329
@@ -141,10 +142,10 @@ record_step() {
 
 case "${1:-setup}" in
   setup|verify) mode="${1:-setup}" ;;
-  *) printf 'Usage: %s [setup|verify]\n' "$0" >&2; exit 2 ;;
+  *) printf 'Usage: %s [setup|verify] (BridgeData example only)\n' "$0" >&2; exit 2 ;;
 esac
 if (( $# > 1 )); then
-  printf 'Usage: %s [setup|verify]\n' "$0" >&2
+  printf 'Usage: %s [setup|verify] (BridgeData example only)\n' "$0" >&2
   exit 2
 fi
 

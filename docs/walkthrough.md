@@ -15,7 +15,7 @@ make setup
 **Example only**. Download the catalog's pinned shards so the next command can decode verified local files. The fetch script calls [`download_shard`](../examples/bridgedata/fetch.py#L63).
 
 ```bash
-bash examples/fetch.sh
+bash examples/bridgedata/fetch.sh
 ```
 
 **Expected:**

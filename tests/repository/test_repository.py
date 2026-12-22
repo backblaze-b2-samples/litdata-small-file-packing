@@ -10,7 +10,6 @@ REMOVED = (
     "docs/app-workflows.md", "docs/features", "docs/images",
     "docs/exec-plans/sample.json", "examples/bridgedata-v2-shards.tsv",
 )
-AUDIT = {".github/workflows/audit.yml", "scripts/audit_deps.py"}
 WEB_TERMS = re.compile(
     r"\b(?:node\.js|nodejs|node_modules|setup-node|pnpm|npm|fastapi|next\.js|nextjs|railway|vercel)\b"
     r"|(?m:^[ \t]*(?:- run: |run: )?node[ \t]+)|\b(?:FROM|image:)\s+node(?=[:@\s])",
@@ -38,7 +37,8 @@ def test_source_configuration_and_workflows_have_no_removed_tooling():
     suffixes = {".py", ".sh", ".json", ".toml", ".yaml", ".yml", ".ini", ".cfg", ".js", ".mjs", ".ts"}
     filenames = {".gitignore", "Makefile", "Dockerfile", ".env.example", "uv.lock"}
     ignored = {"__pycache__", "build", "dist", "docs", "env", "node_modules", "reports", "venv"}
-    exempt = AUDIT | {
+    exempt = {
+        "scripts/audit_deps.py",
         "tests/repository/test_repository.py", "tests/core/test_dependency_lock.py", "tests/repository/test_docs.py",
     }
     matches = []
@@ -102,7 +102,7 @@ def test_make_verify_runs_offline_checks_after_setup():
     for command in (
         "bash scripts/tests/test-gpu-prefix.sh",
         "bash -n infra/gpu-vm/setup.sh",
-        "bash -n examples/fetch.sh",
+        "bash -n examples/bridgedata/fetch.sh",
     ):
         assert re.search(rf"(?m)^\t{re.escape(command)}$", makefile)
 

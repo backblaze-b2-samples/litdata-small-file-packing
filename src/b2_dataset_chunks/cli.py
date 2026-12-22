@@ -293,6 +293,7 @@ def build_parser() -> argparse.ArgumentParser:
     upload_parser.add_argument("--include-sensitive-files", action="store_true", help="Allow .git and local environment files.")
 
     pack_parser = add_command(commands, "pack", "Pack verified source files into LitData chunks.", pack)
+    pack_parser.description += " Without --folder or --from-prefix, pack uses the dataset's completed raw upload."
     pack_parser.add_argument("dataset", help="Dataset name for the new packed version.")
     source = pack_parser.add_mutually_exclusive_group()
     source.add_argument("--folder", type=Path, help="Read a local folder directly.")
@@ -310,6 +311,10 @@ def build_parser() -> argparse.ArgumentParser:
     inspect_parser.add_argument("--export-dir", type=Path, help="Write the item's byte fields to this local directory.")
 
     benchmark_parser = add_command(commands, "benchmark", "Compare verified cold packed and per-object reads.", benchmark_command)
+    benchmark_parser.description += (
+        " Benchmarking requires a raw source in B2. Either upload then pack, or use pack --from-prefix."
+        " Versions packed with --folder are unsupported."
+    )
     benchmark_parser.add_argument("dataset", help="Packed dataset name.")
     benchmark_parser.add_argument("version", nargs="?", help="Packed version (default: newest ready version).")
     benchmark_parser.add_argument("--workers", type=_workers, default=2, help="Packed-read workers (default: 2).")
