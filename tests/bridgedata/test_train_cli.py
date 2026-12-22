@@ -1,6 +1,6 @@
 import json
 from hashlib import sha256
-from pathlib import Path
+from io import BytesIO
 
 import pytest
 
@@ -26,55 +26,90 @@ def test_train_reports_how_to_pack_an_incompatible_dataset(tmp_path, capsys, mon
     assert not list(tmp_path.iterdir())
 
 
-@pytest.mark.parametrize("corrupt", [False, True])
+@pytest.mark.parametrize("mode", ["text", "json", "corrupt"])
 def test_train_keeps_metrics_local_and_verifies_the_readback(
-    tmp_path, monkeypatch, capsys, training_items, cpu_training, corrupt,
+    tmp_path, monkeypatch, capsys, training_items, cpu_training, s3, mode,
 ):
+    import b2_dataset_chunks
+    from b2_dataset_chunks.cli import main as cli
     from examples.bridgedata import train
 
     class Dataset(list):
         packed_version = "v3"
         packed_prefix = "sample/test/example/v3/"
 
-    payload = {}
-
     def open_dataset(dataset, version, **options):
         assert (dataset, version, options["prefix"]) == ("example", None, "sample/test/")
         assert options["shuffle"] is False
         return Dataset(training_items)
 
-    def save_run(dataset, record, files, *, prefix):
-        assert (dataset, prefix) == ("example", "sample/test/")
-        assert list(files) == ["checkpoint.pt"]
-        assert record.keys() == {"kind", "version", "device", "parameters", "checkpoint", "checkpoint_sha256"}
-        assert record["version"] == "v3"
-        path = files["checkpoint.pt"]
-        assert (path.parent / "training.md").is_file() and (path.parent / "training.json").is_file()
-        payload["body"] = path.read_bytes()
-        assert record["checkpoint_sha256"] == sha256(payload["body"]).hexdigest()
-        return dict(record, dataset=dataset, run="training-fixture", prefix=prefix + "example/runs/training-fixture/")
+    if mode == "corrupt":
+        get_object = s3.get_object
 
-    def read_run_file(dataset, run, name, *, prefix):
-        assert (dataset, run, name, prefix) == ("example", "training-fixture", "checkpoint.pt", "sample/test/")
-        return payload["body"] + (b"corrupt" if corrupt else b"")
+        def corrupt_checkpoint(**options):
+            response = get_object(**options)
+            if options["Key"].endswith("/checkpoint.pt"):
+                body = response["Body"].read()
+                response["Body"] = BytesIO(bytes([body[0] ^ 1]) + body[1:])
+            return response
+
+        monkeypatch.setattr(s3, "get_object", corrupt_checkpoint)
+
+    checked = []
+
+    def check_item(dataset, item):
+        assert dataset.packed_version == "v3"
+        checked.append(item["index"])
 
     monkeypatch.setattr(train, "open_dataset", open_dataset)
-    monkeypatch.setattr(train, "save_run", save_run)
-    monkeypatch.setattr(train, "read_run_file", read_run_file)
-    assert _run(tmp_path, "--max-steps", "1", "--device", "cpu", "--json") == int(corrupt)
+    monkeypatch.setattr(b2_dataset_chunks, "check_item", check_item, raising=False)
+    flags = () if mode == "text" else ("--json",)
+    assert _run(tmp_path, "--max-steps", "1", "--device", "cpu", *flags) == int(mode == "corrupt")
     out = capsys.readouterr()
     assert "Using CPU because it was requested." in out.err
     assert "Reading metadata" in out.err
-    if corrupt:
-        assert "SHA-256" in out.err and "Traceback" not in out.err
+    run_keys = [key for key in s3.objects if key.endswith("/run.json")]
+    if mode == "corrupt":
+        assert ("SHA-256" in out.err or "checksum" in out.err) and "Traceback" not in out.err
         assert not out.out
+        assert not run_keys
+        assert cli(["list", "example", "--prefix", "sample/test/", "--json"]) == 0
+        assert json.loads(capsys.readouterr().out)["items"] == []
     else:
-        result = json.loads(out.out)
-        report_dir = Path(result["report_dir"])
-        assert result["run"] == "training-fixture" and "held_out_mse" not in result
+        (run_key,) = run_keys
+        receipt = json.loads(s3.objects[run_key][0].body)
+        (report_dir,) = tmp_path.glob("training-*")
+        checkpoint = (report_dir / "checkpoint.pt").read_bytes()
+        assert receipt["checkpoint_sha256"] == sha256(checkpoint).hexdigest()
+        assert receipt["version"] == "v3" and "held_out_mse" not in receipt
+        if mode == "json":
+            result = json.loads(out.out)
+            assert result["run"] == receipt["run"] and result["report_dir"] == str(report_dir)
+            assert result["steps"] == 1 and result["file_count"] == 1 and result["file_bytes"] == len(checkpoint)
+        else:
+            assert "1 optimizer step" in out.out and "1 file" in out.out
+            assert f"{len(checkpoint):,} bytes" in out.out and receipt["prefix"] in out.out
         local = json.loads((report_dir / "training.json").read_text())
         assert local["held_out_mse"] >= 0 and len(local["losses"]) == 1
         assert "## Held-out evaluation" in (report_dir / "training.md").read_text()
+        assert checked == list(range(len(training_items)))
+
+
+def test_verify_checkpoint_uses_the_verified_run_file_and_safe_loader(tmp_path, monkeypatch):
+    import pickle
+
+    import torch
+
+    from examples.bridgedata import train
+
+    path = tmp_path / "unsafe.pt"
+    torch.save({"unsafe": path}, path)
+    monkeypatch.setattr(train, "read_run_file", lambda *_args, **_options: path.read_bytes())
+    with pytest.raises(pickle.UnpicklingError, match="Weights only load failed"):
+        train.verify_checkpoint(
+            {"dataset": "example", "run": "training-fixture", "checkpoint": "checkpoint.pt"},
+            prefix="sample/test/", directory=tmp_path,
+        )
 
 
 def test_train_maps_expected_open_errors_and_interruptions(tmp_path, capsys, monkeypatch):

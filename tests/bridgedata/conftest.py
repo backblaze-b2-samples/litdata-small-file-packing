@@ -179,32 +179,6 @@ def archive(monkeypatch):
 
 
 @pytest.fixture
-def advance_reader_clock(monkeypatch):
-    from examples.bridgedata import rlds
-
-    now = 0.0
-    masked_crc32c = rlds.masked_crc32c
-    decode_episode = rlds.decode_episode
-
-    def advance(seconds):
-        nonlocal now
-        now += seconds
-
-    def timed_crc(data):
-        advance(2 if len(data) == 8 else 5)
-        return masked_crc32c(data)
-
-    def timed_decode(*args, **kwargs):
-        advance(11)
-        return decode_episode(*args, **kwargs)
-
-    monkeypatch.setattr(rlds, "perf_counter", lambda: now)
-    monkeypatch.setattr(rlds, "masked_crc32c", timed_crc)
-    monkeypatch.setattr(rlds, "decode_episode", timed_decode)
-    return advance
-
-
-@pytest.fixture
 def write_step(tmp_path):
     def write(name, cameras, **overrides):
         folder = tmp_path / name

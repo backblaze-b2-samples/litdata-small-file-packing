@@ -45,14 +45,15 @@ Set the bucket to **Private**. Under **Application Keys**, choose **Add a New Ap
 | File name prefix | The exact value of `B2_SAMPLE_ROOT`, including the trailing slash. |
 | Duration (seconds) | Optional expiration. |
 
-Save the key ID and secret when you create the key. The console shows the secret once. Verify the exact capabilities with `b2 key list --long`. Use the CLI instructions below when you need to specify those capabilities explicitly.
+Save the key ID and secret when you create the key. The console shows the secret once. Use the CLI instructions below to specify or verify the exact capabilities.
 
 ## B2 CLI
 
-Use the master application key for setup only. Use a setup shell without the sample key ID and secret exported. Otherwise the `b2` CLI can use those variables in place of its cached authorization. Authorization prompts for the ID and secret so they stay out of shell history. If you generate a new master application key in the console, it invalidates the previous one.
+Use the master application key for setup only, in a shell without the sample key ID or secret exported. Prompt for the ID and secret to keep them out of shell history. The command discards standard output because it can contain the master key, including on success, and the explicit message replaces the hidden key ID prompt.
 
 ```bash
-b2 account authorize
+printf 'Enter the master application key ID, then the key when prompted.\n' >&2
+b2 account authorize >/dev/null
 ```
 
 In the setup shell, use the value of `B2_SAMPLE_ROOT` chosen above. Enter the name of the private bucket that the sample will use. Run the create command only if you still need to create it.
@@ -72,7 +73,7 @@ Create an application key scoped to the sample's root. Save the key ID and secre
 b2 key create --bucket "$SAMPLE_BUCKET_NAME" --name-prefix "$B2_SAMPLE_ROOT" litdata-sample listFiles,readFiles,writeFiles,deleteFiles
 ```
 
-Check the returned key's bucket, prefix, and capabilities. Clear the cached master authorization once setup is complete.
+In the same setup shell, check the key's bucket, prefix, and capabilities before clearing master authorization.
 
 ```bash
 b2 key list --long

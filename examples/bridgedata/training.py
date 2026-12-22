@@ -1,6 +1,7 @@
 """Train and evaluate behavior cloning on an ordered stream of packed steps."""
 
 import os
+import subprocess
 from collections.abc import Callable, Iterable, Iterator
 from copy import deepcopy
 from dataclasses import dataclass
@@ -39,6 +40,7 @@ class PackedDataset(Protocol):
 @dataclass(frozen=True, slots=True)
 class _Step:
     episode: str
+    number: int
     checksum: str
     primary_view: bool
     instruction: str
@@ -65,24 +67,29 @@ def _checked_items(dataset: PackedDataset, count: int, reference: list[_Step] | 
         if type(item.get("index")) is not int or item["index"] != position:
             raise ValueError(f"Step at position {position} differs from the packed index")
         checksum = item.get("checksum")
-        if not isinstance(checksum, str) or not checksum or (
-            reference is not None and checksum != reference[position].checksum
-        ):
+        if not isinstance(checksum, str) or not checksum or (reference is not None and checksum != reference[position].checksum):
             raise ValueError(f"Packed step at position {position} has a missing or mismatched checksum")
+        if reference is not None:
+            step = reference[position]
+            if (item["episode"], item["step"]) != (step.episode, step.number):
+                raise ValueError(f"Packed step at position {position} has a mismatched step identity")
+            if item["instruction"] != step.instruction:
+                raise ValueError(f"Packed step at position {position} has a mismatched instruction")
         yield item
     if seen != count:
         raise ValueError(f"Read {seen:,} of {count:,} expected packed steps")
 
 
-def _scan_metadata(dataset: PackedDataset, report: Callable[[str], None]) -> list[_Step]:
+def _scan_metadata(dataset: PackedDataset, verify_item: Callable[[dict], None], report: Callable[[str], None]) -> list[_Step]:
     """Read each packed position once and retain only the scalars needed for training."""
     steps = []
     count = len(dataset)
     interval = max(32, ceil(count / 100))
     report(f"Reading metadata for {count:,} packed steps.")
     for seen, item in enumerate(_checked_items(dataset, count), 1):
+        verify_item(item)
         steps.append(_Step(
-            item["episode"], item["checksum"], bool(item["camera_mask"] & 1), item["instruction"],
+            item["episode"], item["step"], item["checksum"], bool(item["camera_mask"] & 1), item["instruction"],
             tuple(item[f"state_{i}"] for i in range(cloning.VECTOR_SIZE)),
             tuple(item[f"action_{i}"] for i in range(cloning.VECTOR_SIZE)),
         ))
@@ -225,9 +232,15 @@ def _gpu_utilization(device: torch.device) -> float | None:
     if device.type != "cuda":
         return None
     try:
-        return float(torch.cuda.utilization(device))
-    except Exception:
-        # The driver or the optional NVML library may not expose this measurement.
+        # CUDA and nvidia-smi can number visible devices differently.
+        uuid = str(torch.cuda.get_device_properties(device).uuid)
+        output = subprocess.check_output(
+            ["nvidia-smi", "--id", uuid, "--query-gpu=utilization.gpu", "--format=csv,noheader,nounits"],
+            text=True, stderr=subprocess.DEVNULL, timeout=2,
+        )
+        value = float(output.strip())
+        return value if 0 <= value <= 100 else None
+    except (OSError, subprocess.SubprocessError, ValueError):
         return None
 
 
@@ -237,6 +250,7 @@ def train(
     dataset_id: str,
     version: str | int,
     workdir: Path,
+    verify_item: Callable[[dict], None],
     batch_size: int = 64,
     max_steps: int = 200,
     full_epoch: bool = False,
@@ -252,7 +266,7 @@ def train(
     chosen_device, device_reason = cloning.pick_device(device)
     report(device_reason)
     torch.manual_seed(seed)
-    steps = _scan_metadata(dataset, report)
+    steps = _scan_metadata(dataset, verify_item, report)
     groups = dict(zip(SPLITS, split_episodes((step.episode for step in steps), seed=seed), strict=True))
     eligible = _eligible_by_split(steps, groups)
     sizes = {
@@ -277,6 +291,8 @@ def train(
     fit_items = 0
     fit_seconds = 0.0
     epoch_seconds = None
+    gpu_samples = []
+    next_gpu_sample = 0.0
     best_loss, best_epoch, best_weights = float("inf"), 0, None
     steps_per_epoch = ceil(len(fit_steps) / batch_size)
     total = steps_per_epoch if full_epoch else min(max_steps, MAX_EPOCHS * steps_per_epoch)
@@ -301,6 +317,12 @@ def train(
             losses.append((step, value))
             epoch_items += len(action)
             epoch_loss += value * len(action)
+            now = perf_counter()
+            if now >= next_gpu_sample:
+                sample = _gpu_utilization(chosen_device)
+                if sample is not None:
+                    gpu_samples.append(sample)
+                next_gpu_sample = now + 10
             if step == 1 or step % 10 == 0 or step == epoch_end:
                 report(f"Step {step:,} of {total:,} has training loss {value:.6f}.")
         duration = perf_counter() - epoch_started
@@ -334,7 +356,7 @@ def train(
         "instruction_vocabulary": vocabulary,
     }
     cloning.save_checkpoint(model.to("cpu"), checkpoint, config)
-    return {
+    result = {
         "task": cloning.BEHAVIOR_CLONING, "inputs": ["image_0", "state", "instruction"], "target": "action",
         "dataset_id": dataset_id, "version": version, "dataset_len": len(steps), "split_counts": sizes,
         "selected_epoch": best_epoch, "excluded_no_primary_view": len(steps) - sum(map(len, eligible.values())),
@@ -342,40 +364,8 @@ def train(
         "device": chosen_device.type, "device_reason": device_reason, "steps": len(losses),
         "parameters": {"batch_size": batch_size, "max_steps": max_steps, "full_epoch": full_epoch, "lr": lr, "seed": seed},
         "items_per_second": fit_items / fit_seconds, "epoch_seconds": epoch_seconds,
-        "gpu_utilization": _gpu_utilization(chosen_device), "losses": losses, "checkpoint_path": checkpoint,
+        "losses": losses, "checkpoint_path": checkpoint,
     }
-
-
-def render_report(result: dict) -> str:
-    """Render local training results as Markdown."""
-    parameters = result["parameters"]
-    mode = "One full fit epoch" if parameters["full_epoch"] else f"Step limit {parameters['max_steps']}"
-    lines = [
-        "# BridgeData behavior cloning", "",
-        f"Dataset `{result['dataset_id']}`, version `{result['version']}`, contains {result['dataset_len']:,} packed steps.",
-        f"{result['excluded_no_primary_view']:,} steps lacked camera 0 and were excluded from training and evaluation.",
-        "", result["device_reason"], "",
-        "## Episode splits", "", "| Split | Episodes | Eligible steps |", "| --- | ---: | ---: |",
-    ]
-    for split, label in zip(SPLITS, ("Fit", "Validation", "Held-out"), strict=True):
-        counts = result["split_counts"][split]
-        lines.append(f"| {label} | {counts['episodes']:,} | {counts['eligible_steps']:,} |")
-    lines.extend([
-        "", "## Training parameters", "",
-        f"Batch size {parameters['batch_size']}, seed {parameters['seed']}, learning rate {parameters['lr']:g}.",
-        f"{mode}. Completed {result['steps']} optimizer steps. Selected epoch {result['selected_epoch']} by validation loss.",
-        "", "## Loss by optimizer step", "", "| Step | Standardized action MSE |", "| ---: | ---: |",
-    ])
-    lines.extend(f"| {step} | {loss:.6f} |" for step, loss in result["losses"])
-    lines.extend([
-        "", "## Held-out evaluation", "",
-        "The baselines use the mean action and the majority gripper state from the fit split.",
-        "These metrics describe this short demo run and are unsuitable for model benchmarking.", "",
-        "| Metric | Model | Baseline |", "| --- | ---: | ---: |",
-        f"| Action MSE | {result['held_out_mse']:.6f} | {result['baseline_mse']:.6f} |",
-        f"| Gripper accuracy | {result['held_out_gripper_accuracy']:.6f} | {result['baseline_gripper_accuracy']:.6f} |",
-    ])
-    dimensions = zip(result["held_out_mse_by_dimension"], result["baseline_mse_by_dimension"], strict=True)
-    lines.extend(f"| Action {i} MSE | {model:.6f} | {baseline:.6f} |"
-                 for i, (model, baseline) in enumerate(dimensions, 1))
-    return "\n".join(lines) + "\n"
+    if gpu_samples:
+        result["gpu_utilization"] = sum(gpu_samples) / len(gpu_samples)
+    return result

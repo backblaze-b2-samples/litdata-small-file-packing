@@ -2,7 +2,7 @@
 
 ## Data flow
 
-A local folder can go straight to pack, or through upload to keep raw objects in B2. Pack can also read a named source prefix in the same bucket. It stages source bytes locally, groups files in deterministic order, runs LitData's public `optimize()`, reads every packed item back, and publishes the result. `open_dataset` returns a verified LitData `StreamingDataset` for direct reads or a `StreamingDataLoader`. BridgeData fetch, decoding, and training use the same core as a plain folder. [Pack and publish](src/b2_dataset_chunks/packing.py), [public Python interface](src/b2_dataset_chunks/__init__.py)
+A local folder can go straight to pack, or through upload to keep raw objects in B2. Pack can also read a named source prefix in the same bucket. It stages source bytes locally, groups files in order, runs LitData's public `optimize()`, and verifies the output before publishing. `open_dataset` checks a version's index and returns a LitData `StreamingDataset` for direct reads or a `StreamingDataLoader`. BridgeData's fetch, decoding, and training live in the example. [Pack and publish](src/b2_dataset_chunks/packing.py), [public Python interface](src/b2_dataset_chunks/__init__.py)
 
 ## Local and B2 layout
 
@@ -15,11 +15,11 @@ A local folder can go straight to pack, or through upload to keep raw objects in
 | `ROOT/DATASET/vN/` | `owner.json`, LitData chunks, `manifest.json`, `version.json`, and `index.json`. |
 | `ROOT/DATASET/runs/KIND-TIMESTAMP/` | `owner.json`, declared run files, and `run.json`. |
 
-`ROOT` is the configured B2 root. Scoped ownership records declare the object names the sample manages. Raw uploads and runs write their receipts after the corresponding files. Each pack allocates a new version, writes the owner record, uploads the verified chunks and metadata, then publishes `index.json` last. Incomplete versions stay hidden from ready listings, and later packs allocate a new version number.
+`ROOT` is the configured B2 root. Ownership records declare the object names the sample manages. Raw uploads and runs write their receipts after the corresponding files, with readback verification for run files. Each pack allocates a new version, writes the owner record, uploads verified chunks and metadata, and publishes `index.json` last. Incomplete versions stay hidden from ready listings.
 
 ## Integrity
 
-The manifest binds item order to raw names, sizes, and SHA-256 hashes. The default item keeps its original path and bytes. Each packed item carries its raw group checksum. Custom items also carry a checksum over the stored field names, types, and values because their output can transform or omit source bytes. Packing checks every item in order against the manifest. The benchmark checks each packed item once and reads each raw file from that manifest. It compares full raw digests when the packed items retain the original bytes and verifies the two sides independently when they do not. [Integrity checks](src/b2_dataset_chunks/integrity.py)
+The manifest binds item order to raw names, sizes, and SHA-256 hashes. Each packed item carries a raw group checksum. Custom items also carry a checksum over their stored field names, types, and values. Pack, inspect, benchmark, and the public `check_item` verify payloads against the manifest. The benchmark compares full raw digests when packed items retain the original bytes. It verifies each side independently when items change or omit source bytes. [Integrity checks](src/b2_dataset_chunks/integrity.py)
 
 ## LitData storage boundary
 

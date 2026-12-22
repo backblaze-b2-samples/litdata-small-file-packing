@@ -1,11 +1,10 @@
 """Read the official BridgeData V2 RLDS 1.0.0 train shard format."""
 
-from collections.abc import Callable, Iterator
+from collections.abc import Iterator
 from dataclasses import dataclass
 from math import isfinite, prod
 from pathlib import Path
 from struct import unpack
-from time import perf_counter
 from typing import BinaryIO, cast
 
 from .rlds_wire import RldsFormatError as RldsFormatError
@@ -267,26 +266,8 @@ def decode_episode(payload: bytes, record_ordinal: int, *, include_file_path: bo
     return RldsEpisode(record_ordinal, metadata, tuple(steps))
 
 
-def iter_shard(
-    path: Path, *, include_file_path: bool = True, on_decode: Callable[[float], None] | None = None,
-) -> Iterator[RldsEpisode]:
-    """Read episodes in file order and optionally time framing, CRC checks and decoding."""
+def iter_shard(path: Path, *, include_file_path: bool = True) -> Iterator[RldsEpisode]:
+    """Read and validate episodes in file order."""
     with path.open("rb") as stream:
-        started = perf_counter() if on_decode is not None else 0.0
         for ordinal, payload in enumerate(iter_records(stream)):
-            episode = decode_episode(payload, ordinal, include_file_path=include_file_path)
-            if on_decode is not None:
-                on_decode(perf_counter() - started)
-            yield episode
-            if on_decode is not None:
-                # Resume the timer after the caller has handled the previous episode.
-                started = perf_counter()
-
-
-def summarize_shard(path: Path) -> tuple[int, int]:
-    """Return episode and step counts after validating every record."""
-    episodes = steps = 0
-    for episode in iter_shard(path):
-        episodes += 1
-        steps += len(episode.steps)
-    return episodes, steps
+            yield decode_episode(payload, ordinal, include_file_path=include_file_path)

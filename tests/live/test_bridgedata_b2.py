@@ -28,16 +28,17 @@ def deny_external_network():
     pass
 
 
-def _run(command, *arguments):
+def _run(command, *arguments, env=None):
     outcome = subprocess.run(
-        [*command, *map(str, arguments), "--json"], cwd=ROOT, capture_output=True, text=True, timeout=3600, check=False,
+        [*command, *map(str, arguments), "--json"], cwd=ROOT, env=env,
+        capture_output=True, text=True, timeout=3600, check=False,
     )
     assert outcome.returncode == 0, outcome.stderr
     return json.loads(outcome.stdout)
 
 
-def _command(*arguments):
-    return _run([Path(sys.executable).with_name("b2-dataset-chunks")], *arguments)
+def _command(*arguments, env=None):
+    return _run([Path(sys.executable).with_name("b2-dataset-chunks")], *arguments, env=env)
 
 
 def _digest(body):
@@ -117,28 +118,51 @@ def test_bridgedata_full_parity_with_two_loader_workers(bridge):
 
 
 def test_bridgedata_inspect_exports_identical_camera_bytes(bridge, tmp_path):
+    from b2_dataset_chunks.storage import B2Storage, load_config
     from examples.bridgedata.item import CAMERA_FILES
 
     index = next(i for i, folder in enumerate(bridge.steps) if (folder / CAMERA_FILES[0]).is_file())
     output = tmp_path / "export"
     result = _command("inspect", bridge.name, bridge.pack["version"], "--index", index,
                       "--export-dir", output, "--prefix", bridge.prefix)
+    storage = B2Storage(load_config(bridge.prefix))
+    raw_prefix = bridge.upload["prefix"]
     hashes = {}
     for slot, name in enumerate(CAMERA_FILES):
-        raw = bridge.steps[index] / name
+        folder = bridge.steps[index]
+        raw = storage.read_bytes(f"{raw_prefix}{folder.name}/{name}", scope=raw_prefix)
+        assert (raw is not None) == (folder / name).is_file()
         packed = (output / f"image_{slot}").read_bytes()
-        assert packed == (raw.read_bytes() if raw.exists() else b"")
+        assert packed == (raw if raw is not None else b"")
         hashes[name] = _digest(packed)
     _evidence("exports", {"index": index, "exported": result["exported"], "sha256": hashes})
 
 
 def test_bridgedata_benchmark_counts_measured_requests(bridge, tmp_path):
+    startup = tmp_path / "startup"
+    startup.mkdir()
+    (startup / "sitecustomize.py").write_text("from live_b2_probe import install\ninstall()\n", encoding="utf-8")
+    log = tmp_path / "requests.jsonl"
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join(map(str, (startup, ROOT / "tests"))),
+           "LIVE_B2_REQUEST_LOG": str(log)}
     result = _command("benchmark", bridge.name, bridge.pack["version"], "--workers", 2, "--report-dir", tmp_path,
-                      "--prefix", bridge.prefix)
+                      "--prefix", bridge.prefix, env=env)
+    rows = [json.loads(line) for line in log.read_text(encoding="ascii").splitlines()]
+    packed_prefix = result["packed_prefix"].removeprefix(bridge.prefix)
+    raw_prefix = result["raw_prefix"].removeprefix(bridge.prefix)
+    raw_keys = {f"{raw_prefix}{folder.name}/{file.name}" for folder in bridge.steps for file in folder.iterdir()}
+    packed = [row for row in rows if row["method"] in {"GET", "HEAD"} and (
+        row["key"] == packed_prefix + "index.json" or (row["key"] or "").startswith(packed_prefix + "chunk-")
+    )]
+    raw = [row for row in rows if row["method"] == "GET" and row["key"] in raw_keys]
     _evidence("benchmark", result)
-    for side in ("packed", "raw"):
+    _evidence("benchmark-requests", {"packed": packed, "raw": raw})
+    assert any(row["method"] == "HEAD" for row in packed)
+    assert {row["key"] for row in raw} == raw_keys
+    for side, recorded in (("packed", packed), ("raw", raw)):
+        assert recorded
         assert result[side]["requests"]["label"] == "measured"
-        assert result[side]["requests"]["count"] > 0
+        assert result[side]["requests"]["count"] == len(recorded)
 
 
 def test_bridgedata_training_uses_instruction_and_reloads_checkpoint(bridge, tmp_path):

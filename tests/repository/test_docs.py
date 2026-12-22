@@ -22,6 +22,7 @@ PAGES = (
     ROOT / "THIRD_PARTY_NOTICES.md",
     ROOT / "ASSETS.md",
     ROOT / "infra/gpu-vm/README.md",
+    DOCS / "exec-plans/completed/initial-scaffold.md",
     DOCS / "exec-plans/tech-debt-tracker.md",
     *sorted(DOCS.glob("*.md")),
 )
@@ -217,3 +218,13 @@ def test_setup_anchor_matches_storage_error():
     link = re.search(r"docs/setup-b2\.md#([\w-]+)", message)
     assert link
     assert link[1] in _anchors(DOCS / "setup-b2.md")
+
+
+def test_b2_cli_authorize_recipe_prompts_without_displaying_the_response():
+    setup = _read(DOCS / "setup-b2.md")
+    (recipe,) = [block for block in FENCE.findall(setup) if "b2 account authorize" in block]
+    script = 'b2() { test "$*" = "account authorize" && printf "fixture response\\n"; }\n'
+    script += "\n".join(recipe.splitlines()[1:-1])
+    result = subprocess.run(["bash", "-c", script], check=True, capture_output=True, text=True)
+    assert result.stdout == ""
+    assert "key ID" in result.stderr

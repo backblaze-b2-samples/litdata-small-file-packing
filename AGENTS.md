@@ -28,7 +28,7 @@ Under [`src/b2_dataset_chunks/`](src/b2_dataset_chunks/), each module owns one p
 
 | Module | Responsibility |
 | --- | --- |
-| `__init__.py` | Expose `open_dataset`, `save_run`, and `read_run_file` for training callers. |
+| `__init__.py` | Expose `open_dataset`, `check_item`, `save_run`, and `read_run_file` for training callers. |
 | `cli.py` | Parse commands, report progress, and turn outcomes into results and exit codes. |
 | `storage.py` | Load B2 settings, construct the SDK client, and apply scoped object operations. |
 | `storage_errors.py` | Map SDK failures to short messages that identify the affected prefix. |

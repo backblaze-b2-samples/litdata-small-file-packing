@@ -11,7 +11,7 @@ make verify
 
 `make test` runs the offline pytest suite. It uses local fixtures and test doubles, with loopback HTTP for the storage transport tests. Some tests spawn workers. `make verify` adds Ruff, the dependency lock check, the GPU prefix test, and shell syntax checks. CI uses one job named **Verify (make verify)** and a separate dependency audit.
 
-Relevant tests cover byte round trips, custom item layouts, index rejection, publish order after interruption, and scoped cleanup. The [documentation tests](../tests/core/test_docs.py) check links, CLI references, walkthrough steps, and published text.
+Relevant tests cover byte round trips, custom item layouts, index rejection, publish order after interruption, and scoped cleanup. The [documentation tests](../tests/repository/test_docs.py) check links, CLI references, walkthrough steps, and published text.
 
 ## Against B2
 

@@ -119,15 +119,24 @@ def test_preparation_commands_use_only_process_configuration(monkeypatch):
     assert run_command(command) == "1"
 
 
-def test_preparation_deadline_interrupts_cli_and_tears_down_its_child(tmp_path):
+def test_preparation_deadline_terminates_cli_that_ignores_sigint_and_reaps_its_child(tmp_path, monkeypatch):
+    import signal
+
+    from examples.bridgedata import gpu_preparation
     from examples.bridgedata.gpu_preparation import PreparationTimeout, run_command
 
     stopped = tmp_path / "stopped"
     code = """
+import signal
 import subprocess
 import sys
 from pathlib import Path
-child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], start_new_session=True)
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+def terminate(*_):
+    raise KeyboardInterrupt
+signal.signal(signal.SIGTERM, terminate)
+child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(8)"], start_new_session=True,
+                         stdout=subprocess.DEVNULL)
 try:
     child.wait()
 except KeyboardInterrupt:
@@ -135,8 +144,17 @@ except KeyboardInterrupt:
     child.wait(timeout=3)
     Path(sys.argv[1]).write_text("child reaped")
 """
+    signals = []
+    killpg = gpu_preparation.os.killpg
+
+    def record_signal(pid, signum):
+        signals.append(signum)
+        killpg(pid, signum)
+
+    monkeypatch.setattr(gpu_preparation.os, "killpg", record_signal)
     with pytest.raises(PreparationTimeout, match="deadline"):
         run_command([sys.executable, "-c", code, str(stopped)], deadline=monotonic() + 1)
+    assert signals[0] == signal.SIGTERM
     assert stopped.read_text() == "child reaped"
 
 
@@ -148,7 +166,13 @@ def test_verify_refuses_bad_gpu_root_before_any_command(monkeypatch, tmp_path):
     assert not list(tmp_path.iterdir())
 
 
-def test_gpu_training_reloads_the_exact_receipt_and_checkpoint(tmp_path, monkeypatch, cpu_training):
+@pytest.mark.parametrize(("utilization", "changed_files"), [
+    (75.0, False), (None, False), (True, False), ("75", False),
+    (-1, False), (101, False), (float("nan"), False), (75.0, True),
+])
+def test_gpu_training_requires_numeric_utilization_and_reloads_the_checkpoint(
+    tmp_path, monkeypatch, cpu_training, utilization, changed_files,
+):
     from hashlib import sha256
 
     from examples.bridgedata import model, train
@@ -163,20 +187,22 @@ def test_gpu_training_reloads_the_exact_receipt_and_checkpoint(tmp_path, monkeyp
     original = path.read_bytes()
     local = {
         "device": "cuda", "steps": config["steps"], "selected_epoch": config["selected_epoch"],
-        "epoch_seconds": 2.0, "items_per_second": 3.0, "gpu_utilization": 75.0, "held_out_mse": 0.5,
+        "epoch_seconds": 2.0, "items_per_second": 3.0, "gpu_utilization": utilization, "held_out_mse": 0.5,
     }
     (tmp_path / "training.json").write_text(json.dumps(local))
     receipt = {
         "run": "training-fixture", "dataset": "demo", "version": "v1", "device": "cuda",
         "checkpoint": "checkpoint.pt", "checkpoint_sha256": sha256(original).hexdigest(),
         "parameters": {"seed": 7, "batch_size": 2},
+        "files": {"checkpoint.pt": {"size": len(original), "sha256": sha256(original).hexdigest()}},
     }
     reads = []
 
     def read(dataset, run, name="run.json", *, prefix):
         assert (dataset, run, prefix) == ("demo", "training-fixture", PREFIX)
         reads.append(name)
-        return json.dumps(receipt).encode() if name == "run.json" else original
+        stored = dict(receipt, files={}) if changed_files else receipt
+        return json.dumps(stored).encode() if name == "run.json" else original
 
     def run(command):
         assert "examples.bridgedata.train" in command and "--full-epoch" in command and "cuda" in command
@@ -185,9 +211,19 @@ def test_gpu_training_reloads_the_exact_receipt_and_checkpoint(tmp_path, monkeyp
     monkeypatch.setitem(module["run_gpu_training"].__globals__, "run_command", run)
     monkeypatch.setitem(module["run_gpu_training"].__globals__, "read_run_file", read)
     monkeypatch.setattr(train, "read_run_file", read)
+    if changed_files:
+        with pytest.raises(ValueError, match="stored training receipt"):
+            module["run_gpu_training"]("demo", "v1", PREFIX, tmp_path)
+        assert reads == ["run.json"]
+        return
+    if utilization != 75.0:
+        with pytest.raises(ValueError, match="GPU utilization"):
+            module["run_gpu_training"]("demo", "v1", PREFIX, tmp_path)
+        return
     evidence = module["run_gpu_training"]("demo", "v1", PREFIX, tmp_path)
     assert reads == ["run.json", "checkpoint.pt"] and evidence["checkpoint_verified"] is True
     assert evidence["checkpoint_sha256"] == receipt["checkpoint_sha256"]
+    assert evidence["gpu_utilization"] == 75.0
     assert "held_out_mse" not in evidence
 
 

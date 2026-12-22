@@ -9,6 +9,7 @@ from pathlib import Path
 from pickle import UnpicklingError
 from tempfile import NamedTemporaryFile, mkdtemp
 
+import b2_dataset_chunks
 from b2_dataset_chunks import open_dataset, read_run_file, save_run
 
 from . import training
@@ -22,13 +23,11 @@ _PACK = "--group-by folder --item-fn examples/bridgedata/item.py:build_item"
 
 
 def verify_checkpoint(receipt: dict, *, prefix: str | None, directory: Path) -> dict:
-    """Verify and safely load the exact checkpoint declared by a completed run."""
+    """Safely load the verified checkpoint and check its training metadata."""
     name = receipt["checkpoint"]
     if name != CHECKPOINT:
         raise ValueError("The training receipt has an invalid checkpoint name.")
     body = read_run_file(receipt["dataset"], receipt["run"], name, prefix=prefix)
-    if sha256(body).hexdigest() != receipt["checkpoint_sha256"]:
-        raise ValueError("The stored checkpoint failed SHA-256 verification.")
     with NamedTemporaryFile(dir=directory, suffix=".pt") as copy:
         copy.write(body)
         copy.flush()
@@ -71,18 +70,54 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def render_report(result: dict) -> str:
+    """Render local training results as Markdown."""
+    parameters = result["parameters"]
+    mode = "One full fit epoch" if parameters["full_epoch"] else f"Step limit {parameters['max_steps']}"
+    lines = [
+        "# BridgeData behavior cloning", "",
+        f"Dataset `{result['dataset_id']}`, version `{result['version']}`, contains {result['dataset_len']:,} packed steps.",
+        f"{result['excluded_no_primary_view']:,} steps lacked camera 0 and were excluded from training and evaluation.",
+        "", result["device_reason"], "",
+        "## Episode splits", "", "| Split | Episodes | Eligible steps |", "| --- | ---: | ---: |",
+    ]
+    for split, label in zip(training.SPLITS, ("Fit", "Validation", "Held-out"), strict=True):
+        counts = result["split_counts"][split]
+        lines.append(f"| {label} | {counts['episodes']:,} | {counts['eligible_steps']:,} |")
+    lines.extend([
+        "", "## Training parameters", "",
+        f"Batch size {parameters['batch_size']}, seed {parameters['seed']}, learning rate {parameters['lr']:g}.",
+        f"{mode}. Completed {result['steps']} optimizer steps. Selected epoch {result['selected_epoch']} by validation loss.",
+        "", "## Loss by optimizer step", "", "| Step | Standardized action MSE |", "| ---: | ---: |",
+    ])
+    lines.extend(f"| {step} | {loss:.6f} |" for step, loss in result["losses"])
+    lines.extend([
+        "", "## Held-out evaluation", "",
+        "The baselines use the mean action and the majority gripper state from the fit split.",
+        "These metrics describe this short demo run and are unsuitable for model benchmarking.", "",
+        "| Metric | Model | Baseline |", "| --- | ---: | ---: |",
+        f"| Action MSE | {result['held_out_mse']:.6f} | {result['baseline_mse']:.6f} |",
+        f"| Gripper accuracy | {result['held_out_gripper_accuracy']:.6f} | {result['baseline_gripper_accuracy']:.6f} |",
+    ])
+    dimensions = zip(result["held_out_mse_by_dimension"], result["baseline_mse_by_dimension"], strict=True)
+    lines.extend(f"| Action {i} MSE | {model:.6f} | {baseline:.6f} |"
+                 for i, (model, baseline) in enumerate(dimensions, 1))
+    return "\n".join(lines) + "\n"
+
+
 def _train(args: argparse.Namespace, dataset) -> dict:
     emit(f"Training on version {dataset.packed_version} under prefix {dataset.packed_prefix!r}.", progress=True)
     args.report_dir.mkdir(parents=True, exist_ok=True)
     directory = Path(mkdtemp(prefix="training-", dir=args.report_dir)).absolute()
     result = training.train(
         dataset, dataset_id=args.dataset, version=dataset.packed_version, workdir=directory,
+        verify_item=partial(b2_dataset_chunks.check_item, dataset),
         batch_size=args.batch_size, seed=args.seed, device=args.device, max_steps=args.max_steps,
         full_epoch=args.full_epoch, on_progress=partial(emit, progress=True),
     )
     checkpoint = result["checkpoint_path"]
     local = {**result, "checkpoint_path": checkpoint.name}
-    (directory / "training.md").write_text(training.render_report(result), encoding="utf-8")
+    (directory / "training.md").write_text(render_report(result), encoding="utf-8")
     (directory / "training.json").write_text(json.dumps(local, indent=2, allow_nan=False) + "\n", encoding="utf-8")
     emit(f"Saved local training reports to {str(directory)!r}.", progress=True)
     record = {
@@ -93,7 +128,10 @@ def _train(args: argparse.Namespace, dataset) -> dict:
     receipt = save_run(args.dataset, record, {CHECKPOINT: checkpoint}, prefix=args.prefix)
     emit(f"Verifying the stored checkpoint under prefix {receipt['prefix']!r}.", progress=True)
     verify_checkpoint(receipt, prefix=args.prefix, directory=directory)
-    return {**receipt, "report_dir": str(directory), "checkpoint_verified": True}
+    return {
+        **receipt, "report_dir": str(directory), "checkpoint_verified": True,
+        "steps": result["steps"], "file_count": len(receipt["files"]), "file_bytes": checkpoint.stat().st_size,
+    }
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -122,8 +160,12 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         emit("Interrupted.", progress=True)
         return 130
-    emit(json.dumps(receipt) if args.json else
-         f"Verified checkpoint under prefix {receipt['prefix']!r}. Reports are in {receipt['report_dir']!r}.")
+    steps, count = receipt["steps"], receipt["file_count"]
+    emit(json.dumps(receipt) if args.json else (
+        f"Completed {steps:,} optimizer step{'s' if steps != 1 else ''}. "
+        f"Stored {count:,} file{'s' if count != 1 else ''} ({receipt['file_bytes']:,} bytes) "
+        f"under prefix {receipt['prefix']!r} and verified the checkpoint. Reports are in {receipt['report_dir']!r}."
+    ))
     return 0
 
 

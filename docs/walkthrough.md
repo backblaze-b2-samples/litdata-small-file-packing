@@ -22,7 +22,7 @@ bash examples/fetch.sh
 
 **In the terminal**
 
-- Fetch reports that each selected shard was verified, including any reused from the cache.
+- Fetch announces each shard before verifying or downloading it, then reports one total for the verified shards.
 
 **On disk**
 
@@ -44,7 +44,7 @@ bash examples/fetch.sh
 
 **On disk**
 
-- Each numbered folder contains `step.json` and the JPEGs for cameras present in that step. Known black placeholder views are omitted.
+- Each numbered folder contains `step.json` and the JPEGs for cameras present in that step. Known black placeholders are omitted. Steps without a primary camera stay in the packed data and are skipped during training.
 
 ## 3. Upload the raw files
 
@@ -62,7 +62,7 @@ bash examples/fetch.sh
 
 **In B2**
 
-- Under `${B2_SAMPLE_ROOT}bridge/raw/`, each file has its original relative path. `upload.json` records the completed inventory.
+- Under `${B2_SAMPLE_ROOT}bridge/raw/`, files keep their relative paths. `owner.json` declares ownership and `upload.json` records the completed inventory.
 
 ## 4. Pack a version
 
@@ -80,7 +80,7 @@ bash examples/fetch.sh
 
 **In B2**
 
-- The version prefix contains the chunks, `manifest.json`, `version.json`, and the ready marker `index.json`.
+- The version prefix contains `owner.json`, the chunks, `manifest.json`, `version.json`, and the final `index.json`.
 
 ## 5. Inspect an item and export camera files
 
@@ -98,7 +98,7 @@ bash examples/fetch.sh
 
 **On disk**
 
-- For each exported field with a nonzero size, open `.work/bridgedata/export/image_N` as a JPEG. Its bytes match `.work/bridgedata/steps/000000/image_N.jpg` for the same camera slot. Empty exports represent missing cameras.
+- Copy a nonempty export such as `image_0` to `image_0.jpg` and open the copy in an image viewer. Its bytes match the prepared JPEG in step folder `000000` for the same camera slot. Empty exports represent missing cameras.
 
 ## 6. Compare cold reads
 
@@ -116,12 +116,16 @@ bash examples/fetch.sh
 
 **On disk**
 
-- Open `benchmark.md` in the reported directory under `.work/bridgedata/reports/`. Compare both HTTP request counts and their measurement labels. Check the verification summary for the packed field checksums and raw file hashes.
+- Open `benchmark.md` in the reported directory. Compare the two HTTP data-read counts and their measurement labels. The verification summary covers packed field checksums and raw file hashes.
 - `benchmark.json` in the same directory contains the run receipt.
+
+**In B2**
+
+- The run prefix contains `owner.json`, `benchmark.md`, and `run.json`.
 
 ## 7. Train from the packed version
 
-**Example only**. Read packed items from B2 and train the example to predict robot actions from the primary image, robot state, and instruction. The trainer chooses CUDA if PyTorch detects it, otherwise Apple MPS if available, otherwise CPU. It prints the choice and reason. See [`main`](../examples/bridgedata/train.py#L99) and [`pick_device`](../examples/bridgedata/model.py#L24).
+**Example only**. Predict robot actions from the primary image, robot state, and instruction. The trainer chooses CUDA, Apple MPS, or CPU in that order and prints why. See [`main`](../examples/bridgedata/train.py#L137) and [`pick_device`](../examples/bridgedata/model.py#L24).
 
 ```bash
 .venv/bin/python -m examples.bridgedata.train bridge --report-dir .work/bridgedata/reports --prefix "$B2_SAMPLE_ROOT"
@@ -131,16 +135,16 @@ bash examples/fetch.sh
 
 **In the terminal**
 
-- Training reports which device it selected, where it saved the reports, and that it verified the checkpoint read back from B2.
+- Training reports the device, optimizer steps, files and bytes stored, the run prefix, and where it saved the local reports. It safely loads the B2 checkpoint to verify it.
 
 **On disk**
 
-- Open `training.md` in the reported directory under `.work/bridgedata/reports/`. Check the device, episode splits, and the loss by optimizer step. `training.json` contains the same run's recorded results.
-- Training metrics stay in the local reports and are unsuitable for model benchmarking.
+- Open `training.md` in the reported directory. The loss table tracks prediction error during fitting. Entire episodes are set aside to choose the checkpoint by validation loss and to evaluate it on a third group of episodes.
+- The held-out results compare action error with always predicting the average action from the fit episodes, and gripper accuracy with always predicting their most common gripper state. These are local demo metrics. `training.json` and `checkpoint.pt` are in the same directory.
 
 **In B2**
 
-- The completed training run holds `run.json` and `checkpoint.pt`.
+- The completed training run holds `owner.json`, `checkpoint.pt`, and `run.json`.
 
 ## 8. List what is stored
 

@@ -23,7 +23,7 @@ def run_gpu_training(dataset: str, version: str, prefix: str, report_dir: Path) 
     stored = json.loads(read_run_file(dataset, result["run"], prefix=prefix))
     if (
         (stored["dataset"], stored["version"]) != (dataset, version)
-        or any(stored.get(key) != result[key] for key in ("run", "checkpoint", "checkpoint_sha256", "parameters"))
+        or any(stored.get(key) != result[key] for key in ("run", "checkpoint", "checkpoint_sha256", "parameters", "files"))
     ):
         raise ValueError("The stored training receipt differs from the completed run.")
     config = verify_checkpoint(stored, prefix=prefix, directory=report_dir)
@@ -36,11 +36,14 @@ def run_gpu_training(dataset: str, version: str, prefix: str, report_dir: Path) 
         or not local["epoch_seconds"] or not config["instruction_vocabulary"]
     ):
         raise ValueError("The CUDA epoch or checkpoint differs from the training report.")
+    utilization = local.get("gpu_utilization")
+    if type(utilization) not in (float, int) or not 0 <= utilization <= 100:
+        raise ValueError("The CUDA fit epoch has no valid GPU utilization sample from nvidia-smi.")
     return {
         "checkpoint_verified": True, "checkpoint_sha256": stored["checkpoint_sha256"], "run": stored["run"],
         "device": local["device"], "steps": local["steps"], "selected_epoch": local["selected_epoch"],
         "epoch_seconds": local["epoch_seconds"], "items_per_second": local["items_per_second"],
-        "gpu_utilization": local["gpu_utilization"], "report_dir": str(local_dir),
+        "gpu_utilization": utilization, "report_dir": str(local_dir),
     }
 
 

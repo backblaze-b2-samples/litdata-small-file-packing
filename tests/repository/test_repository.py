@@ -39,7 +39,7 @@ def test_source_configuration_and_workflows_have_no_removed_tooling():
     filenames = {".gitignore", "Makefile", "Dockerfile", ".env.example", "uv.lock"}
     ignored = {"__pycache__", "build", "dist", "docs", "env", "node_modules", "reports", "venv"}
     exempt = AUDIT | {
-        "tests/core/test_repository.py", "tests/core/test_dependency_lock.py", "tests/core/test_docs.py",
+        "tests/repository/test_repository.py", "tests/core/test_dependency_lock.py", "tests/repository/test_docs.py",
     }
     matches = []
     for folder, dirs, files in os.walk(REPO):

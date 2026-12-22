@@ -127,7 +127,7 @@ def test_checkpoint_refuses_objects_outside_the_weights_format(tmp_path):
 def _train(items, workdir, **options):
     from examples.bridgedata import training
 
-    return training.train(items, dataset_id="demo", version="v1", workdir=workdir, device="cpu",
+    return training.train(items, dataset_id="demo", version="v1", workdir=workdir, device="cpu", verify_item=lambda _: None,
                           **({"seed": 7, "batch_size": 16} | options))
 
 
@@ -157,6 +157,18 @@ def test_instruction_vocabulary_and_tokens_are_bounded():
     assert model.encode_instruction("word4096", vocabulary) == [0]
     assert len(model.encode_instruction("word1 " * 1000, vocabulary)) == 64
     assert model.encode_instruction("long" * 1000, vocabulary) == [0]
+
+
+def test_jpeg_dimension_limit_is_checked_before_decoding_pixels(monkeypatch):
+    from PIL import JpegImagePlugin
+
+    from examples.bridgedata import training
+
+    jpeg = BytesIO()
+    Image.new("RGB", (2049, 1)).save(jpeg, format="JPEG")
+    monkeypatch.setattr(JpegImagePlugin.JpegImageFile, "load", lambda *_: pytest.fail("decoded oversized JPEG"))
+    with pytest.raises(RuntimeError, match="frame dimensions"):
+        training._decode_frame(jpeg.getvalue())
 
 
 def _vectors(items, field):
@@ -348,6 +360,8 @@ def test_training_refuses_unordered_packed_item_before_writing_a_checkpoint(trai
     (1, "extra", "extra packed step"),
     (2, "missing", "170 expected packed steps"),
     (2, "checksum", "checksum"),
+    (2, "step", "step identity"),
+    (2, "instruction", "instruction"),
     (3, "repeated", "packed index"),
     (4, "reordered", "packed index"),
     (4, "checksum", "checksum"),
@@ -375,6 +389,10 @@ def test_training_rejects_inconsistent_passes(training_items, cpu_training, tmp_
                     rows[-1] = rows[-2]
                 elif fault == "reordered":
                     rows[-2], rows[-1] = rows[-1], rows[-2]
+                elif fault == "step":
+                    rows[-1] = dict(rows[-1], step=rows[-1]["step"] + 1)
+                elif fault == "instruction":
+                    rows[-1] = dict(rows[-1], instruction="changed instruction")
                 else:
                     rows[-1] = dict(rows[-1], checksum="changed")
             yield from rows
@@ -383,6 +401,45 @@ def test_training_rejects_inconsistent_passes(training_items, cpu_training, tmp_
         _train(ChangingStream(), tmp_path, max_steps=1)
     assert passes == pass_number
     assert not (tmp_path / "checkpoint.pt").exists()
+
+
+def test_gpu_utilization_is_sampled_during_fit(training_items, cpu_training, tmp_path, monkeypatch):
+    from examples.bridgedata import training
+
+    events = []
+
+    def sample(_device):
+        events.append("sample")
+        return 75.0
+
+    monkeypatch.setattr(training, "_gpu_utilization", sample)
+    result = _train(training_items, tmp_path, max_steps=1, on_progress=events.append)
+    assert events.index("Starting training epoch 1.") < events.index("sample") < events.index(
+        "Validating epoch 1 on separate episodes."
+    )
+    assert result["gpu_utilization"] == 75.0
+
+
+def test_gpu_utilization_uses_nvidia_smi_for_selected_device(monkeypatch):
+    import subprocess
+    from types import SimpleNamespace
+
+    from examples.bridgedata import training
+
+    device = torch.device("cuda:1")
+    commands = []
+
+    def query(command, **_options):
+        commands.append(command)
+        return "37\n"
+
+    monkeypatch.setattr(torch.cuda, "get_device_properties", lambda chosen: SimpleNamespace(uuid="GPU-selected"))
+    monkeypatch.setattr(subprocess, "check_output", query)
+    assert training._gpu_utilization(torch.device("cpu")) is None
+    assert not commands
+    assert training._gpu_utilization(device) == 37.0
+    assert len(commands) == 1 and commands[0][0] == "nvidia-smi"
+    assert "GPU-selected" in commands[0] and "--query-gpu=utilization.gpu" in commands[0]
 
 
 def test_training_progress_reports_phases_and_throttled_updates(training_items, cpu_training, tmp_path, capsys):
@@ -408,10 +465,11 @@ def test_training_progress_reports_phases_and_throttled_updates(training_items, 
 
 
 def test_training_report_contains_data_parameters_losses_and_baselines(training_items, cpu_training, tmp_path):
-    from examples.bridgedata import training
+    from examples.bridgedata.train import render_report
 
     result = _train(training_items, tmp_path, max_steps=2)
-    report = training.render_report(result)
+    assert "gpu_utilization" not in result
+    report = render_report(result)
     assert all(text in report for text in (
         "`demo`", "`v1`", "170 packed steps", "| Fit | 7 | 112 |", "| Validation | 1 | 16 |", "| Held-out | 2 | 32 |",
         "10 steps lacked camera 0", result["device_reason"], "Batch size 16", "seed 7", "learning rate 0.003",

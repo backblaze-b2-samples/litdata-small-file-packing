@@ -27,7 +27,7 @@ b2-dataset-chunks pack support-pairs --folder examples/generic/files --group-by 
 b2-dataset-chunks inspect support-pairs --prefix "$B2_SAMPLE_ROOT"
 ```
 
-For a different item shape, write a top-level `build_item(files: list[Path]) -> dict` in your own Python file and pass its path and function name to the same flag. Use the same keys and exact value types in every item. Supported values are UTF-8 `str`, `bytes`, signed 64-bit `int`, and finite `float`. The packer adds `index`, `checksum`, and `packed_checksum`. Keep those names out of your return value. The CLI, B2 layout, and reader work as before. Run functions from trusted code because they execute locally with access to your environment.
+For a different shape, pass a top-level `build_item(files: list[Path]) -> dict` from your own Python file. It receives temporary copies of the group's files by basename. Return a nonempty flat dictionary using the same keys and exact types for each item. Use UTF-8 `str`, `bytes`, signed 64-bit `int`, or finite `float`. The packer reserves `index`, `checksum`, and `packed_checksum`. Use trusted code because it can access your environment.
 
 ## 3. Train with your own code
 
@@ -65,11 +65,13 @@ PY
 )
 ```
 
-For another model, use your own training script. Keep the call to `open_dataset("support-pairs", shuffle=True)` or supply a dataset name and version of your own. Change the model, field handling, batching, and training loop to suit your items. The loader still handles streaming. [`open_dataset`](../src/b2_dataset_chunks/__init__.py)
+For another model, keep `open_dataset` and the LitData loader, and adapt the fields, batching, and training loop. [`open_dataset`](../src/b2_dataset_chunks/__init__.py)
+
+Call `check_item(dataset, item)` on an individual item from `open_dataset` to verify its position, checksums, and payload against the version's manifest. It raises a storage error on a mismatch and loads the manifest once per dataset.
 
 ## Pack files already in B2
 
-Use the existing files as a read-only source. The source must be in the configured bucket and disjoint from the packed destination. The key must be able to list and read it while retaining access to the write root. Enter a slash-terminated source prefix at the prompt. [B2 key reach](setup-b2.md#existing-files-outside-the-root)
+Use a slash-terminated source in the same bucket and outside the target dataset's prefix. The key also needs list and read access to that source. To pack the target dataset's own raw upload, run `pack DATASET` without a source flag. [B2 key reach](setup-b2.md#existing-files-outside-the-root)
 
 ```bash
 printf 'Existing B2 source prefix: '
@@ -77,7 +79,7 @@ read -r SOURCE_PREFIX
 b2-dataset-chunks pack existing-files --from-prefix "$SOURCE_PREFIX" --prefix "$B2_SAMPLE_ROOT"
 ```
 
-Use the same inspect and streaming calls with the new dataset name. Cleanup removes only the packed dataset's owned objects and preserves the source.
+Cleanup preserves the external source. The sample owns every version at each object name it declares, so keep other tools from writing under the sample root.
 
 ## Clean up
 

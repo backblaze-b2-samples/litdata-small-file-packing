@@ -3,7 +3,6 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from struct import pack
-from types import SimpleNamespace
 
 import pytest
 
@@ -19,23 +18,6 @@ def test_rlds_crc32c_and_tfrecord_mask():
 
     assert rlds.crc32c(b"123456789") == 0xE3069283
     assert rlds.masked_crc32c(b"123456789") == 0xC78AB0E5
-
-
-def test_rlds_decode_timing_includes_record_reads_and_both_crcs(tmp_path, advance_reader_clock):
-    from examples.bridgedata import rlds
-
-    class TimedStream(BytesIO):
-        def read(self, size=-1):
-            advance_reader_clock(1)
-            return super().read(size)
-
-    path = write_rlds_fixture(tmp_path / "timed.tfrecord")
-    stream = TimedStream(path.read_bytes())
-    durations = []
-    episodes = list(rlds.iter_shard(SimpleNamespace(open=lambda _mode: stream), on_decode=durations.append))
-    assert [episode.record_ordinal for episode in episodes] == [0, 1]
-    # Header, payload and trailer reads (3), both CRC checks (7), and Example decoding (11).
-    assert durations == [21, 21]
 
 
 def test_rlds_example_from_independent_wire_hex():
@@ -55,7 +37,6 @@ def test_rlds_fixture_decodes_exact_steps_and_provenance(tmp_path):
 
     path = write_rlds_fixture(tmp_path / "bridge.tfrecord")
     episodes = tuple(rlds.iter_shard(path))
-    assert rlds.summarize_shard(path) == (2, 4)
     assert [ep.record_ordinal for ep in episodes] == [0, 1]
     assert [ep.metadata.episode_id for ep in episodes] == [17, 18]
     assert all(ep.metadata.file_path == "fixture/repeated/path" for ep in episodes)
@@ -234,6 +215,28 @@ def test_default_catalog_contains_release_pins():
         "529f2340db9bb5ada057f6740e0bf8bf3c2d40b956bfadb3b39bb5bdd4e09728",
         "cf73deb5515955735ea344834a93ef914fd2799dd3af4ed02c158b75787305d2",
     ]
+
+
+def test_released_placeholder_fingerprint():
+    from examples.bridgedata.prepare import PLACEHOLDER_JPEG_BYTES, PLACEHOLDER_JPEG_SHA256
+
+    assert PLACEHOLDER_JPEG_BYTES == 1651
+    assert PLACEHOLDER_JPEG_SHA256 == "4e207474f920185432bbf3c9a1701c25fba703ebbaabc4aabf4c7c2ca0609309"
+
+
+@pytest.mark.parametrize("headers,match", [({"Content_Length": 4}, "Content-Length"),
+                                           ({"Content_Encoding": "gzip"}, "encoding")])
+def test_fetch_validates_headers_before_reading_the_body(archive, tmp_path, monkeypatch, headers, match):
+    from http.client import HTTPResponse
+
+    from examples.bridgedata import fetch
+    from examples.bridgedata.catalog import BridgeDataError
+
+    archive(_response(body=b"shard", **headers))
+    monkeypatch.setattr(HTTPResponse, "read1", lambda *_: pytest.fail("read body before validating headers"))
+    with pytest.raises(BridgeDataError, match=match):
+        fetch.download_shard(_pin(b"shard"), cache_dir=tmp_path)
+    assert not list(tmp_path.iterdir())
 
 
 @pytest.mark.parametrize(

@@ -19,7 +19,7 @@ The three default BridgeData shards show what changes for a reader. Both request
 | BridgeData V2, 6,039 robot steps | Raw files | Packed |
 | --- | ---: | ---: |
 | Objects to read | 17,224 | 21 chunks and an index |
-| HTTP requests for one full read | 17,224 | 62 |
+| HTTP data-read requests | 17,224 | 62 |
 
 The [walkthrough](docs/walkthrough.md) repeats this comparison, exports camera images you can open, and trains the example model.
 
