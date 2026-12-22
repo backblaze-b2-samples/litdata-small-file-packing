@@ -229,3 +229,55 @@ def write_step(tmp_path):
         return raw, sorted(folder.iterdir(), reverse=True)
 
     return write
+
+
+@pytest.fixture
+def cpu_training():
+    import torch
+
+    threads = torch.get_num_threads()
+    deterministic = torch.are_deterministic_algorithms_enabled()
+    torch.set_num_threads(1)
+    torch.use_deterministic_algorithms(True)
+    try:
+        with torch.random.fork_rng(devices=[]):
+            yield
+    finally:
+        torch.use_deterministic_algorithms(deterministic)
+        torch.set_num_threads(threads)
+
+
+@pytest.fixture(scope="module")
+def training_items(tmp_path_factory):
+    from examples.bridgedata.item import build_item
+
+    root = tmp_path_factory.mktemp("training-steps")
+    images = [rlds_jpeg(32 + 64 * brightness) for brightness in range(4)]
+    items = []
+    for episode in range(10):
+        for step in range(17):
+            level = (step + episode) % 16
+            state, brightness = level // 4 - 1.5, level % 4
+            instruction = ("" if step == 0 else ("fold the cloth", "pick up the café cup")[episode % 2])
+            if step == 16:
+                state, brightness, instruction = 100.0, 100, "excluded image"
+            camera = images[brightness] if brightness < len(images) else None
+            metadata = {
+                "episode": f"shard#{episode}", "shard": "shard", "record": episode, "step": step,
+                "instruction": instruction,
+                "state": [state, 1., 2., 3., 4., 5., 6.],
+                "action": [state + brightness, state - brightness, state, float(brightness),
+                           2 * state, 2., float(brightness >= 2)],
+                "camera_slots": [0] if camera is not None else [],
+                "is_first": step == 0, "is_last": step == 16, "is_terminal": step == 16,
+            }
+            folder = root / str(len(items))
+            folder.mkdir()
+            body = json.dumps(metadata, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode()
+            (folder / "step.json").write_bytes(body)
+            if camera is not None:
+                (folder / "image_0.jpg").write_bytes(camera)
+            items.append(build_item(list(folder.iterdir())) | {
+                "index": len(items), "checksum": sha256(body + (camera or b"")).hexdigest(),
+            })
+    return items
