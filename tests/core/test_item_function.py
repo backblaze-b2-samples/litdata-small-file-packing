@@ -90,7 +90,7 @@ def build_item(files):
     return {'score': value * FACTOR, 'pixel': photo.read_bytes(), 'weight': value / 3, 'caption': str(value)}
 """)
     fake = FakeS3()
-    config = storage.B2Config(ROOT, "fixture-id", "fixture-key", "fixture-bucket", "us-west-004")
+    config = storage.B2Config(ROOT, "fixture-id", "fixture-key", "fixture-bucket", "fixture-region")
     with pytest.MonkeyPatch.context() as patch:
         patch.chdir(workspace.parent)
         patch.setattr(storage, "make_s3_client", lambda config: fake)

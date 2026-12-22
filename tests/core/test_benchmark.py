@@ -32,7 +32,7 @@ def bundles(tmp_path_factory):
         files = {"a": b"small source", "b": b"q" * (9 * 1024 * 1024) if not custom else b"other source"}
         for name, body in files.items():
             fake.put_object(Bucket="fixture-bucket", Key=SOURCE + name, Body=body)
-        config = storage.B2Config(ROOT, "fixture-id", "fixture-key", "fixture-bucket", "us-west-004")
+        config = storage.B2Config(ROOT, "fixture-id", "fixture-key", "fixture-bucket", "fixture-region")
         with pytest.MonkeyPatch.context() as change:
             change.setattr(storage, "make_s3_client", lambda config, fake=fake: fake)
             packing.pack_dataset(

@@ -15,7 +15,7 @@ def test_environment_overrides_local_file_and_prefix(monkeypatch, tmp_path):
     monkeypatch.setenv("B2_APPLICATION_KEY_ID", "from-environment")
     (tmp_path / ".env").write_text(
         "B2_APPLICATION_KEY_ID=from-file\nB2_APPLICATION_KEY=fake-key\n"
-        "B2_BUCKET_NAME=fixture-bucket\nB2_REGION=us-west-004\n"
+        "B2_BUCKET_NAME=fixture-bucket\nB2_REGION=fixture-region\n"
         "B2_SAMPLE_ROOT=local/root\nB2_PUBLIC_URL_BASE=https://example.test\n"
     )
     assert load_config().root == "local/root/"
@@ -24,8 +24,8 @@ def test_environment_overrides_local_file_and_prefix(monkeypatch, tmp_path):
     assert config.key_id == "from-environment"
     assert config.application_key == "fake-key"
     assert config.bucket == BUCKET
-    assert config.region == "us-west-004"
-    assert config.endpoint_url == "https://s3.us-west-004.backblazeb2.com"
+    assert config.region == "fixture-region"
+    assert config.endpoint_url == "https://s3.fixture-region.backblazeb2.com"
     assert config.public_url_base == "https://example.test"
     assert "fake-key" not in repr(config)
     assert BUCKET not in repr(config)
@@ -85,7 +85,7 @@ def test_attributed_client_uses_explicit_transport_settings(configured, monkeypa
     monkeypatch.setattr(storage.boto3, "client", client)
     options = storage.make_s3_client(storage.load_config())
     config = options["config"]
-    assert options["endpoint_url"] == "https://s3.us-west-004.backblazeb2.com"
+    assert options["endpoint_url"] == "https://s3.fixture-region.backblazeb2.com"
     assert config.user_agent_extra == "b2ai-litdata-small-file-packing"
     assert config.connect_timeout == 5
     assert config.read_timeout == 30

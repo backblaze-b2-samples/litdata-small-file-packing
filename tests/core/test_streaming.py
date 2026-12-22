@@ -25,7 +25,7 @@ def bundle(tmp_path_factory):
         path.mkdir(exist_ok=True)
         (path / f"{i:02d}.txt").write_bytes(f"private-payload-{i:02d}".encode())
     fake = FakeS3()
-    config = storage.B2Config(ROOT, "fixture-id", "fixture-key", "fixture-bucket", "us-west-004")
+    config = storage.B2Config(ROOT, "fixture-id", "fixture-key", "fixture-bucket", "fixture-region")
     with pytest.MonkeyPatch.context() as patch:
         patch.setattr(storage, "make_s3_client", lambda config: fake)
         packing.pack_dataset(

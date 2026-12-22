@@ -64,7 +64,7 @@ def configured(monkeypatch):
         "B2_APPLICATION_KEY_ID": "fixture-id",
         "B2_APPLICATION_KEY": "fixture-secret",
         "B2_BUCKET_NAME": "fixture-bucket",
-        "B2_REGION": "us-west-004",
+        "B2_REGION": "fixture-region",
         "B2_SAMPLE_ROOT": "sample/fixture/",
     }.items():
         monkeypatch.setenv(name, value)
