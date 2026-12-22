@@ -87,9 +87,10 @@ def test_relative_links_and_anchors_resolve():
 def _core_options():
     parser = build_parser()
     commands = next(action.choices for action in parser._actions if isinstance(action.choices, dict))
-    options = {"core": set(OPTION.findall(parser.format_help()))}
-    options.update({name: set(OPTION.findall(command.format_help())) for name, command in commands.items()})
-    return options
+    return {
+        name: {flag for action in command._actions for flag in action.option_strings}
+        for name, command in {"core": parser, **commands}.items()
+    }
 
 
 def _script_options():
@@ -152,20 +153,33 @@ def test_documented_cli_options_exist():
     assert not problems, "\n".join(problems)
 
 
-def test_command_reference_links_to_source():
-    rows = [
-        line for line in _read(COMMANDS).splitlines()
-        if line.startswith("|") and (INVOCATION.search(line) or "bash infra/gpu-vm/setup.sh" in line)
-    ]
-    found = {_command(match) for row in rows for match in INVOCATION.finditer(row)}
-    required = {*_core_options(), *(f"bridgedata.{name}" for name in BRIDGE_COMMANDS), "generic.train"}
-    assert required <= found, sorted(required - found)
-    for row in rows:
+def test_command_reference_covers_commands_and_links_to_source():
+    options = _core_options() | _script_options()
+    found = []
+    sections = re.split(r"^#{2,3} ", _read(COMMANDS), flags=re.M)
+    for section in sections:
+        usage = re.search(r"^Usage (.+)$", section, re.M)
+        if not usage:
+            continue
         sources = [
-            link for link in LINK.findall(row)
+            link for link in LINK.findall(section)
             if not urlsplit(link).scheme and urlsplit(link).path.endswith((".py", ".sh"))
         ]
-        assert sources, row
+        assert sources and FENCE.search(section) and re.search(r"^Writes .+ to B2\b", section, re.M), usage[0]
+        invocation = INVOCATION.search(usage[1])
+        if invocation:
+            name = _command(invocation)
+            found.append(name)
+            option_lines = re.findall(r"^- (.+?) \(", section, re.M)
+            documented = {option for line in option_lines for option in OPTION.findall(line)}
+            assert documented == options[name], name
+        else:
+            assert "bash infra/gpu-vm/setup.sh" in usage[1]
+            found.append("gpu")
+    assert len(found) == len(set(found))
+    assert set(found) == {*options, "gpu"}
+    bridge_commands = [*(f"bridgedata.{name}" for name in BRIDGE_COMMANDS), "gpu"]
+    assert found[-len(bridge_commands):] == bridge_commands
 
 
 def test_walkthrough_steps_have_command_source_mark_and_checks():
@@ -193,11 +207,17 @@ def test_walkthrough_diagram_commands_match_steps():
         line.strip() for block in FENCE.findall(walkthrough)
         for line in block.splitlines()[1:-1] if INVOCATION.search(line)
     ]
+    setup = walkthrough.split("## 1.")[0]
+    assert 'export B2_SAMPLE_ROOT="litdata-small-file-packing/"' in setup
+    assert "make setup\nsource .venv/bin/activate" in setup
+    assert walkthrough.count("source .venv/bin/activate") == 1
+    assert all(command.startswith(("python -m ", "b2-dataset-chunks ")) for command in commands)
+    assert all("--prefix" not in command.split() for command in commands)
     diagram = ET.parse(DOCS / "walkthrough.svg")
     labels = ("".join(element.itertext()).strip() for element in diagram.iter("{http://www.w3.org/2000/svg}text"))
     numbered_commands = [
         (int(number), command) for number, command in pairwise(labels)
-        if number.isdecimal() and (INVOCATION.search(command) or command.startswith("bash "))
+        if number.isdecimal() and INVOCATION.search(command)
     ]
     assert len(commands) == len(STEPS)
     assert sorted(numbered_commands) == list(enumerate(commands, start=1))

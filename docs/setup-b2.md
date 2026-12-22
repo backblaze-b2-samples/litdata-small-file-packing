@@ -2,13 +2,13 @@
 
 Use a private bucket for raw files, packed versions, and run files. Backblaze documents the account-level steps. [Create and Manage Buckets](https://www.backblaze.com/docs/cloud-storage-create-and-manage-buckets), [Create and Manage App Keys](https://www.backblaze.com/docs/cloud-storage-create-and-manage-app-keys), [Install the B2 Command-Line Tool](https://www.backblaze.com/docs/cloud-storage-command-line-tools)
 
-Choose the sample root before creating the application key. This command gives the root the sample's name and a UTC timestamp. Save the value and re-export that same value in any new shell used for the run.
+Export the sample root before creating the application key. Re-export it in each terminal you use for the sample.
 
 ```bash
-export B2_SAMPLE_ROOT="litdata-small-file-packing/$(date -u +%Y%m%dT%H%M%SZ)/"
+export B2_SAMPLE_ROOT="litdata-small-file-packing/"
 ```
 
-**A prefix-scoped key works only under the root it was created for.** Use the same slash-terminated root for the entire run. The core CLI accepts `B2_SAMPLE_ROOT` or a `--prefix` override after the subcommand.
+You can customize `B2_SAMPLE_ROOT` or override it per command with `--prefix`. Keep the slash-terminated root within the prefix your key was created for.
 
 ## Keys
 

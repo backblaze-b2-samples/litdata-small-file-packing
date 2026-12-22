@@ -16,7 +16,7 @@ def run_gpu_training(dataset: str, version: str, prefix: str, report_dir: Path) 
 
     result = json.loads(run_command([
         sys.executable, "-m", "examples.bridgedata.train", dataset, version,
-        "--full-epoch", "--device", "cuda", "--prefix", prefix, "--report-dir", str(report_dir), "--json",
+        "--epochs", "1", "--device", "cuda", "--prefix", prefix, "--report-dir", str(report_dir), "--json",
     ]))
     if result["device"] != "cuda" or result["checkpoint_verified"] is not True:
         raise ValueError("CUDA training did not produce a verified checkpoint.")
@@ -81,7 +81,7 @@ def verify(report_dir: Path) -> None:
         or (mode == "raw_digest_match" and benchmark["packed"]["sha256"] != benchmark["raw"]["sha256"])
     ):
         raise ValueError("The read comparison did not verify the complete prepared workload.")
-    write_report(report_dir / "benchmark.json", benchmark)
+    write_report(report_dir / "run.json", benchmark)
     write_report(report_dir / "training-evidence.json", run_gpu_training(dataset, version, prefix, report_dir))
 
 

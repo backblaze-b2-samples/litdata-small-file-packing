@@ -28,7 +28,7 @@
 <text x="475.0" y="551.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">images from item 0</text>
 <rect x="310" y="646" width="330" height="126" rx="6" fill="#FFFFFF" stroke="#8A93A0"/>
 <text x="475.0" y="684.0" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1F2937" text-anchor="middle">.work/bridgedata/reports/</text>
-<text x="475.0" y="704.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">benchmark.md, benchmark.json</text>
+<text x="475.0" y="704.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">benchmark.md, run.json</text>
 <text x="475.0" y="724.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">training.md, training.json</text>
 <text x="475.0" y="744.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">checkpoint.pt</text>
 <rect x="310" y="820" width="330" height="60" rx="6" fill="#FFFFFF" stroke="#8A93A0"/>
@@ -91,31 +91,31 @@
 <text x="30" y="964" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4B5563" text-anchor="start">For your own data: replace steps 1 and 2 with whatever puts your files in a local folder, item.py with your own item function, and step 7 with your training code.</text>
 <circle cx="42" cy="989" r="12" fill="#C2410C"/>
 <text x="42" y="994" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">1</text>
-<text x="64" y="994" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">bash examples/bridgedata/fetch.sh</text>
+<text x="64" y="994" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">python -m examples.bridgedata.fetch</text>
 <circle cx="42" cy="1019" r="12" fill="#C2410C"/>
 <text x="42" y="1024" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">2</text>
-<text x="64" y="1024" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">.venv/bin/python -m examples.bridgedata.prepare --output-dir .work/bridgedata/steps</text>
+<text x="64" y="1024" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">python -m examples.bridgedata.prepare --output-dir .work/bridgedata/steps</text>
 <circle cx="42" cy="1049" r="12" fill="#C2410C"/>
 <text x="42" y="1054" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">7</text>
-<text x="64" y="1054" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">.venv/bin/python -m examples.bridgedata.train bridge --report-dir .work/bridgedata/reports --prefix &quot;$B2_SAMPLE_ROOT&quot;</text>
+<text x="64" y="1054" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">python -m examples.bridgedata.train bridge --report-dir .work/bridgedata/reports</text>
 <path d="M30 1103H72" fill="none" stroke="#1D5FBF" stroke-width="2.2" marker-end="url(#b)"/>
 <text x="88" y="1108" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#1F2937" text-anchor="start">Reusable: b2-dataset-chunks</text>
 <text x="30" y="1132" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4B5563" text-anchor="start">For your own data: keep these commands and change the dataset name, the local paths, and how files are grouped into items.</text>
 <circle cx="42" cy="1157" r="12" fill="#1D5FBF"/>
 <text x="42" y="1162" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">3</text>
-<text x="64" y="1162" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">.venv/bin/b2-dataset-chunks upload bridge .work/bridgedata/steps --prefix &quot;$B2_SAMPLE_ROOT&quot;</text>
+<text x="64" y="1162" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">b2-dataset-chunks upload bridge .work/bridgedata/steps</text>
 <circle cx="42" cy="1187" r="12" fill="#1D5FBF"/>
 <text x="42" y="1192" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">4</text>
-<text x="64" y="1192" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">.venv/bin/b2-dataset-chunks pack bridge --group-by folder --item-fn examples/bridgedata/item.py:build_item --prefix &quot;$B2_SAMPLE_ROOT&quot;</text>
+<text x="64" y="1192" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">b2-dataset-chunks pack bridge --group-by folder --item-fn examples/bridgedata/item.py:build_item</text>
 <circle cx="42" cy="1217" r="12" fill="#1D5FBF"/>
 <text x="42" y="1222" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">5</text>
-<text x="64" y="1222" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">.venv/bin/b2-dataset-chunks inspect bridge --index 0 --export-dir .work/bridgedata/export --prefix &quot;$B2_SAMPLE_ROOT&quot;</text>
+<text x="64" y="1222" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">b2-dataset-chunks inspect bridge --index 0 --export-dir .work/bridgedata/export</text>
 <circle cx="42" cy="1247" r="12" fill="#1D5FBF"/>
 <text x="42" y="1252" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">6</text>
-<text x="64" y="1252" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">.venv/bin/b2-dataset-chunks benchmark bridge --workers 2 --report-dir .work/bridgedata/reports --prefix &quot;$B2_SAMPLE_ROOT&quot;</text>
+<text x="64" y="1252" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">b2-dataset-chunks benchmark bridge --workers 2 --report-dir .work/bridgedata/reports</text>
 <circle cx="42" cy="1277" r="12" fill="#1D5FBF"/>
 <text x="42" y="1282" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">8</text>
-<text x="64" y="1282" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">.venv/bin/b2-dataset-chunks list bridge --prefix &quot;$B2_SAMPLE_ROOT&quot;</text>
+<text x="64" y="1282" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">b2-dataset-chunks list bridge</text>
 <circle cx="42" cy="1307" r="12" fill="#1D5FBF"/>
 <text x="42" y="1312" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">9</text>
-<text x="64" y="1312" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">.venv/bin/b2-dataset-chunks delete bridge --prefix &quot;$B2_SAMPLE_ROOT&quot;</text></svg>
+<text x="64" y="1312" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">b2-dataset-chunks delete bridge</text></svg>

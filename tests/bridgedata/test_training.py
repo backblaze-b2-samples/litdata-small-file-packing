@@ -231,7 +231,8 @@ def test_training_input_label_and_held_out_metric_parity(training_items, cpu_tra
     }
     assert result["held_out_mse"] <= 0.5 * result["baseline_mse"]
     assert result["held_out_gripper_accuracy"] >= 0.9
-    assert len(result["train_loss_curve"]) == len(result["validation_loss_curve"])
+    assert len(result["train_loss_curve"]) == len(result["validation_loss_curve"]) == 4
+    assert result["steps"] == 28
     assert result["selected_epoch"] == min(result["validation_loss_curve"], key=lambda row: row["loss"])["epoch"]
 
     restored, config = model.load_checkpoint(result["checkpoint_path"])
@@ -287,7 +288,7 @@ def test_checkpoint_keeps_earlier_best_epoch(training_items, cpu_training, tmp_p
         return next(validation)
 
     monkeypatch.setattr(training, "_validation_loss", validation_loss)
-    result = _train(training_items, tmp_path)
+    result = _train(training_items, tmp_path, epochs=8)
     assert result["selected_epoch"] == 2
     assert len(weights) == 5
     restored, config = model.load_checkpoint(result["checkpoint_path"])
@@ -320,9 +321,9 @@ def test_nonfit_instructions_and_held_out_labels_do_not_affect_fit(training_item
     assert changed["held_out_mse"] > original["held_out_mse"] + 100
 
 
-@pytest.mark.parametrize("full_epoch,expected_steps", [(False, 1), (True, 7)])
+@pytest.mark.parametrize("max_steps,expected_steps", [(1, 1), (None, 7)])
 def test_every_pass_streams_all_items_without_retaining_metadata_images(
-    training_items, cpu_training, tmp_path, full_epoch, expected_steps,
+    training_items, cpu_training, tmp_path, max_steps, expected_steps,
 ):
     visits = []
     live_images = 0
@@ -353,12 +354,12 @@ def test_every_pass_streams_all_items_without_retaining_metadata_images(
                 visits[-1].append(row["index"])
                 yield dict(row, image_0=TrackedImage(row["image_0"]))
 
-    result = _train(StreamedItems(), tmp_path, full_epoch=full_epoch, max_steps=1)
+    result = _train(StreamedItems(), tmp_path, epochs=1, max_steps=max_steps)
     assert visits == [list(range(len(training_items)))] * 4
     assert live_images == 0
     assert result["steps"] == expected_steps and result["selected_epoch"] == 1
     assert result["items_per_second"] > 0
-    if full_epoch:
+    if max_steps is None:
         assert result["epoch_seconds"] > 0
 
 
@@ -589,7 +590,8 @@ def test_training_report_contains_data_parameters_losses_and_baselines(training_
     assert all(text in report for text in (
         "`demo`", "`v1`", "170 packed steps", "| Fit | 7 | 112 |", "| Validation | 1 | 16 |", "| Held-out | 2 | 32 |",
         "10 steps lacked camera 0", result["device_reason"], "Batch size 16", "seed 7", "learning rate 0.003",
-        "Selected epoch 1", "2 optimizer steps", "MSE", "Gripper accuracy", "unsuitable for model benchmarking",
+        "Epoch limit 4", "step limit 2", "Selected epoch 1", "2 optimizer steps", "MSE", "Gripper accuracy",
+        "unsuitable for model benchmarking",
     ))
     for step, loss in result["losses"]:
         assert f"| {step} | {loss:.6f} |" in report

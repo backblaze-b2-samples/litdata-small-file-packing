@@ -206,7 +206,9 @@ def test_gpu_training_requires_numeric_utilization_and_reloads_the_checkpoint(
         return json.dumps(stored).encode() if name == "run.json" else original
 
     def run(command):
-        assert "examples.bridgedata.train" in command and "--full-epoch" in command and "cuda" in command
+        assert "examples.bridgedata.train" in command and "cuda" in command
+        assert command[command.index("--epochs") + 1] == "1"
+        assert "--max-steps" not in command
         return json.dumps(dict(receipt, checkpoint_verified=True, report_dir=str(tmp_path)))
 
     monkeypatch.setitem(module["run_gpu_training"].__globals__, "run_command", run)
