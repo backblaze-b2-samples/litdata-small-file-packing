@@ -85,17 +85,18 @@ def test_startup_interrupt_stops_optimizer_even_with_sigint_inherited_ignored(
         _kill(process)
 
 
-def test_killed_first_item_worker_does_not_block_other_workers(configured, folder, tmp_path):
+def test_killed_worker_ends_the_pack_while_another_worker_is_still_busy(configured, folder, tmp_path):
     control = tmp_path / "control"
     control.mkdir()
     state = tmp_path / "bucket.json"
     (folder / "second").touch()
     path = tmp_path / "item.py"
     path.write_text(
-        "import os, signal\n"
+        "import os, signal, time\n"
         "def build_item(files):\n"
         "    if files[0].name == 'file':\n"
         "        os.kill(os.getpid(), signal.SIGKILL)\n"
+        "    time.sleep(90)\n"
         "    return {'value': 1}\n"
     )
     process = _start_cli(
@@ -104,7 +105,7 @@ def test_killed_first_item_worker_does_not_block_other_workers(configured, folde
     )
     try:
         stdout, stderr = process.communicate(timeout=25)
-        assert process.returncode == 1 and not stdout and "Error:" in stderr
+        assert process.returncode == 1 and not stdout and "worker was stopped" in stderr
         assert not state.exists()
     finally:
         _kill_optimizer(control)

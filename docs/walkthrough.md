@@ -161,7 +161,7 @@ bash examples/fetch.sh
 
 ## 9. Delete the dataset
 
-**Reusable**. Preview permanent deletion of the raw objects, packed version, and run files owned by the sample for this dataset. Review the prefix before confirming at the prompt. See [`delete`](../src/b2_dataset_chunks/cli.py#L240).
+**Reusable**. Preview permanent deletion of the raw objects, packed version, and run files owned by the sample for this dataset. Review the prefix before confirming at the prompt. See [`delete`](../src/b2_dataset_chunks/cli.py#L241).
 
 ```bash
 .venv/bin/b2-dataset-chunks delete bridge --prefix "$B2_SAMPLE_ROOT"

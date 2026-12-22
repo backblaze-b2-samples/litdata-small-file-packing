@@ -1,3 +1,4 @@
+import multiprocessing
 import os
 import signal
 import subprocess
@@ -6,11 +7,14 @@ from collections.abc import Callable
 from contextlib import nullcontext, suppress
 from functools import partial
 from pathlib import Path
+from threading import Thread
 from time import monotonic, sleep
 
 from .items import BUILT_ITEMS, DEFAULT_FIELDS, USER_OUTPUT, finish_custom_records, worker_failure
 from .litdata_io import read_index
 from .storage import StorageError
+
+_WORKER_LOST = 3
 
 
 def _group_exists(group: int) -> bool:
@@ -105,11 +109,31 @@ def run_optimizer(
         raise KeyboardInterrupt(interrupted)
     if failure := worker_failure(work):
         raise StorageError(failure)
+    if code == _WORKER_LOST:
+        raise StorageError(
+            "A packing worker was stopped by the system or crashed. Check the available memory, "
+            "or use fewer --workers."
+        )
     fields = finish_custom_records(work, custom_entries) if custom_entries is not None else DEFAULT_FIELDS
     if code:
         raise StorageError("LitData packing failed. Check the input files and available disk space.")
     body, index = read_index(work / "packed", items=items)
     return body, index, fields
+
+
+def _watch_workers() -> None:
+    """End the optimizer when a signal kills one of its workers.
+
+    LitData waits for every worker and never learns about a killed one. Another
+    worker can then wait forever on a queue lock that the killed worker held.
+    """
+    seen = set()
+    while True:
+        seen.update(multiprocessing.active_children())
+        # LitData itself sends SIGTERM to its workers after an error.
+        if any(worker.exitcode not in (None, -signal.SIGTERM) and worker.exitcode < 0 for worker in seen):
+            os._exit(_WORKER_LOST)
+        sleep(0.25)
 
 
 def _child() -> int:
@@ -119,6 +143,7 @@ def _child() -> int:
 
     directory, items, size, workers = sys.argv[1:]
     work = Path(directory)
+    Thread(target=_watch_workers, daemon=True).start()
     optimize(
         fn=partial(build_item, work=str(work)),
         inputs=list(range(int(items))),

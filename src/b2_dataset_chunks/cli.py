@@ -225,7 +225,8 @@ def list_command(args: argparse.Namespace, catalog: Catalog, reporter: Reporter)
     ready, pending = _listing_totals(items), _listing_totals(unfinished)
     rows = [f"Records under prefix {prefix!r}."]
     for status, totals, records in (("ready", ready, items), ("unfinished", pending, unfinished)):
-        rows.append(f"{totals['count']:,} {status} records, {totals['objects']:,} objects, {totals['bytes']:,} bytes.")
+        noun = "record" if totals["count"] == 1 else "records"
+        rows.append(f"{totals['count']:,} {status} {noun}, {totals['objects']:,} objects, {totals['bytes']:,} bytes.")
         for item in records:
             rows.append(f"{item['kind']} {item['prefix']!r} ({status}, {item['count']:,} objects, {item['bytes']:,} bytes)")
             if status == "unfinished":
