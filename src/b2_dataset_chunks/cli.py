@@ -293,7 +293,7 @@ def build_parser() -> argparse.ArgumentParser:
     upload_parser.add_argument("--include-sensitive-files", action="store_true", help="Allow .git and local environment files.")
 
     pack_parser = add_command(commands, "pack", "Pack verified source files into LitData chunks.", pack)
-    pack_parser.description += " Without --folder or --from-prefix, pack uses the dataset's completed raw upload."
+    pack_parser.description += " Without a source flag, pack uses the dataset's completed raw upload."
     pack_parser.add_argument("dataset", help="Dataset name for the new packed version.")
     source = pack_parser.add_mutually_exclusive_group()
     source.add_argument("--folder", type=Path, help="Read a local folder directly.")
