@@ -1,155 +1,95 @@
-<!-- gen:begin readme-header -->
 # LitData Small File Packing
 
-Stream packed robot steps from object storage into PyTorch training. Pack BridgeData V2 RLDS steps into LitData chunks on Backblaze B2. Train a PyTorch model to predict robot actions, inspect steps by position, and compare packed reads with one GET per raw camera JPEG and step JSON.
+Pack any folder of files into LitData chunks on [Backblaze B2 Cloud Storage](https://www.backblaze.com/sign-up/ai-cloud-storage?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-litdata-small-file-packing), then stream the items into your Python training code. The CLI accepts arbitrary file types and keeps each file's relative path and bytes by default. BridgeData V2 is the realistic example. It groups robot camera images and step metadata for PyTorch training.
 
-The sample reads and writes through the [Backblaze B2](https://www.backblaze.com/sign-up/ai-cloud-storage?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-litdata-small-file-packing) S3-compatible API.
-<!-- gen:end readme-header -->
+**Your own folder: one command.** Run `b2-dataset-chunks pack my-data --folder ./my-files --prefix "$B2_SAMPLE_ROOT"` after setup. [Pack your own data](docs/adapt.md)
 
-## Results
+| Part | What to reuse |
+| --- | --- |
+| [CLI and Python library](src/b2_dataset_chunks/) | Pack, inspect, stream, compare reads, and clean up your datasets. |
+| [Small text example](examples/generic/files/) | Try the CLI with short support messages and label files. |
+| [BridgeData V2 example](examples/bridgedata/) | Fetch and decode the shards, build robot-step items, and train the example model. |
 
-The three default BridgeData V2 RLDS shards yield 6,039 steps. A full read
-requires 17,224 raw GETs, compared with an estimated 49 cold packed GETs
-at the default 16 MB chunk size. A warm pass can reuse all 19 chunks from
-disk. The [storage evidence](docs/evidence.md#read-comparison) explains the
-request counts and how to calculate throughput in MB/s from your run.
+## Example output
 
-The importer packs per-step raw logs reconstructed from the official
-BridgeData V2 RLDS release. It keeps the original camera JPEGs and stores
-each step's metadata as JSON. Training uses the camera image, robot state,
-and language instruction from steps streamed from B2. The run shows a
-falling training loss curve. The training step serves only as a demonstration
-of streaming from B2.
+Packing the quick-start folder prints the packed version, destination prefix, item and chunk counts, and byte totals. Inspecting item zero prints fields such as `path` and `data`. The export writes the original file at its relative path so you can open it locally.
 
-<!-- gen:begin readme-screenshots -->
+The three default BridgeData shards show what changes for a reader. Both request counts were measured on the client, including retries. [How they were measured](docs/evidence.md)
 
-<!-- gen:end readme-screenshots -->
+| BridgeData V2, 6,039 robot steps | Raw files | Packed |
+| --- | ---: | ---: |
+| Objects to read | 17,224 | 21 chunks and an index |
+| HTTP data-read requests | 17,224 | 62 |
+
+The [walkthrough](docs/walkthrough.md) repeats this comparison, exports camera images you can open, and trains the example model.
 
 ## Why Backblaze B2
 
-One bucket holds the raw step objects, packed dataset versions, and training
-checkpoints. You can change the chunk size while keeping the raw objects,
-then stream a chosen version from another host without copying the dataset to
-that host first. LitData reads B2 through the S3-compatible API and caches
-chunks locally as it goes.
+A folder of tiny objects can require a separate request for every file on each uncached pass. Packing lets LitData fetch groups of items together and reuse cached chunks while the dataset is open. Keep the packed version in B2 so other training processes can read it on demand.
 
 ## Quick start
 
-Use Node.js 20+, pnpm 10+, and Python 3.12 on macOS, Linux, or WSL2.
-Clone the repository and install its locked dependencies.
+Use Python 3.12 and [uv](https://docs.astral.sh/uv/). Create a private bucket and a scoped application key, then export the root from the [B2 setup guide](docs/setup-b2.md). The command uses your environment variables and fills gaps from a local `.env` in the current directory.
+
+`b2-dataset-chunks` is a sample separate from the official B2 CLI. Install it globally and clone this repository for the example inputs. If the command is missing from your shell after installation, run `uv tool update-shell` and open a new shell with the same B2 root exported.
+
+The repository tests Python 3.12 with locked versions of LitData 0.2.76, PyTorch 2.15.0, boto3 1.44.13, and python-dotenv 1.2.4. The BridgeData example also tests NumPy 2.5.5 and Pillow 13.0.0. A global install can resolve newer versions where the dependency constraints allow them.
 
 ```bash
-git clone https://github.com/backblaze-b2-samples/litdata-small-file-packing.git && cd litdata-small-file-packing
-pnpm run setup
+uv tool install --python 3.12 git+https://github.com/backblaze-b2-samples/litdata-small-file-packing
+git clone https://github.com/backblaze-b2-samples/litdata-small-file-packing
+cd litdata-small-file-packing
 ```
 
-Create a private bucket and a prefix-scoped key with the
-[B2 setup guide](docs/setup-b2.md), then start the app.
-
-<!-- gen:begin readme-credentials -->
-Set the following values in `.env`:
-- `B2_APPLICATION_KEY_ID` - B2 application key ID (**keyID** in the B2 console); scope it to the bucket with name prefix `litdata/`
-- `B2_APPLICATION_KEY` - B2 application key (**applicationKey**), shown once at creation
-- `B2_BUCKET_NAME` - bucket unique name (**Bucket Unique Name** in the B2 console)
-- `B2_REGION` - the region inside the bucket's **Endpoint** (`s3.<region>.backblazeb2.com`); the S3 endpoint is derived from it
-
-Set `ALLOWED_KEY_PREFIX=litdata/` to scope the Files page to the key's prefix.
-<!-- gen:end readme-credentials -->
+Pack the example directly from disk. Each text or label file becomes one item. Inspect the new version, export its first file to a fresh directory, and list what is ready in B2.
 
 ```bash
-pnpm dev
+b2-dataset-chunks pack support-files --folder examples/generic/files --prefix "$B2_SAMPLE_ROOT"
+b2-dataset-chunks inspect support-files --index 0 --export-dir "$(mktemp -d)" --prefix "$B2_SAMPLE_ROOT"
+b2-dataset-chunks list support-files --prefix "$B2_SAMPLE_ROOT"
 ```
 
-Open `http://localhost:3000`. In "Datasets", choose "New dataset", enter
-`bridge-rlds`, keep the default 16 MB chunk size, and choose "Create and pack".
-Follow the [walkthrough](docs/walkthrough.md) to inspect a step, compare reads, and train.
+Open the export directory shown in the terminal. Item zero is `001.json`, the JSON label for the first support message. To keep the text and label together in one item, follow the [custom item example](docs/adapt.md#2-build-your-own-item).
 
-When the first version is ready, the chunk list shows the packed files and
-"Item inspector" displays the retained camera views and step metadata with their
-matching checksum. B2 holds the raw JPEGs and step JSON objects under `litdata/raw/bridgedata/<dataset-id>/`, the manifest and
-chunks under `litdata/optimized/<dataset-id>/`, and run reports and the
-checkpoint under `litdata/reports/<run-id>/`. After the runs finish, choose
-"Delete dataset" and confirm "Delete" to remove the dataset and its runs.
+When you're done, preview deletion of the B2 objects this sample owns for `support-files` and confirm at the prompt. The exported copy stays on disk.
 
-## When to use
+```bash
+b2-dataset-chunks delete support-files --prefix "$B2_SAMPLE_ROOT"
+```
 
-Use this sample to compare storage layouts for training data made up of many
-small files, or to inspect how LitData streams image inputs into PyTorch.
+## When to use it
 
-### Limits
+Use it when your code reads many small files across repeated training passes and can use a LitData loader. Pack from a local folder, a raw upload, or files in an existing prefix in the configured bucket.
 
-The catalog supports one, two, or three leading BridgeData V2 RLDS 1.0.0
-train shards. Use the CLI's `--shard-count 1` for import and inspection with
-the least local storage, or `--shard-count 2` for a multi-shard import with
-less data than the default. Use three for the full walkthrough and broader
-episode coverage when training and comparing reads.
+For files already suitable for efficient sequential reads, measure before adding a packed copy. Keep raw files if you still need independent access by object key.
 
-Use 4 MB chunks for selective reads with smaller cache misses, 16 MB for a
-mix of inspection and streaming, or 64 MB for workloads dominated by full
-passes. Larger chunks mean fewer objects and more bytes on a cache miss.
+## Limits
 
-See the [terminal and deployment guide](docs/commands.md), the
-[read comparison and integrity evidence](docs/evidence.md), and the
-[architecture and storage boundary](ARCHITECTURE.md#litdata-storage-boundary).
-
-<!-- gen:begin readme-core-features -->
-- [Datasets](docs/features/datasets.md) - import BridgeData V2 RLDS shards and pack their steps into versioned LitData chunks
-- [Chunk Explorer](docs/features/chunk-explorer.md) - browse one dataset's chunks, index and raw step objects
-- [Item Inspector](docs/features/item-inspector.md) - read the item at any position through StreamingDataset
-- [Streaming Training](docs/features/streaming-training.md) - train a behavior cloning model on CUDA, MPS or CPU
-- [Read Comparison](docs/features/read-comparison.md) - time packed reads against one GET per raw object
-- [Run Reports](docs/features/run-reports.md) - loss, held-out action metrics, split counts, checkpoints and read comparisons
-- [Dashboard](docs/features/dashboard.md) - dataset totals, latest throughput and loss
-- [File Browser](docs/features/file-browser.md) - browse, preview, download and delete objects within the configured key prefix
-- [Metadata Extraction](docs/features/metadata-extraction.md) - image dimensions and checksums in the file detail panel
-- [Settings](docs/features/settings.md) - theme and run-form defaults
-<!-- gen:end readme-core-features -->
-
-<!-- gen:begin readme-doc-map -->
-| Doc | Purpose |
-| --- | --- |
-| [AGENTS.md](AGENTS.md) | Agent table of contents - start here |
-| [ARCHITECTURE.md](ARCHITECTURE.md) | System layout, layering, data flows |
-| [docs/features/](docs/features/) | Feature docs (datasets, chunk explorer, item inspector, streaming training, read comparison, run reports, dashboard, file browser, metadata extraction, settings) |
-| [docs/commands.md](docs/commands.md) | Terminal workflow, developer commands and deployment |
-| [docs/evidence.md](docs/evidence.md) | Byte integrity, benchmark accounting and storage attribution |
-| [docs/design-system.md](docs/design-system.md) | Design tokens, primitives, loader, error/empty states |
-| [docs/app-workflows.md](docs/app-workflows.md) | User journeys |
-| [docs/dev-workflows.md](docs/dev-workflows.md) | Engineering workflows, command index, releases |
-| [docs/verification.md](docs/verification.md) | What each gate checks, and failure recovery |
-| [docs/frontend-conventions.md](docs/frontend-conventions.md) | Frontend conventions, screens, data fetching |
-| [docs/SECURITY.md](docs/SECURITY.md) | Security principles |
-| [docs/RELIABILITY.md](docs/RELIABILITY.md) | Reliability expectations |
-| [docs/api/openapi.json](docs/api/openapi.json) | The checked-in API contract the client seam is generated from |
-| [infra/railway/README.md](infra/railway/README.md) | Railway delivery contract |
-| [docs/exec-plans/](docs/exec-plans/) | Execution plans, tech debt, and the sample manifest |
-<!-- gen:end readme-doc-map -->
+- Packing stages inputs and verifies the packed copy locally. Allow disk space for both and use one writer per dataset.
+- Each open dataset owns a temporary chunk cache. The cache is removed when the dataset is released, so a new training run downloads the chunks it needs again.
+- Training code defines the model and how it batches the item fields. The BridgeData trainer expects BridgeData items.
+- The comparison needs a recorded raw source in B2. If you want to compare your local files, upload them before packing.
 
 ## FAQ
 
-### Do I need a GPU?
+**Can I pack data already in B2?**  
+Yes. Pass `--from-prefix` and grant the key list and read access to that source. The command writes to the sample root and leaves source objects in place.
 
-The local workflow runs on CPU. PyTorch also uses CUDA or Apple MPS when
-available. See the [GPU host guide](infra/gpu-vm/README.md) for the CUDA workflow.
+**Can I pair files or add labels?**  
+Yes. Pass a trusted Python item function and select a grouping mode. The function defines the fields a training script receives.
 
-### Can I use another dataset?
+**Do I need a GPU?**  
+The CLI and small text example run on CPU. BridgeData training picks CUDA when available, then Apple MPS, then CPU.
 
-The demo imports BridgeData V2. For another source, adapt the importer to
-produce step records with camera JPEGs, state, action, and episode identity.
+**What should I check after AccessDenied?**  
+Match the configured bucket and root to the application key, including the trailing slash. [Troubleshooting](docs/setup-b2.md#if-it-does-not-work)
 
-### Why do benchmark results vary?
+## Docs and license
 
-The read comparison measures your host, network, selected steps, and
-chunk size. Read the request counts and elapsed time for both sides of the same run.
+- [Commands and other ways to install](docs/commands.md)
+- [Pack and train on your own data](docs/adapt.md)
+- [BridgeData V2 walkthrough](docs/walkthrough.md)
+- [B2 bucket and key setup](docs/setup-b2.md)
+- [Architecture](ARCHITECTURE.md) and [verification](docs/verification.md)
 
-### What stays in B2 after a run?
-
-B2 stores step JSON, camera JPEGs, packed versions, reports, and checkpoints
-until you delete the dataset or its individual runs.
-
-## License
-
-The code is [MIT-licensed](LICENSE). The sample credits the
-[BridgeData V2 authors](https://rail-berkeley.github.io/bridgedata/) and
-repacks their original JPEGs under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
-See the [third-party notices](THIRD_PARTY_NOTICES.md).
+The code is [MIT licensed](LICENSE). The [BridgeData V2 project](https://rail-berkeley.github.io/bridgedata/) provides the example data under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). See the [third-party notices](THIRD_PARTY_NOTICES.md).

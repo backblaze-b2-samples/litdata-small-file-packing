@@ -1,0 +1,375 @@
+import argparse
+import json
+import signal
+import sys
+from collections.abc import Callable
+from dataclasses import asdict, dataclass
+from importlib.metadata import version
+from pathlib import Path
+from shlex import quote
+from tempfile import TemporaryFile
+from time import monotonic
+
+from .catalog import OWNER, UPLOAD, Catalog
+from .local_files import discover_files, file_signature, hash_file, inventory, open_local_file
+from .storage import B2Storage, InputError, StorageError, key_problem, load_config, transfer_many
+
+COMMAND = "b2-dataset-chunks"
+
+
+def emit(message: str, *, stderr: bool = False, end: str = "\n") -> None:
+    print(message, file=sys.stderr if stderr else sys.stdout, end=end, flush=True)
+
+
+class Reporter:
+    def __init__(self):
+        self.animated = sys.stderr.isatty()
+        self.pending = False
+        self.label = None
+        self.updated = 0.0
+
+    def progress(
+        self, label: str, count: int, total: int, size: int, total_bytes: int | None = None,
+    ) -> None:
+        now = monotonic()
+        interval = 0.25 if self.animated else 1.0
+        if label == self.label and 0 < count < total and now - self.updated < interval:
+            return
+        self.label, self.updated = label, now
+        transferred = f"{size:,}" if total_bytes is None else f"{size:,} of {total_bytes:,}"
+        message = f"{label} {count:,} of {total:,}, {transferred} bytes"
+        emit(message, stderr=True, end="\r" if self.animated and count < total else "\n")
+        self.pending = self.animated and count < total
+
+    def note(self, message: str) -> None:
+        self.finish()
+        emit(message, stderr=True)
+
+    def finish(self) -> None:
+        if self.pending:
+            emit("", stderr=True)
+            self.pending = False
+
+
+@dataclass
+class Result:
+    data: dict
+    text: str
+
+
+def _upload_object(storage: B2Storage, folder: Path, prefix: str, entry: dict) -> None:
+    relative, size, checksum = entry["path"], entry["size"], entry["sha256"]
+    # Upload a private snapshot so a local file change cannot alter transferred bytes.
+    with TemporaryFile() as snapshot, open_local_file(folder, relative) as file:
+        before = file_signature(file)
+        if hash_file(file, snapshot) != (size, checksum) or before != file_signature(file):
+            raise StorageError(f"Input file changed before upload at {relative!r}.")
+        snapshot.seek(0)
+        storage.upload_file(prefix + relative, snapshot, scope=prefix, sha256=checksum)
+        with open_local_file(folder, relative) as current:
+            if file_signature(current) != before:
+                raise StorageError(f"Input file changed during upload at {relative!r}.")
+
+
+def _upload_inventory(
+    storage: B2Storage, folder: Path, prefix: str, files: list[dict], existing: set[str],
+    progress: Callable[[int, int], None],
+) -> None:
+    def upload_one(entry: dict) -> int:
+        key = prefix + entry["path"]
+        current = storage.head(key, scope=prefix) if key in existing else None
+        if current is None:
+            _upload_object(storage, folder, prefix, entry)
+        elif (
+            current["ContentLength"] != entry["size"]
+            or current.get("Metadata", {}).get("sha256") != entry["sha256"]
+        ):
+            raise StorageError(f"Stored file does not match the upload inventory at {entry['path']!r}.")
+        return entry["size"]
+
+    transfer_many(files, upload_one, progress)
+
+
+def upload(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:
+    scope = catalog.raw_scope(args.dataset)
+    prefix = scope.prefix
+    paths, hidden = discover_files(args.folder, include_sensitive=args.include_sensitive_files)
+    if OWNER in paths or UPLOAD in paths:
+        raise InputError(f"Root filenames {OWNER!r} and {UPLOAD!r} are reserved for upload records.")
+    for path in paths:
+        if problem := key_problem(prefix + path):
+            raise InputError(
+                f"Cannot upload file {path!r}. Its B2 key {problem}. "
+                "Use pack --folder to keep this name in the manifest and item."
+            )
+    for record in (OWNER, UPLOAD):
+        catalog.storage.require_write_key(prefix + record)
+    if hidden:
+        reporter.note(f"Found {hidden:,} hidden {'file' if hidden == 1 else 'files'}.")
+    reporter.progress("Hashing", 0, len(paths), 0)
+    files = inventory(
+        args.folder, paths, progress=lambda count, size: reporter.progress("Hashing", count, len(paths), size),
+    )
+    size = sum(entry["size"] for entry in files)
+    count = len(files)
+    noun = "file" if count == 1 else "files"
+    reporter.note(f"Uploading {count:,} {noun}, {size:,} bytes under prefix {prefix!r}.")
+
+    storage = catalog.storage
+    versions = list(storage.list_versions(prefix))
+    if any(entry.key == prefix + UPLOAD for entry in versions):
+        raise InputError(f"An upload was already completed under prefix {prefix!r}.")
+    if versions:
+        owner = catalog.read_owner(scope)
+        if owner is None or owner.get("inventory") != files or set(owner["objects"]) != {*paths, UPLOAD}:
+            raise InputError(f"Cannot resume prefix {prefix!r} because the owner or local inventory differs.")
+        reporter.note(f"Resuming upload under prefix {prefix!r}.")
+    else:
+        catalog.write_owner(scope, [*paths, UPLOAD], inventory=files)
+
+    existing = {entry.key for entry in versions if entry.latest and not entry.delete_marker}
+    reporter.progress("Uploading", 0, count, 0, size)
+    _upload_inventory(
+        storage, args.folder, prefix, files, existing,
+        lambda done, transferred: reporter.progress("Uploading", done, count, transferred, size),
+    )
+    storage.put_json(prefix + UPLOAD, {"dataset": args.dataset, "prefix": prefix, "files": files}, scope=prefix)
+    return Result(
+        {"prefix": prefix, "dataset": args.dataset, "count": count, "bytes": size, "hidden": hidden},
+        f"Uploaded {count:,} {noun}, {size:,} bytes under prefix {prefix!r}.",
+    )
+
+
+def pack(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:
+    from .packing import pack_dataset
+
+    receipt = pack_dataset(
+        catalog, args.dataset, folder=args.folder, from_prefix=args.from_prefix,
+        chunk_bytes=args.chunk_size, workers=args.workers, include_sensitive=args.include_sensitive_files,
+        group_by=args.group_by, item_fn=args.item_fn,
+        note=reporter.note, report=reporter.progress,
+    )
+    prefix, version = receipt["prefix"], receipt["version"]
+    items, chunks = receipt["item_count"], receipt["chunk_count"]
+    raw_bytes, packed_bytes = receipt["raw_bytes"], receipt["packed_bytes"]
+    return Result(
+        {
+            "version": version, "prefix": prefix, "items": items, "chunks": chunks,
+            "raw_bytes": raw_bytes, "packed_bytes": packed_bytes,
+        },
+        f"Packed {version} under prefix {prefix!r}. {items:,} items, {chunks:,} chunks, "
+        f"{raw_bytes:,} raw bytes, {packed_bytes:,} packed bytes.",
+    )
+
+
+def _chunk_size(value: str) -> int:
+    from .litdata_io import parse_chunk_size
+
+    try:
+        return parse_chunk_size(value)
+    except InputError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+
+
+def _workers(value: str) -> int:
+    if not value.isdecimal() or int(value) <= 0:
+        raise argparse.ArgumentTypeError("--workers requires a positive integer.")
+    return int(value)
+
+
+def inspect(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:
+    from .inspection import inspect_item
+
+    data = inspect_item(
+        catalog, args.dataset, args.version, args.index, args.export_dir, note=reporter.note,
+    )
+    lines = [
+        f"Version {data['version']} under prefix {data['prefix']!r}. Item {data['index']:,} of {data['items']:,} items."
+    ]
+    for name, field in data["fields"].items():
+        preview = f" {field['preview']!r}" if "preview" in field else ""
+        description = f". {field['description']}" if "description" in field else ""
+        lines.append(f"{name!r} ({field['type']}, {field['size']:,} bytes){preview}{description}")
+    if data["exported"]:
+        lines.append(f"Exported {len(data['exported']):,} files to {str(args.export_dir)!r}.")
+    return Result(data, "\n".join(lines))
+
+
+def benchmark_command(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:
+    from .benchmark import benchmark
+
+    data = benchmark(
+        catalog, args.dataset, args.version, workers=args.workers, report_dir=args.report_dir,
+        note=reporter.note, report=reporter.progress,
+    )
+    lines = [f"Benchmarked {data['version']} under prefix {data['packed_prefix']!r}. Packed first."]
+    for name in ("packed", "raw"):
+        side, requests = data[name], data[name]["requests"]
+        lines.append(
+            f"{name.title()} read {side['bytes']:,} bytes in {side['seconds']:.3f} s, "
+            f"{requests['count']:,} {requests['label']} requests."
+        )
+    lines.append(data["verification"]["summary"])
+    lines.append(f"Saved run under prefix {data['prefix']!r} and reports to {data['report_dir']!r}.")
+    return Result(data, "\n".join(lines))
+
+
+def _listing_totals(rows: list[dict]) -> dict:
+    return {"count": len(rows), "objects": sum(row["count"] for row in rows), "bytes": sum(row["bytes"] for row in rows)}
+
+
+def list_command(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:
+    prefix = catalog.root if args.dataset is None else catalog.dataset_prefix(args.dataset)
+    reporter.note(f"Listing owned records under prefix {prefix!r}.")
+    items, unfinished = catalog.list_records(args.dataset)
+    ready, pending = _listing_totals(items), _listing_totals(unfinished)
+    rows = [f"Records under prefix {prefix!r}."]
+    for status, totals, records in (("ready", ready, items), ("unfinished", pending, unfinished)):
+        noun = "record" if totals["count"] == 1 else "records"
+        rows.append(f"{totals['count']:,} {status} {noun}, {totals['objects']:,} objects, {totals['bytes']:,} bytes.")
+        for item in records:
+            rows.append(f"{item['kind']} {item['prefix']!r} ({status}, {item['count']:,} objects, {item['bytes']:,} bytes)")
+            if status == "unfinished":
+                target = "the dataset" if item["kind"] == "raw" else f"this {item['kind']}"
+                rows.append(f"  If no command is still writing it, remove {target} with {item['delete_command']}")
+    return Result({
+        "prefix": prefix, "count": ready["count"], "bytes": ready["bytes"], "items": items,
+        "ready": ready, "unfinished": unfinished, "unfinished_totals": pending,
+    }, "\n".join(rows))
+
+
+def delete(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result | None:
+    reporter.note("Checking object versions.")
+    removal = catalog.plan_delete(args.dataset, version=args.version, run=args.run)
+    prefix, count, size = removal.prefix, removal.count, removal.bytes
+    summary = f"{count:,} object versions and delete markers, {size:,} bytes under prefix {prefix!r}."
+    empty = f"Nothing to delete under prefix {prefix!r}."
+    if not count and not removal.kept:
+        target = "version" if args.version else "run" if args.run else "dataset"
+        empty = f"No such {target} was found under prefix {prefix!r}. Run {COMMAND} list --prefix {quote(catalog.root)}."
+    if count or args.json:
+        reporter.note(f"Permanently delete {summary}" if count else empty)
+    for item in removal.kept:
+        reporter.note(f"Keep {item.target!r} ({item.reason}, {item.count:,} entries, {item.bytes:,} bytes).")
+    for dependency in removal.dependencies:
+        reporter.note(f"Packed version {dependency!r} depends on the raw source.")
+    if count and not args.yes:
+        if not sys.stdin.isatty():
+            raise StorageError("Deletion requires a terminal for confirmation or --yes.")
+        emit("Proceed with permanent deletion? [y/N] ", stderr=True, end="")
+        if sys.stdin.readline().strip().casefold() not in {"y", "yes"}:
+            reporter.note("Deletion cancelled. Nothing was deleted.")
+            return None
+    if count:
+        reporter.progress("Deleting", 0, count, 0, size)
+        catalog.execute_delete(
+            removal, progress=lambda done, transferred: reporter.progress("Deleting", done, count, transferred, size),
+        )
+    return Result(
+        {
+            "prefix": prefix, "count": count, "bytes": size,
+            "kept": [asdict(item) for item in removal.kept], "dependencies": removal.dependencies,
+        },
+        f"Deleted {summary}" if count else empty,
+    )
+
+
+def add_command(commands, name, help_text, handler) -> argparse.ArgumentParser:
+    command = commands.add_parser(name, help=help_text, description=help_text, allow_abbrev=False)
+    command.add_argument("--prefix", help="B2 root prefix. Overrides B2_SAMPLE_ROOT.")
+    command.add_argument("--json", action="store_true", help="Write the successful result as JSON.")
+    command.set_defaults(handler=handler)
+    return command
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog=COMMAND, allow_abbrev=False)
+    parser.add_argument("--version", action="version", version=f"{COMMAND} {version(COMMAND)}", help="Show the installed version.")
+    commands = parser.add_subparsers(dest="command", required=True)
+
+    upload_parser = add_command(commands, "upload", "Upload original files from a folder.", upload)
+    upload_parser.add_argument("dataset", help="Dataset name for the raw upload.")
+    upload_parser.add_argument("folder", type=Path, help="Local folder of files to upload.")
+    upload_parser.add_argument("--include-sensitive-files", action="store_true", help="Allow .git and local environment files.")
+
+    pack_parser = add_command(commands, "pack", "Pack verified source files into LitData chunks.", pack)
+    pack_parser.add_argument("dataset", help="Dataset name for the new packed version.")
+    source = pack_parser.add_mutually_exclusive_group()
+    source.add_argument("--folder", type=Path, help="Read a local folder directly.")
+    source.add_argument("--from-prefix", help="Read objects under an existing B2 prefix.")
+    pack_parser.add_argument("--chunk-size", type=_chunk_size, default="16MB", help="Target chunk size (default: 16MB).")
+    pack_parser.add_argument("--workers", type=_workers, default=4, help="Each worker writes its own chunks (default: 4).")
+    pack_parser.add_argument("--group-by", choices=["file", "stem", "folder"], default="file", help="Group input files by file, stem, or folder.")
+    pack_parser.add_argument("--item-fn", metavar="FILE:FUNCTION", help="Run a trusted local Python item function.")
+    pack_parser.add_argument("--include-sensitive-files", action="store_true", help="Allow .git and local environment files with --folder.")
+
+    inspect_parser = add_command(commands, "inspect", "Read one packed item and optionally export its files.", inspect)
+    inspect_parser.add_argument("dataset", help="Packed dataset name.")
+    inspect_parser.add_argument("version", nargs="?", help="Packed version (default: newest ready version).")
+    inspect_parser.add_argument("--index", type=int, default=0, help="Zero-based item index (default: 0).")
+    inspect_parser.add_argument("--export-dir", type=Path, help="Write the item's byte fields to this local directory.")
+
+    benchmark_parser = add_command(commands, "benchmark", "Compare verified cold packed and per-object reads.", benchmark_command)
+    benchmark_parser.add_argument("dataset", help="Packed dataset name.")
+    benchmark_parser.add_argument("version", nargs="?", help="Packed version (default: newest ready version).")
+    benchmark_parser.add_argument("--workers", type=_workers, default=2, help="Packed-read workers (default: 2).")
+    benchmark_parser.add_argument("--report-dir", type=Path, default=Path("reports"), help="Local report directory (default: reports).")
+
+    list_parser = add_command(commands, "list", "List ready and unfinished uploads, versions, and runs.", list_command)
+    list_parser.add_argument("dataset", nargs="?", help="Limit the listing to one dataset.")
+
+    delete_parser = add_command(commands, "delete", "Preview and permanently delete owned object versions.", delete)
+    delete_parser.add_argument("dataset", help="Dataset whose owned objects can be removed.")
+    target = delete_parser.add_mutually_exclusive_group()
+    target.add_argument("--version", help="Limit deletion to one packed version.")
+    target.add_argument("--run", help="Limit deletion to one run ID.")
+    delete_parser.add_argument("--yes", action="store_true", help="Accept the deletion preview without prompting.")
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    reporter = Reporter()
+    args = None
+
+    def interrupt(signum, frame):
+        raise KeyboardInterrupt(signum)
+
+    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    try:
+        for sig in handlers:
+            signal.signal(sig, interrupt)
+        args = build_parser().parse_args(argv)
+        catalog = Catalog(B2Storage(load_config(args.prefix)))
+        result = args.handler(args, catalog, reporter)
+        reporter.finish()
+        if result is None:
+            return 1
+        emit(json.dumps(result.data) if args.json else result.text)
+        return 0
+    except SystemExit as error:
+        return int(error.code)
+    except InputError as error:
+        reporter.note(f"Error: {error}")
+        return 2
+    except StorageError as error:
+        reporter.note(f"Error: {error}")
+        return 1
+    except OSError as error:
+        reason = " ".join((error.strerror or "A local file or stream operation failed.").splitlines())
+        folder = getattr(args, "folder", None) or getattr(args, "export_dir", None) or getattr(args, "report_dir", None)
+        if folder is not None and isinstance(error.filename, (str, Path)):
+            path = Path(error.filename)
+            if path.absolute().is_relative_to(folder.absolute()):
+                reason = f"{str(path)!r} ({reason})"
+        reporter.note(f"Error: {reason}")
+        return 1
+    except KeyboardInterrupt as error:
+        reporter.note("Interrupted.")
+        return 143 if error.args == (signal.SIGTERM,) else 130
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

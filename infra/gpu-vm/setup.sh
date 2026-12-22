@@ -66,7 +66,8 @@ configure_caches() {
         *) export LITDATA_CACHE_DIR="$PWD/$LITDATA_CACHE_DIR" ;;
       esac
       export TORCHINDUCTOR_CACHE_DIR="$LITDATA_CACHE_DIR/torchinductor"
-      mkdir -p -- "$HF_HOME" "$UV_CACHE_DIR" "$XDG_CACHE_HOME" "$TORCH_HOME" "$TORCHINDUCTOR_CACHE_DIR"
+      export TMPDIR="$LITDATA_CACHE_DIR/tmp"
+      mkdir -p -- "$HF_HOME" "$UV_CACHE_DIR" "$XDG_CACHE_HOME" "$TORCH_HOME" "$TORCHINDUCTOR_CACHE_DIR" "$TMPDIR"
       return
     fi
   done <<< "$mounts"
@@ -77,45 +78,39 @@ configure_caches() {
 # Sample-specific setup: install system and application dependencies and prepare models.
 sample_setup() {
   export PIP_CACHE_DIR="$XDG_CACHE_HOME/pip"
-  pnpm run setup
+  uv sync --locked --all-extras
   assert_cuda
 }
 
 assert_cuda() {
-  services/api/.venv/bin/python -c '
+  .venv/bin/python -c '
 import torch
+from examples.bridgedata._cli import emit
 
 if not torch.cuda.is_available():
     raise SystemExit("CUDA unavailable to the installed PyTorch build")
-print(f"CUDA {torch.version.cuda}: {torch.cuda.get_device_name(0)}")
+emit(f"CUDA {torch.version.cuda}: {torch.cuda.get_device_name(0)}")
 '
 }
 
 sample_verify() {
-  # The CLI probe requires equal prefixes. Narrow its allowlist to the root
-  # already checked against the operator's allowlist.
-  export ALLOWED_KEY_PREFIX="$SAMPLE_ROOT_PREFIX"
   export PYTHON_DOTENV_DISABLED=1
   assert_cuda
-  services/api/.venv/bin/python -B infra/gpu-vm/verify.py "$REPORT_DIR"
+  PYTHONPATH="$PWD" .venv/bin/python -B infra/gpu-vm/verify.py "$REPORT_DIR"
 }
 
 require_gpu_prefix() {
-  local root="${SAMPLE_ROOT_PREFIX:-}" allowed="${ALLOWED_KEY_PREFIX:-}"
-  local pattern='^litdata/litdata-small-file-packing/run-[^/]+/gpu/$'
-  if [[ ! "$root" =~ $pattern || "$root" =~ [[:cntrl:][:space:]] ]]; then
-    printf 'SAMPLE_ROOT_PREFIX must match %s\n' "$pattern" >&2
-    exit 2
-  fi
-  if [[ "$allowed" != */ || "$root" != "$allowed"* ]]; then
-    printf 'SAMPLE_ROOT_PREFIX must be within a slash-terminated ALLOWED_KEY_PREFIX\n' >&2
+  local root="${B2_SAMPLE_ROOT:-}"
+  local pattern='^litdata/litdata-small-file-packing/run-[A-Za-z0-9][A-Za-z0-9._-]*/gpu/$'
+  if [[ ! "$root" =~ $pattern ]]; then
+    printf 'B2_SAMPLE_ROOT must match %s\n' "$pattern" >&2
     exit 2
   fi
 }
 
 prepare_sample() {
   local setup_revision finished_revision
-  setup_revision="$(cksum < "$0")"
+  setup_revision="$(cksum "$0" uv.lock)"
   finished_revision=""
   if [[ -f "$STATE_FILE" ]]; then
     finished_revision="$(cat -- "$STATE_FILE")"
@@ -153,9 +148,7 @@ if (( $# > 1 )); then
   exit 2
 fi
 
-if [[ "$mode" == verify ]]; then
-  require_gpu_prefix
-fi
+require_gpu_prefix
 
 mkdir -p -- "$REPORT_DIR" || exit 1
 printf '# GPU host report (%s)\n\n| Step | Result | Log |\n|---|---|---|\n' \

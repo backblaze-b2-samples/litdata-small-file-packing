@@ -1,10 +1,13 @@
 # Third-party notices
 
-| item | license | source | note |
+| Item | License | Source | Use |
 | --- | --- | --- | --- |
-| LitData | Apache-2.0 | https://github.com/Lightning-AI/litdata | Packs and streams datasets. |
-| boto3 | Apache-2.0 | https://github.com/boto/boto3 | Accesses Backblaze B2 through its S3-compatible API. |
-| PyTorch | BSD-3-Clause | https://github.com/pytorch/pytorch | Trains the streaming model. |
-| BridgeData V2 | CC-BY-4.0 | https://rail-berkeley.github.io/bridgedata/ | Homer Walke et al., “BridgeData V2: A Dataset for Robot Learning at Scale,” CoRL 2023. The demo reconstructs raw logs from the official BridgeData V2 RLDS 1.0.0 release. It writes one JPEG per real camera view and one JSON per step, omits black placeholder views, preserves the original JPEG bytes, and repacks the result into LitData chunks. [CC BY 4.0 license](https://creativecommons.org/licenses/by/4.0/) |
+| LitData | Apache-2.0 | https://github.com/Lightning-AI/litdata | Packs and streams items. |
+| boto3 | Apache-2.0 | https://github.com/boto/boto3 | Accesses Backblaze B2 through the S3-compatible API. |
+| PyTorch | BSD-3-Clause | https://github.com/pytorch/pytorch | Batches tensors and trains the example models. |
+| python-dotenv | BSD-3-Clause | https://github.com/theskumar/python-dotenv | Loads local B2 settings. |
+| NumPy | BSD-3-Clause | https://github.com/numpy/numpy | Handles arrays for BridgeData training. Bundled components carry additional licenses in the distribution. |
+| Pillow | MIT-CMU | https://github.com/python-pillow/Pillow | Decodes BridgeData JPEGs for training. |
+| BridgeData V2 | CC-BY-4.0 | https://rail-berkeley.github.io/bridgedata/ | The BridgeData V2 project provides the shards. The example writes step metadata and preserves original camera JPEGs, omitting known black placeholders, before repacking the data. [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) |
 
-See [ASSETS.md](ASSETS.md) for media files.
+See [ASSETS.md](ASSETS.md) for input and media records.
