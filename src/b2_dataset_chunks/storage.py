@@ -1,10 +1,12 @@
 import json
 import os
 import re
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Callable, Iterable, Iterator, Sequence
+from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from threading import Event
 from time import sleep
 from typing import BinaryIO
 
@@ -149,6 +151,54 @@ def _unique_fields(fields: Iterable[tuple[str, object]]) -> dict:
     return result
 
 
+def decode_json(body: bytes | str):
+    return json.loads(body, object_pairs_hook=_unique_fields)
+
+
+def encode_json(data: dict) -> bytes:
+    return json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
+
+
+def transfer_many[T](
+    entries: Iterable[T], transfer: Callable[[T], int], progress: Callable[[int, int], None],
+) -> None:
+    """Run a bounded window of transfers and report completed entries and bytes."""
+    stopped = Event()
+
+    def transfer_one(entry: T) -> int | None:
+        if stopped.is_set():
+            return None
+        try:
+            return transfer(entry)
+        except BaseException:
+            stopped.set()
+            raise
+
+    remaining = iter(entries)
+    pending = set()
+    count = bytes_done = 0
+    executor = ThreadPoolExecutor(max_workers=UPLOAD_WORKERS)
+    try:
+        while True:
+            while len(pending) < UPLOAD_WORKERS and not stopped.is_set():
+                entry = next(remaining, None)
+                if entry is None:
+                    break
+                pending.add(executor.submit(transfer_one, entry))
+            if not pending:
+                break
+            finished, pending = wait(pending, return_when=FIRST_COMPLETED)
+            for future in finished:
+                size = future.result()
+                if size is not None:
+                    count += 1
+                    bytes_done += size
+                    progress(count, bytes_done)
+    finally:
+        stopped.set()
+        executor.shutdown(cancel_futures=True)
+
+
 @dataclass(frozen=True)
 class ObjectVersion:
     key: str
@@ -175,14 +225,14 @@ class B2Storage:
             raise InputError("Refusing a write or delete outside the valid root key space.")
 
     def put_json(self, key: str, data: dict, *, scope: str | None = None) -> None:
+        self.put_bytes(key, encode_json(data), content_type="application/json", scope=scope)
+
+    def put_bytes(
+        self, key: str, data: bytes, *, content_type: str, scope: str | None = None,
+    ) -> None:
         self.require_write_key(key)
         with storage_operation("write", scope or key.rpartition("/")[0] + "/"):
-            self.client.put_object(
-                Bucket=self.config.bucket,
-                Key=key,
-                Body=json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8"),
-                ContentType="application/json",
-            )
+            self.client.put_object(Bucket=self.config.bucket, Key=key, Body=data, ContentType=content_type)
 
     def upload_file(
         self, key: str, file: BinaryIO, *, scope: str, sha256: str | None = None,
@@ -204,19 +254,30 @@ class B2Storage:
                     return None
                 raise
 
-    def read_bytes(
-        self, key: str, *, scope: str, version_id: str | None = None,
-    ) -> bytes | None:
+    @contextmanager
+    def open_read(
+        self, key: str, *, scope: str, version_id: str | None = None, etag: str | None = None,
+    ) -> Iterator[BinaryIO | None]:
         with storage_operation("read", scope):
             arguments = {"VersionId": version_id} if version_id is not None else {}
+            if etag is not None:
+                arguments["IfMatch"] = etag
             try:
                 response = self.client.get_object(Bucket=self.config.bucket, Key=key, **arguments)
             except ClientError as exc:
-                if exc.response.get("Error", {}).get("Code") in _MISSING:
-                    return None
+                code = exc.response.get("Error", {}).get("Code")
+                if etag is not None and code in _MISSING | {"412", "PreconditionFailed"}:
+                    raise StorageError(f"B2 source changed under prefix {scope!r}.") from None
+                if code in _MISSING:
+                    yield None
+                    return
                 raise
             with closing(response["Body"]) as body:
-                return body.read()
+                yield body
+
+    def read_bytes(self, key: str, *, scope: str, version_id: str | None = None) -> bytes | None:
+        with self.open_read(key, scope=scope, version_id=version_id) as body:
+            return None if body is None else body.read()
 
     def read_json(
         self, key: str, *, scope: str, version_id: str | None = None,
@@ -225,7 +286,7 @@ class B2Storage:
         if body is None:
             return None
         try:
-            record = json.loads(body, object_pairs_hook=_unique_fields)
+            record = decode_json(body)
         except (ValueError, RecursionError):
             raise InvalidRecord(f"Invalid JSON record under prefix {scope!r}.") from None
         if not isinstance(record, dict):

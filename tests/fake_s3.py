@@ -1,6 +1,8 @@
+import json
 from dataclasses import dataclass, field
 from io import BytesIO
 from itertools import count
+from pathlib import Path
 from threading import Lock
 
 from botocore.exceptions import ClientError
@@ -11,6 +13,10 @@ class ObjectVersion:
     version_id: str
     body: bytes | None
     metadata: dict = field(default_factory=dict)
+
+    @property
+    def etag(self):
+        return f'"{self.version_id}"'
 
 
 class FakeS3:
@@ -38,13 +44,16 @@ class FakeS3:
                 Callback(len(block))
         self.put_object(Bucket=Bucket, Key=Key, Body=bytes(body), **(ExtraArgs or {}))
 
-    def get_object(self, *, Bucket, Key, VersionId=None):
+    def get_object(self, *, Bucket, Key, VersionId=None, IfMatch=None):
         version = self._get(Key, VersionId)
+        if IfMatch is not None and version.etag != IfMatch:
+            raise ClientError({"Error": {"Code": "PreconditionFailed"}}, "GetObject")
         return {
             "Body": BytesIO(version.body),
             "ContentLength": len(version.body),
             "Metadata": version.metadata,
             "VersionId": version.version_id,
+            "ETag": version.etag,
         }
 
     def head_object(self, *, Bucket, Key):
@@ -96,7 +105,9 @@ class _Paginator:
                 continue
             if self.operation == "list_objects_v2":
                 if versions[0].body is not None:
-                    rows.append(("Contents", {"Key": key, "Size": len(versions[0].body)}))
+                    rows.append(("Contents", {
+                        "Key": key, "Size": len(versions[0].body), "ETag": versions[0].etag,
+                    }))
                 continue
             for index, version in enumerate(versions):
                 row = {"Key": key, "VersionId": version.version_id, "IsLatest": index == 0}
@@ -109,3 +120,32 @@ class _Paginator:
             for group, row in rows[start : start + self.fake.page_size]:
                 page.setdefault(group, []).append(row)
             yield page
+
+
+class FileBackedS3(FakeS3):
+    """Persist PUTs so CLI subprocesses share published objects."""
+
+    def __init__(self, state: Path):
+        super().__init__()
+        self.state = state
+        self._persist_lock = Lock()
+        if state.exists():
+            for key, history in json.loads(state.read_bytes()).items():
+                self.objects[key] = [
+                    ObjectVersion(version, bytes.fromhex(body), metadata)
+                    for version, body, metadata in history
+                ]
+            highest = max(int(item.version_id) for history in self.objects.values() for item in history)
+            self.ids = count(highest + 1)
+
+    def put_object(self, **kwargs):
+        with self._persist_lock:
+            result = super().put_object(**kwargs)
+            data = {
+                key: [(item.version_id, item.body.hex(), item.metadata) for item in history]
+                for key, history in self.objects.items()
+            }
+            pending = self.state.with_suffix(".pending")
+            pending.write_text(json.dumps(data))
+            pending.replace(self.state)
+            return result

@@ -2,16 +2,14 @@ import argparse
 import json
 import sys
 from collections.abc import Callable
-from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from dataclasses import asdict, dataclass
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryFile
-from threading import Event
 
 from .catalog import OWNER, UPLOAD, Catalog
 from .local_files import discover_files, file_signature, hash_file, inventory, open_local_file
-from .storage import UPLOAD_WORKERS, B2Storage, InputError, StorageError, load_config
+from .storage import B2Storage, InputError, StorageError, load_config, transfer_many
 
 COMMAND = "b2-dataset-chunks"
 
@@ -67,49 +65,19 @@ def _upload_inventory(
     storage: B2Storage, folder: Path, prefix: str, files: list[dict], existing: set[str],
     progress: Callable[[int, int], None],
 ) -> None:
-    stopped = Event()
+    def upload_one(entry: dict) -> int:
+        key = prefix + entry["path"]
+        current = storage.head(key, scope=prefix) if key in existing else None
+        if current is None:
+            _upload_object(storage, folder, prefix, entry)
+        elif (
+            current["ContentLength"] != entry["size"]
+            or current.get("Metadata", {}).get("sha256") != entry["sha256"]
+        ):
+            raise StorageError(f"Stored file does not match the upload inventory at {entry['path']!r}.")
+        return entry["size"]
 
-    def upload_one(entry: dict) -> int | None:
-        if stopped.is_set():
-            return None
-        try:
-            key = prefix + entry["path"]
-            current = storage.head(key, scope=prefix) if key in existing else None
-            if current is None:
-                _upload_object(storage, folder, prefix, entry)
-            elif (
-                current["ContentLength"] != entry["size"]
-                or current.get("Metadata", {}).get("sha256") != entry["sha256"]
-            ):
-                raise StorageError(f"Stored file does not match the upload inventory at {entry['path']!r}.")
-            return entry["size"]
-        except BaseException:
-            stopped.set()
-            raise
-
-    remaining = iter(files)
-    pending = set()
-    count = bytes_done = 0
-    executor = ThreadPoolExecutor(max_workers=UPLOAD_WORKERS)
-    try:
-        while True:
-            while len(pending) < UPLOAD_WORKERS and not stopped.is_set():
-                entry = next(remaining, None)
-                if entry is None:
-                    break
-                pending.add(executor.submit(upload_one, entry))
-            if not pending:
-                break
-            finished, pending = wait(pending, return_when=FIRST_COMPLETED)
-            for future in finished:
-                size = future.result()
-                if size is not None:
-                    count += 1
-                    bytes_done += size
-                    progress(count, bytes_done)
-    finally:
-        stopped.set()
-        executor.shutdown(cancel_futures=True)
+    transfer_many(files, upload_one, progress)
 
 
 def upload(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:
@@ -151,6 +119,42 @@ def upload(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Re
         {"prefix": prefix, "dataset": args.dataset, "count": count, "bytes": size, "hidden": hidden},
         f"Uploaded {count:,} {noun}, {size:,} bytes under prefix {prefix!r}.",
     )
+
+
+def pack(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:
+    from .packing import pack_dataset
+
+    receipt = pack_dataset(
+        catalog, args.dataset, folder=args.folder, from_prefix=args.from_prefix,
+        chunk_bytes=args.chunk_size, workers=args.workers, include_sensitive=args.include_sensitive_files,
+        note=reporter.note, report=reporter.progress,
+    )
+    prefix, version = receipt["prefix"], receipt["version"]
+    items, chunks = receipt["item_count"], receipt["chunk_count"]
+    raw_bytes, packed_bytes = receipt["raw_bytes"], receipt["packed_bytes"]
+    return Result(
+        {
+            "version": version, "prefix": prefix, "items": items, "chunks": chunks,
+            "raw_bytes": raw_bytes, "packed_bytes": packed_bytes,
+        },
+        f"Packed {version} under prefix {prefix!r}. {items:,} items, {chunks:,} chunks, "
+        f"{raw_bytes:,} raw bytes, {packed_bytes:,} packed bytes.",
+    )
+
+
+def _chunk_size(value: str) -> int:
+    from .litdata_io import parse_chunk_size
+
+    try:
+        return parse_chunk_size(value)
+    except InputError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+
+
+def _workers(value: str) -> int:
+    if not value.isdecimal() or int(value) <= 0:
+        raise argparse.ArgumentTypeError("--workers requires a positive integer.")
+    return int(value)
 
 
 def list_command(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:
@@ -220,6 +224,15 @@ def build_parser() -> argparse.ArgumentParser:
     upload_parser.add_argument("dataset")
     upload_parser.add_argument("folder", type=Path)
     upload_parser.add_argument("--include-sensitive-files", action="store_true", help="Allow .git and local environment files.")
+
+    pack_parser = add_command(commands, "pack", "Pack verified source files into LitData chunks.", pack)
+    pack_parser.add_argument("dataset")
+    source = pack_parser.add_mutually_exclusive_group()
+    source.add_argument("--folder", type=Path, help="Read a local folder directly.")
+    source.add_argument("--from-prefix", help="Read objects under an existing B2 prefix.")
+    pack_parser.add_argument("--chunk-size", type=_chunk_size, default="16MB")
+    pack_parser.add_argument("--workers", type=_workers, default=4)
+    pack_parser.add_argument("--include-sensitive-files", action="store_true", help="Allow .git and local environment files with --folder.")
 
     list_parser = add_command(commands, "list", "List raw uploads, ready versions, and completed runs.", list_command)
     list_parser.add_argument("dataset", nargs="?")
