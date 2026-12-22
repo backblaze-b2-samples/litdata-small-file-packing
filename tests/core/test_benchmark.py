@@ -119,6 +119,32 @@ def test_benchmark_reports_cold_reads_and_distinguishes_transformed_bytes(
     assert all("fixture-bucket" not in text for text in (capture.out, capture.err, markdown))
 
 
+@pytest.mark.parametrize(("packed_requests", "raw_requests", "packed_seconds", "raw_seconds", "comparison"), [
+    (62, 17224, 2.0, 5.0, "used fewer HTTP requests and finished faster"),
+    (5, 2, 5.0, 2.0, "used more HTTP requests and finished more slowly"),
+    (5, 5, 2.0, 2.0, "used the same number of HTTP requests and took the same time"),
+])
+def test_benchmark_report_compares_recorded_results(
+    packed_requests, raw_requests, packed_seconds, raw_seconds, comparison,
+):
+    from b2_dataset_chunks.benchmark import _markdown
+
+    def read(requests, seconds):
+        return {"items": 2, "bytes": 500, "seconds": seconds, "sha256": "hash",
+                "requests": {"count": requests, "label": "measured", "method": "Counted attempts."}}
+
+    chunks = 21 if packed_requests == 62 else 2
+    report = _markdown({
+        "parallelism": "Fixture.", "packed_prefix": "sample/packed/", "raw_prefix": "sample/raw/",
+        "packed": {**read(packed_requests, packed_seconds), "chunks": chunks},
+        "raw": read(raw_requests, raw_seconds),
+        "verification": {"summary": "Verified all items."},
+    }).decode()
+    assert comparison in report
+    assert f"{packed_requests - chunks:,} more requests than its {chunks:,} chunks" in report
+    assert all(term in report for term in ("index GET", "one HEAD per chunk", "range GETs"))
+
+
 def test_benchmark_refuses_folder_sources_and_corrupt_raw_objects(s3, bundles, tmp_path, monkeypatch, capsys):
     from b2_dataset_chunks.cli import main
 
@@ -332,7 +358,8 @@ def test_failed_second_local_report_leaves_no_completed_run(s3, bundles, tmp_pat
 
 def test_save_run_refuses_to_publish_a_receipt_after_failed_readback(s3, monkeypatch):
     from b2_dataset_chunks import save_run
-    from b2_dataset_chunks.storage import StorageError
+    from b2_dataset_chunks.catalog import Catalog
+    from b2_dataset_chunks.storage import B2Storage, StorageError, load_config
 
     put_object = s3.put_object
 
@@ -345,6 +372,12 @@ def test_save_run_refuses_to_publish_a_receipt_after_failed_readback(s3, monkeyp
     with pytest.raises(StorageError, match="SHA-256"):
         save_run("sample", {"kind": "training"}, {"report.md": b"original"})
     assert not any(key.endswith("/run.json") for key in s3.objects)
+
+    catalog = Catalog(B2Storage(load_config()))
+    ready, [run] = catalog.list_records("sample")
+    assert ready == catalog.list_completed("sample") == []
+    assert (run["kind"], run["status"], run["count"]) == ("run", "unfinished", 2)
+    assert f"--run {run['name']} " in run["delete_command"]
 
 
 @pytest.mark.parametrize("oversized", [False, True])

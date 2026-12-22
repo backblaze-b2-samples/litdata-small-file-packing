@@ -33,7 +33,9 @@ def test_train_keeps_metrics_local_and_verifies_the_readback(
     from b2_dataset_chunks.cli import main as cli
     from examples.bridgedata import train
 
-    class Dataset(list):
+    from .test_training import FixedOrderItems
+
+    class Dataset(FixedOrderItems):
         packed_version = "v3"
         packed_prefix = "sample/test/example/v3/"
 
@@ -127,3 +129,15 @@ def test_train_maps_expected_open_errors_and_interruptions(tmp_path, capsys, mon
     monkeypatch.setattr(train, "open_dataset", invalid)
     assert _run(tmp_path) == 2
     assert capsys.readouterr().err == "Error: Set a B2 prefix.\n"
+
+
+@pytest.mark.parametrize(("seed", "litdata_seed"), [(7, 7), (-1, 2**32 - 1), (2**32 + 3, 3)])
+def test_train_passes_a_numpy_compatible_seed_to_the_open_dataset(tmp_path, monkeypatch, seed, litdata_seed):
+    from examples.bridgedata import train
+
+    def open_dataset(*_args, **options):
+        assert options["seed"] == litdata_seed
+        return []
+
+    monkeypatch.setattr(train, "open_dataset", open_dataset)
+    assert _run(tmp_path, "--seed", str(seed)) == 2

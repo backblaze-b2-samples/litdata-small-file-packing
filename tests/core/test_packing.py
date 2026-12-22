@@ -330,6 +330,7 @@ def test_from_prefix_excludes_only_sample_upload_records(s3, folder, tmp_path, c
     assert invoke("pack", "demo", "--from-prefix", source, "--workers", "1", "--json") == 0
     result = capfd.readouterr()
     assert ("Skipped sample raw upload records" in result.err) is managed
+    assert "folder placeholder" not in result.err
     assert_published_bytes(s3, json.loads(result.out)["prefix"], expected, tmp_path)
     assert {key: s3.objects[key] for key in original} == original
 
@@ -359,3 +360,42 @@ def test_failed_pack_reports_cleanup_only_after_upload_starts(s3, folder, monkey
         assert "b2-dataset-chunks delete demo --version v1 --prefix " + ROOT in result.err
         assert ROOT + "demo/v1/owner.json" in s3.objects
         assert ROOT + "demo/v1/index.json" not in s3.objects
+
+
+def test_pack_omits_zero_hidden_file_line(s3, folder, capfd):
+    assert invoke("pack", "demo", "--folder", str(folder), "--workers", "1") == 0
+    assert "hidden file" not in capfd.readouterr().err
+
+
+def test_list_shows_partial_pack_but_inspect_refuses_it(s3, folder, monkeypatch, capfd):
+    original = s3.put_object
+
+    def interrupt(**kwargs):
+        if kwargs["Key"].endswith("/v1/index.json"):
+            raise KeyboardInterrupt
+        return original(**kwargs)
+
+    monkeypatch.setattr(s3, "put_object", interrupt)
+    assert invoke("pack", "demo", "--folder", str(folder), "--workers", "1") == 130
+    interrupted = capfd.readouterr().err
+    prefix = ROOT + "demo/v1/"
+    stored = [versions[0].body for key, versions in s3.objects.items() if key.startswith(prefix)]
+    command = f"b2-dataset-chunks delete demo --version v1 --prefix {ROOT}"
+    assert command in interrupted and len(stored) >= 4
+    total = sum(map(len, stored))
+    assert invoke("list", "--json") == 0
+    listing = json.loads(capfd.readouterr().out)
+    assert listing["items"] == []
+    assert listing["unfinished"] == [{
+        "dataset": "demo", "kind": "version", "name": "v1", "prefix": prefix,
+        "status": "unfinished", "count": len(stored), "bytes": total, "delete_command": command,
+    }]
+    assert listing["unfinished_totals"] == {"count": 1, "objects": len(stored), "bytes": total}
+    assert invoke("list", "demo") == 0
+    output = capfd.readouterr().out
+    assert "0 ready records" in output and "1 unfinished record" in output
+    assert "demo" in output and "v1" in output and "unfinished" in output
+    assert f"{len(stored):,} objects" in output and f"{total:,} bytes" in output and command in output
+    for version in ((), ("v1",)):
+        assert invoke("inspect", "demo", *version) == 2
+        assert "No ready version" in capfd.readouterr().err

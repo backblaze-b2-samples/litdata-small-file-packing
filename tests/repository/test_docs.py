@@ -5,6 +5,7 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 import pytest
+from streaming_transport import install_transport, run_spawn_reader, store_objects
 
 from b2_dataset_chunks.cli import build_parser
 from b2_dataset_chunks.storage_errors import access_denied
@@ -191,6 +192,64 @@ def test_readme_word_and_faq_limits():
     faq = re.split(r"^## ", faq, maxsplit=1, flags=re.M)[0]
     questions = re.findall(r"^(?:#{3,6}\s+.+\?|\*\*[^*\n]+\?\*\*)\s*$", faq, re.M)
     assert 3 <= len(questions) <= 5
+
+
+def test_numbered_source_links_point_to_the_named_functions():
+    problems = []
+    for page in (COMMANDS, DOCS / "walkthrough.md"):
+        links = re.findall(r"\[`(\w+)`\]\(([^)]+\.py)#L(\d+)\)", _read(page))
+        for name, target, line in links:
+            source = _read(page.parent / target).splitlines()
+            if not re.match(rf"\s*def {name}\(", source[int(line) - 1]):
+                problems.append(f"{page.name} links {name} to {target} line {line}")
+    assert not problems, "\n".join(problems)
+
+
+@pytest.fixture
+def adaptation_objects(s3, capfd):
+    from b2_dataset_chunks.cli import main
+
+    example = ROOT / "examples/generic"
+    folder = str(example / "files")
+    assert main(["pack", "own-files", "--folder", folder, "--workers", "1"]) == 0
+    assert main(["pack", "support-pairs", "--folder", folder, "--workers", "1", "--group-by", "stem",
+                 "--item-fn", f"{example / 'item.py'}:build_item"]) == 0
+    capfd.readouterr()
+    return {key: versions[0].body for key, versions in s3.objects.items()}
+
+
+@pytest.mark.parametrize(("heading", "output"), [
+    ("Dataset options", "First shuffled message has "),
+    ("Batch byte fields", "Collated 4 byte tensors"),
+    ("Hold out validation items", "19 fit items, 5 validation items"),
+])
+def test_adaptation_python_examples(heading, output, adaptation_objects, tmp_path, monkeypatch, capfd):
+    guide = _read(DOCS / "adapt.md")
+    match = re.search(rf"^### {heading}\n.*?^\x60{{3}}python\n(.*?)^\x60{{3}}$", guide, re.M | re.S)
+    assert match, f"Missing runnable example for {heading}"
+    data = tmp_path / "objects"
+    store_objects(data, adaptation_objects)
+    install_transport(monkeypatch, data, tmp_path / "requests")
+    scope = {}
+    exec(compile(match[1], f"docs/adapt.md ({heading})", "exec"), scope)
+    assert output in capfd.readouterr().out
+    if heading == "Hold out validation items":
+        fit = {item["index"] for item in scope["fit"]}
+        validation = {item["index"] for item in scope["validation"]}
+        assert fit.isdisjoint(validation) and fit | validation == set(range(24))
+    elif heading == "Batch byte fields":
+        assert [bytes(tensor.tolist()) for tensor in scope["batch"]["data"]] == [
+            (ROOT / "examples/generic/files" / path).read_bytes() for path in scope["batch"]["path"]
+        ]
+
+
+def test_separate_project_recipe_prints_its_optimizer_result(adaptation_objects, tmp_path):
+    guide = _read(DOCS / "adapt.md")
+    script = re.search(r"cat > train\.py <<'PY'\n(.*?)^PY$", guide, re.M | re.S)
+    assert script
+    run, _ = run_spawn_reader(tmp_path, adaptation_objects, script[1])
+    assert run.returncode == 0, run.stderr
+    assert re.search(r"^Trained on 4 messages\. Loss \d+\.\d+$", run.stdout, re.M)
 
 
 @pytest.mark.parametrize(

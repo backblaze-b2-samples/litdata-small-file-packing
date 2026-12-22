@@ -1,4 +1,4 @@
-"""Train and evaluate behavior cloning on an ordered stream of packed steps."""
+"""Train and evaluate behavior cloning on a stream of packed steps."""
 
 import os
 import subprocess
@@ -36,6 +36,10 @@ class PackedDataset(Protocol):
 
     def __iter__(self) -> Iterator[dict]: ...
 
+    def set_shuffle(self, shuffle: bool) -> None: ...
+
+    def set_epoch(self, current_epoch: int) -> None: ...
+
 
 @dataclass(frozen=True, slots=True)
 class _Step:
@@ -58,14 +62,19 @@ def split_episodes(episode_ids: Iterable[str], *, seed: int) -> tuple[set[str], 
     return set(episodes[reserved:]), set(episodes[:validation]), set(episodes[validation:reserved])
 
 
-def _checked_items(dataset: PackedDataset, count: int, reference: list[_Step] | None = None) -> Iterator[dict]:
-    seen = 0
-    for seen, item in enumerate(dataset, 1):
-        position = seen - 1
-        if seen > count:
-            raise ValueError(f"Found an extra packed step at position {position}")
-        if type(item.get("index")) is not int or item["index"] != position:
-            raise ValueError(f"Step at position {position} differs from the packed index")
+def _checked_items(
+    dataset: PackedDataset, count: int, reference: list[_Step] | None = None, *, shuffled: bool = False,
+) -> Iterator[dict]:
+    seen: set[int] = set()
+    for offset, item in enumerate(dataset):
+        position = item.get("index")
+        if type(position) is not int or not 0 <= position < count:
+            raise ValueError(f"Step at stream position {offset} has a packed index out of range")
+        if position in seen:
+            raise ValueError(f"Step at stream position {offset} has a repeated packed index {position}")
+        if not shuffled and position != offset:
+            raise ValueError(f"Step at stream position {offset} differs from the packed index")
+        seen.add(position)
         checksum = item.get("checksum")
         if not isinstance(checksum, str) or not checksum or (reference is not None and checksum != reference[position].checksum):
             raise ValueError(f"Packed step at position {position} has a missing or mismatched checksum")
@@ -76,8 +85,8 @@ def _checked_items(dataset: PackedDataset, count: int, reference: list[_Step] | 
             if item["instruction"] != step.instruction:
                 raise ValueError(f"Packed step at position {position} has a mismatched instruction")
         yield item
-    if seen != count:
-        raise ValueError(f"Read {seen:,} of {count:,} expected packed steps")
+    if len(seen) != count:
+        raise ValueError(f"Read {len(seen):,} of {count:,} expected packed steps")
 
 
 def _scan_metadata(dataset: PackedDataset, verify_item: Callable[[dict], None], report: Callable[[str], None]) -> list[_Step]:
@@ -155,11 +164,12 @@ type Batch = tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]
 
 def _batches(
     dataset: PackedDataset, steps: list[_Step], episodes: set[str], batch_size: int,
-    device: torch.device, vocabulary: dict[str, int], max_batches: int | None,
+    device: torch.device, vocabulary: dict[str, int], max_batches: int | None, *, shuffled: bool,
 ) -> Iterator[Batch]:
-    ordered = _checked_items(dataset, len(steps), steps)
+    checked = _checked_items(dataset, len(steps), steps, shuffled=shuffled)
+    matched = ((item, steps[item["index"]]) for item in checked)
     eligible: Iterator[tuple[bytes, _Step]] = (
-        (item["image_0"], step) for item, step in zip(ordered, steps, strict=True)
+        (item["image_0"], step) for item, step in matched
         if step.primary_view and step.episode in episodes
     )
     if max_batches is not None:
@@ -180,7 +190,7 @@ def _batches(
             ids,
         )
     # A fit step limit bounds optimization, but the rest of the pass still needs verification.
-    for _ in ordered:
+    for _ in checked:
         pass
 
 
@@ -259,13 +269,14 @@ def train(
     device: str | torch.device | None = None,
     on_progress: Callable[[str], None] | None = None,
 ) -> dict:
-    """Train in packed order and save the checkpoint with the lowest validation loss."""
+    """Shuffle each fit pass and save the checkpoint with the lowest validation loss."""
     if batch_size < 1 or (not full_epoch and max_steps < 1):
         raise ValueError("Batch size and optimizer step limit must be positive")
     report = on_progress if on_progress is not None else (lambda _: None)
     chosen_device, device_reason = cloning.pick_device(device)
     report(device_reason)
     torch.manual_seed(seed)
+    dataset.set_shuffle(False)
     steps = _scan_metadata(dataset, verify_item, report)
     groups = dict(zip(SPLITS, split_episodes((step.episode for step in steps), seed=seed), strict=True))
     eligible = _eligible_by_split(steps, groups)
@@ -280,8 +291,13 @@ def train(
     }
     vocabulary = _instruction_vocab(step.instruction for step in fit_steps)
 
-    def batches(split: str, max_batches: int | None = None) -> Iterator[Batch]:
-        return _batches(dataset, steps, groups[split], batch_size, chosen_device, vocabulary, max_batches)
+    def batches(split: str, max_batches: int | None = None, *, epoch: int | None = None) -> Iterator[Batch]:
+        shuffled = epoch is not None
+        dataset.set_shuffle(shuffled)
+        if epoch is not None:
+            dataset.set_epoch(epoch)
+        return _batches(dataset, steps, groups[split], batch_size, chosen_device, vocabulary, max_batches,
+                        shuffled=shuffled)
 
     model = cloning.BehaviorCloningNet(len(vocabulary) + cloning.FIRST_WORD_ID).to(chosen_device)
     optimizer = torch.optim.Adam(model.parameters(), lr=lr)
@@ -303,7 +319,7 @@ def train(
         epoch_started = perf_counter()
         epoch_items, epoch_loss = 0, 0.0
         epoch_end = min(total, len(losses) + steps_per_epoch)
-        for images, state, action, instruction_ids in batches("fit", total - len(losses)):
+        for images, state, action, instruction_ids in batches("fit", total - len(losses), epoch=epoch):
             optimizer.zero_grad()
             prediction = model(images, (state - normal["state_mean"]) / normal["state_std"], instruction_ids)
             target = (action - normal["action_mean"]) / normal["action_std"]

@@ -209,7 +209,7 @@ def test_unicode_collision_refused_before_storage(s3, folder, monkeypatch, capsy
 
 
 @pytest.mark.parametrize("change_input", [False, True])
-def test_interrupted_upload_lists_only_after_matching_inventory_resumes(s3, folder, monkeypatch, capsys, change_input):
+def test_list_shows_interrupted_upload_until_matching_inventory_resumes(s3, folder, monkeypatch, capsys, change_input):
     (folder / "z.txt").write_bytes(b"second")
     upload = s3.upload_fileobj
     first_uploaded = Event()
@@ -229,7 +229,16 @@ def test_interrupted_upload_lists_only_after_matching_inventory_resumes(s3, fold
     assert raw + "upload.json" not in s3.objects
     uploaded_version = s3.objects[raw + "data.txt"][0].version_id
     assert invoke("list", "--json") == 0
-    assert json.loads(capsys.readouterr().out)["items"] == []
+    listing = json.loads(capsys.readouterr().out)
+    raw_bytes = sum(len(versions[0].body) for key, versions in s3.objects.items() if key.startswith(raw))
+    assert listing["items"] == []
+    assert listing["ready"] == {"count": 0, "objects": 0, "bytes": 0}
+    assert listing["unfinished"] == [{
+        "dataset": "demo", "kind": "raw", "name": "raw", "prefix": raw,
+        "status": "unfinished", "count": 2, "bytes": raw_bytes,
+        "delete_command": f"b2-dataset-chunks delete demo --prefix {ROOT}",
+    }]
+    assert listing["unfinished_totals"] == {"count": 1, "objects": 2, "bytes": raw_bytes}
 
     monkeypatch.setattr(s3, "upload_fileobj", upload)
     if change_input:
@@ -246,6 +255,11 @@ def test_interrupted_upload_lists_only_after_matching_inventory_resumes(s3, fold
     resumed = capsys.readouterr()
     assert "Resuming" in resumed.err
     assert json.loads(resumed.out)["count"] == 2
+    assert invoke("list", "--json") == 0
+    listing = json.loads(capsys.readouterr().out)
+    assert listing["items"][0]["status"] == "ready"
+    assert listing["unfinished"] == []
+    assert listing["ready"]["count"] == 1
     assert [item.version_id for item in s3.objects[raw + "data.txt"]] == [uploaded_version]
     assert invoke("upload", "demo", str(folder), "--json") == 2
     completed = capsys.readouterr()
@@ -293,7 +307,8 @@ def test_delete_terminal_confirmation(s3, folder, monkeypatch, capsys, answer, s
     assert "Permanently delete" in result.err and "[y/N]" in result.err
     assert bool(s3.delete_calls) is (status == 0)
     if status:
-        assert result.out == "" and "declined" in result.err.lower() and "Nothing was deleted" in result.err
+        assert result.out == "" and "Deletion cancelled. Nothing was deleted." in result.err
+        assert "Error" not in result.err
     else:
         assert json.loads(result.out)["count"] == 3
 
@@ -357,14 +372,34 @@ def test_delete_failure_keeps_stdout_empty(s3, folder, monkeypatch, capsys):
 def test_unknown_packed_version_suggests_listing(s3, capsys, args):
     assert invoke(*args, "--json") == 2
     result = capsys.readouterr()
-    assert not result.out and f"b2-dataset-chunks list {args[1]}" in result.err
+    assert not result.out and f"b2-dataset-chunks list --prefix {ROOT}" in result.err
 
 
 def test_delete_with_no_matches_reports_it(s3, capsys):
     assert invoke("delete", "missing", "--json") == 0
     result = capsys.readouterr()
     assert json.loads(result.out)["count"] == 0
-    assert "Nothing to delete" in result.err
+    assert f"No such dataset was found under prefix {ROOT + 'missing/'!r}" in result.err
+    assert f"b2-dataset-chunks list --prefix {ROOT}" in result.err
+
+
+def test_list_clean_root_reports_separate_zero_totals(s3, capsys):
+    assert invoke("list", "--json") == 0
+    listing = json.loads(capsys.readouterr().out)
+    assert listing["count"] == listing["bytes"] == 0
+    assert listing["items"] == listing["unfinished"] == []
+    assert listing["ready"] == listing["unfinished_totals"] == {"count": 0, "objects": 0, "bytes": 0}
+
+
+def test_upload_omits_zero_hidden_file_line(s3, folder, capsys):
+    assert invoke("upload", "demo", str(folder)) == 0
+    assert "hidden file" not in capsys.readouterr().err
+
+
+def test_pack_missing_raw_upload_suggests_both_source_flags(s3, capsys):
+    assert invoke("pack", "unknown") == 2
+    error = capsys.readouterr().err
+    assert all(option in error for option in ("upload", "--folder", "--from-prefix"))
 
 
 def test_all_cli_arguments_have_help(capsys):

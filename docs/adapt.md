@@ -63,6 +63,7 @@ def main():
     loss = torch.nn.functional.cross_entropy(model(lengths), batch["label"])
     loss.backward()
     optimizer.step()
+    print(f"Trained on {len(batch['text'])} messages. Loss {loss.item():.6f}")
 
 
 if __name__ == "__main__":
@@ -72,11 +73,71 @@ PY
 )
 ```
 
-The script and main guard let workers start through multiprocessing on macOS. With `persistent_workers=True`, workers start once and stay alive across epochs. Convert `bytes` fields to tensors using an item `transform` or the loader's `collate_fn`.
+The script and main guard let workers start through multiprocessing on macOS. With `persistent_workers=True`, workers start once and stay alive across epochs.
 
 For another model, keep `open_dataset` and the LitData loader, and adapt the fields, batching, and training loop. [`open_dataset`](../src/b2_dataset_chunks/__init__.py)
 
 Call `check_item(dataset, item)` on an individual item from `open_dataset` to verify its position, checksums, and payload against the version's manifest. It raises a storage error on a mismatch and loads the manifest once per dataset.
+
+### Dataset options
+
+`shuffle=True` and `seed` set a reproducible shuffled order. `transform` converts each item as it is read. `max_cache_size` sets the budget for the temporary chunk cache. See [LitData](https://github.com/Lightning-AI/litdata) for other `StreamingDataset` options.
+
+```python
+from b2_dataset_chunks import open_dataset
+
+
+def message_length(item):
+    return {"length": len(item["text"]), "label": item["label"]}
+
+
+dataset = open_dataset(
+    "support-pairs", shuffle=True, seed=7, transform=message_length, max_cache_size="512MB",
+)
+item = next(iter(dataset))
+print(f"First shuffled message has {item['length']} characters")
+```
+
+Use `check_item` before changing any fields if you need to verify the original item against its manifest.
+
+### Batch byte fields
+
+The loader calls `collate_fn` with a list of items. This function converts each file to a byte tensor and keeps the tensors in a list so different file sizes can share a batch.
+
+```python
+import torch
+from litdata import StreamingDataLoader
+
+from b2_dataset_chunks import open_dataset
+
+
+def collate_files(items):
+    return {
+        "path": [item["path"] for item in items],
+        "data": [torch.tensor(list(item["data"]), dtype=torch.uint8) for item in items],
+    }
+
+
+dataset = open_dataset("own-files")
+loader = StreamingDataLoader(dataset, batch_size=4, num_workers=0, collate_fn=collate_files)
+batch = next(iter(loader))
+print(f"Collated {len(batch['data'])} byte tensors")
+```
+
+### Hold out validation items
+
+Use disjoint item ranges for independent samples, then shuffle the fitting subset. Keep the original dataset alive while using its subsets so their verified index and cache stay available. For related samples, choose the two sets of indexes by group so related items stay together.
+
+```python
+from b2_dataset_chunks import open_dataset
+
+dataset = open_dataset("support-pairs", seed=7)
+split_at = 4 * len(dataset) // 5
+fit = dataset.subset(slice(0, split_at))
+validation = dataset.subset(slice(split_at, None))
+fit.set_shuffle(True)
+print(f"{len(fit)} fit items, {len(validation)} validation items")
+```
 
 ## Pack files already in B2
 

@@ -33,6 +33,8 @@ Use Python 3.12 and [uv](https://docs.astral.sh/uv/). Create a private bucket an
 
 `b2-dataset-chunks` is a sample separate from the official B2 CLI. Install it globally and clone this repository for the example inputs. If the command is missing from your shell after installation, run `uv tool update-shell` and open a new shell with the same B2 root exported.
 
+The repository tests Python 3.12 with locked versions of LitData 0.2.76, PyTorch 2.15.0, boto3 1.44.13, and python-dotenv 1.2.4. The BridgeData example also tests NumPy 2.5.5 and Pillow 13.0.0. A global install can resolve newer versions where the dependency constraints allow them.
+
 ```bash
 uv tool install --python 3.12 git+https://github.com/backblaze-b2-samples/litdata-small-file-packing
 git clone https://github.com/backblaze-b2-samples/litdata-small-file-packing
@@ -47,7 +49,7 @@ b2-dataset-chunks inspect support-files --index 0 --export-dir "$(mktemp -d)" --
 b2-dataset-chunks list support-files --prefix "$B2_SAMPLE_ROOT"
 ```
 
-Open the export directory shown in the terminal. To keep the text and label together in one item, follow the [custom item example](docs/adapt.md#2-build-your-own-item).
+Open the export directory shown in the terminal. Item zero is `001.json`, the JSON label for the first support message. To keep the text and label together in one item, follow the [custom item example](docs/adapt.md#2-build-your-own-item).
 
 When you're done, preview deletion of the B2 objects this sample owns for `support-files` and confirm at the prompt. The exported copy stays on disk.
 

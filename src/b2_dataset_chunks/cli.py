@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from importlib.metadata import version
 from pathlib import Path
+from shlex import quote
 from tempfile import TemporaryFile
 from time import monotonic
 
@@ -103,7 +104,8 @@ def upload(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Re
             )
     for record in (OWNER, UPLOAD):
         catalog.storage.require_write_key(prefix + record)
-    reporter.note(f"Found {hidden:,} hidden {'file' if hidden == 1 else 'files'}.")
+    if hidden:
+        reporter.note(f"Found {hidden:,} hidden {'file' if hidden == 1 else 'files'}.")
     reporter.progress("Hashing", 0, len(paths), 0)
     files = inventory(
         args.folder, paths, progress=lambda count, size: reporter.progress("Hashing", count, len(paths), size),
@@ -186,7 +188,8 @@ def inspect(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> R
     ]
     for name, field in data["fields"].items():
         preview = f" {field['preview']!r}" if "preview" in field else ""
-        lines.append(f"{name!r} ({field['type']}, {field['size']:,} bytes){preview}")
+        description = f". {field['description']}" if "description" in field else ""
+        lines.append(f"{name!r} ({field['type']}, {field['size']:,} bytes){preview}{description}")
     if data["exported"]:
         lines.append(f"Exported {len(data['exported']):,} files to {str(args.export_dir)!r}.")
     return Result(data, "\n".join(lines))
@@ -211,27 +214,38 @@ def benchmark_command(args: argparse.Namespace, catalog: Catalog, reporter: Repo
     return Result(data, "\n".join(lines))
 
 
+def _listing_totals(rows: list[dict]) -> dict:
+    return {"count": len(rows), "objects": sum(row["count"] for row in rows), "bytes": sum(row["bytes"] for row in rows)}
+
+
 def list_command(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:
     prefix = catalog.root if args.dataset is None else catalog.dataset_prefix(args.dataset)
-    reporter.note(f"Listing completed records under prefix {prefix!r}.")
-    items = catalog.list_completed(args.dataset)
-    size = sum(item["bytes"] for item in items)
-    count = len(items)
-    reporter.progress("Listed records", count, count, size, size)
-    rows = [f"Found {count:,} completed records, {size:,} bytes under prefix {prefix!r}."]
-    rows.extend(
-        f"{item['kind']} {item['prefix']!r} ({item['count']:,} objects, {item['bytes']:,} bytes)"
-        for item in items
-    )
-    return Result({"prefix": prefix, "count": count, "bytes": size, "items": items}, "\n".join(rows))
+    reporter.note(f"Listing owned records under prefix {prefix!r}.")
+    items, unfinished = catalog.list_records(args.dataset)
+    ready, pending = _listing_totals(items), _listing_totals(unfinished)
+    rows = [f"Records under prefix {prefix!r}."]
+    for status, totals, records in (("ready", ready, items), ("unfinished", pending, unfinished)):
+        rows.append(f"{totals['count']:,} {status} records, {totals['objects']:,} objects, {totals['bytes']:,} bytes.")
+        for item in records:
+            rows.append(f"{item['kind']} {item['prefix']!r} ({status}, {item['count']:,} objects, {item['bytes']:,} bytes)")
+            if status == "unfinished":
+                target = "the dataset" if item["kind"] == "raw" else f"this {item['kind']}"
+                rows.append(f"  If no command is still writing it, remove {target} with {item['delete_command']}")
+    return Result({
+        "prefix": prefix, "count": ready["count"], "bytes": ready["bytes"], "items": items,
+        "ready": ready, "unfinished": unfinished, "unfinished_totals": pending,
+    }, "\n".join(rows))
 
 
-def delete(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:
+def delete(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result | None:
     reporter.note("Checking object versions.")
     removal = catalog.plan_delete(args.dataset, version=args.version, run=args.run)
     prefix, count, size = removal.prefix, removal.count, removal.bytes
     summary = f"{count:,} object versions and delete markers, {size:,} bytes under prefix {prefix!r}."
     empty = f"Nothing to delete under prefix {prefix!r}."
+    if not count and not removal.kept:
+        target = "version" if args.version else "run" if args.run else "dataset"
+        empty = f"No such {target} was found under prefix {prefix!r}. Run {COMMAND} list --prefix {quote(catalog.root)}."
     if count or args.json:
         reporter.note(f"Permanently delete {summary}" if count else empty)
     for item in removal.kept:
@@ -243,7 +257,8 @@ def delete(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Re
             raise StorageError("Deletion requires a terminal for confirmation or --yes.")
         emit("Proceed with permanent deletion? [y/N] ", stderr=True, end="")
         if sys.stdin.readline().strip().casefold() not in {"y", "yes"}:
-            raise StorageError("Deletion declined. Nothing was deleted.")
+            reporter.note("Deletion cancelled. Nothing was deleted.")
+            return None
     if count:
         reporter.progress("Deleting", 0, count, 0, size)
         catalog.execute_delete(
@@ -299,7 +314,7 @@ def build_parser() -> argparse.ArgumentParser:
     benchmark_parser.add_argument("--workers", type=_workers, default=2, help="Packed-read workers (default: 2).")
     benchmark_parser.add_argument("--report-dir", type=Path, default=Path("reports"), help="Local report directory (default: reports).")
 
-    list_parser = add_command(commands, "list", "List raw uploads, ready versions, and completed runs.", list_command)
+    list_parser = add_command(commands, "list", "List ready and unfinished uploads, versions, and runs.", list_command)
     list_parser.add_argument("dataset", nargs="?", help="Limit the listing to one dataset.")
 
     delete_parser = add_command(commands, "delete", "Preview and permanently delete owned object versions.", delete)
@@ -326,6 +341,8 @@ def main(argv: list[str] | None = None) -> int:
         catalog = Catalog(B2Storage(load_config(args.prefix)))
         result = args.handler(args, catalog, reporter)
         reporter.finish()
+        if result is None:
+            return 1
         emit(json.dumps(result.data) if args.json else result.text)
         return 0
     except SystemExit as error:

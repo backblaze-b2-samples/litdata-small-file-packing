@@ -160,6 +160,7 @@ def test_inspect_only_reads_target_chunk_and_exports_original_bytes(published, b
     result = json.loads(capture.out)
     assert result["version"] == "v1" and result["items"] == 12
     assert result["fields"]["data"] == {"type": "bytes", "size": 18}
+    assert "source file paths, byte sizes, and SHA-256 hashes" in result["fields"]["checksum"]["description"]
     assert result["fields"]["path"]["preview"] == f"nested/{count:02d}.txt"
     assert (output / "nested" / f"{count:02d}.txt").read_bytes() == f"private-payload-{count:02d}".encode()
     assert "private-payload" not in capture.out + capture.err
@@ -241,6 +242,19 @@ def test_export_follows_no_links_and_overwrites_nothing(tmp_path, target):
     assert (outside / "file").read_bytes() == b"outside"
     if target == "existing":
         assert (path / "file").read_bytes() == b"existing"
+
+
+def test_inspect_recommends_new_directory_for_existing_export(published, tmp_path, capsys):
+    from b2_dataset_chunks.cli import main
+
+    output = tmp_path / "export"
+    args = ["inspect", "demo", "--export-dir", str(output)]
+    assert main(args) == 0
+    capsys.readouterr()
+    assert main(args) == 2
+    failure = capsys.readouterr()
+    assert "Refusing to overwrite export path" in failure.err and "new --export-dir" in failure.err
+    assert not failure.out
 
 
 def test_spawned_default_streaming_batches_use_the_attributed_transport(configured, bundle, tmp_path):

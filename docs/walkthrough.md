@@ -48,7 +48,7 @@ bash examples/fetch.sh
 
 ## 3. Upload the raw files
 
-**Reusable**. Upload the prepared folder as individual B2 objects so the benchmark has a per-file baseline. See [`upload`](../src/b2_dataset_chunks/cli.py#L92).
+**Reusable**. Upload the prepared folder as individual B2 objects so the benchmark has a per-file baseline. See [`upload`](../src/b2_dataset_chunks/cli.py#L93).
 
 ```bash
 .venv/bin/b2-dataset-chunks upload bridge .work/bridgedata/steps --prefix "$B2_SAMPLE_ROOT"
@@ -66,7 +66,7 @@ bash examples/fetch.sh
 
 ## 4. Pack a version
 
-**Reusable**. Use the completed raw upload. Group each step folder into one item and use the BridgeData item function to flatten its metadata and keep the camera bytes. See [`pack_dataset`](../src/b2_dataset_chunks/packing.py#L232) and [`build_item`](../examples/bridgedata/item.py#L20).
+**Reusable**. Use the completed raw upload. Group each step folder into one item and use the BridgeData item function to flatten its metadata and keep the camera bytes. See [`pack_dataset`](../src/b2_dataset_chunks/packing.py#L233) and [`build_item`](../examples/bridgedata/item.py#L20).
 
 ```bash
 .venv/bin/b2-dataset-chunks pack bridge --group-by folder --item-fn examples/bridgedata/item.py:build_item --prefix "$B2_SAMPLE_ROOT"
@@ -102,7 +102,7 @@ bash examples/fetch.sh
 
 ## 6. Compare cold reads
 
-**Reusable**. Read the same inputs from packed chunks and from individual B2 objects so you can compare HTTP requests. This benchmark runs no model. See [`benchmark`](../src/b2_dataset_chunks/benchmark.py#L185).
+**Reusable**. Read the same inputs from packed chunks and from individual B2 objects so you can compare HTTP requests. This benchmark runs no model. See [`benchmark`](../src/b2_dataset_chunks/benchmark.py#L199).
 
 ```bash
 .venv/bin/b2-dataset-chunks benchmark bridge --workers 2 --report-dir .work/bridgedata/reports --prefix "$B2_SAMPLE_ROOT"
@@ -125,7 +125,7 @@ bash examples/fetch.sh
 
 ## 7. Train from the packed version
 
-**Example only**. Predict robot actions from the primary image, robot state, and instruction. The trainer chooses CUDA, Apple MPS, or CPU in that order and prints why. See [`main`](../examples/bridgedata/train.py#L136) and [`pick_device`](../examples/bridgedata/model.py#L24).
+**Example only**. Predict robot actions from the primary image, robot state, and instruction. The trainer chooses CUDA, Apple MPS, or CPU in that order and prints why. See [`main`](../examples/bridgedata/train.py#L172) and [`pick_device`](../examples/bridgedata/model.py#L24).
 
 ```bash
 .venv/bin/python -m examples.bridgedata.train bridge --report-dir .work/bridgedata/reports --prefix "$B2_SAMPLE_ROOT"
@@ -136,10 +136,11 @@ bash examples/fetch.sh
 **In the terminal**
 
 - Training reports the device, optimizer steps, files and bytes stored, the run prefix, and where it saved the local reports. It safely loads the B2 checkpoint to verify it.
+- The `max_cache_size` warning is expected because this example uses a 512 MB cache budget, below LitData's 25 GB recommendation for many loader workers.
 
 **On disk**
 
-- Open `training.md` in the reported directory. The loss table tracks prediction error during fitting. Entire episodes are set aside to choose the checkpoint by validation loss and to evaluate it on a third group of episodes.
+- Open `training.md` in the reported directory. The epoch table tracks mean training and validation loss and marks the selected checkpoint. Fit items are shuffled each epoch. Entire episodes are set aside for validation and held-out evaluation.
 - The held-out results compare action error with always predicting the average action from the fit episodes, and gripper accuracy with always predicting their most common gripper state. These are local demo metrics. `training.json` and `checkpoint.pt` are in the same directory.
 
 **In B2**
@@ -148,7 +149,7 @@ bash examples/fetch.sh
 
 ## 8. List what is stored
 
-**Reusable**. List completed records for the dataset so you can see which raw upload, version, and runs cleanup will target. See [`list_command`](../src/b2_dataset_chunks/cli.py#L214).
+**Reusable**. List the dataset's ready raw upload, version, and runs. If an upload or pack was interrupted, the listing also shows its unfinished objects and the cleanup command. See [`list_command`](../src/b2_dataset_chunks/cli.py#L221).
 
 ```bash
 .venv/bin/b2-dataset-chunks list bridge --prefix "$B2_SAMPLE_ROOT"
@@ -156,11 +157,11 @@ bash examples/fetch.sh
 
 **Expected:**
 
-- The terminal lists a completed raw upload, a packed version, a benchmark run, and a training run under the chosen root.
+- The terminal lists the completed raw upload, packed version, benchmark run, and training run as ready under the chosen root, with zero unfinished records.
 
 ## 9. Delete the dataset
 
-**Reusable**. Preview permanent deletion of the raw objects, packed version, and run files owned by the sample for this dataset. Review the prefix before confirming at the prompt. See [`delete`](../src/b2_dataset_chunks/cli.py#L229).
+**Reusable**. Preview permanent deletion of the raw objects, packed version, and run files owned by the sample for this dataset. Review the prefix before confirming at the prompt. See [`delete`](../src/b2_dataset_chunks/cli.py#L240).
 
 ```bash
 .venv/bin/b2-dataset-chunks delete bridge --prefix "$B2_SAMPLE_ROOT"

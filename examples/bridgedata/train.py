@@ -72,35 +72,71 @@ def _parser() -> argparse.ArgumentParser:
 def render_report(result: dict) -> str:
     """Render local training results as Markdown."""
     parameters = result["parameters"]
-    mode = "One full fit epoch" if parameters["full_epoch"] else f"Step limit {parameters['max_steps']}"
+    mode = "One full fit epoch" if parameters["full_epoch"] else f"Step limit {parameters['max_steps']:,}"
+    selected = result["selected_epoch"]
+    model_mse, baseline_mse = result["held_out_mse"], result["baseline_mse"]
+    comparison = "the same as" if model_mse == baseline_mse else "below" if model_mse < baseline_mse else "above"
     lines = [
-        "# BridgeData behavior cloning", "",
-        f"Dataset `{result['dataset_id']}`, version `{result['version']}`, contains {result['dataset_len']:,} packed steps.",
-        f"{result['excluded_no_primary_view']:,} steps lacked camera 0 and were excluded from training and evaluation.",
-        "", result["device_reason"], "",
+        "# BridgeData V2 behavior cloning", "",
+        "A PyTorch model was trained to predict robot actions from the primary camera image, the robot state, "
+        "and a text instruction. "
+        f"It streamed {result['dataset_len']:,} packed steps from Backblaze B2 using LitData "
+        f"(dataset `{result['dataset_id']}`, version `{result['version']}`).",
+        "", "## Result summary", "",
+        f"{mode}. Completed {result['steps']:,} optimizer steps. Selected epoch {selected} by lowest validation loss.",
+        f"The overall held-out action MSE (mean squared error) was {comparison} the mean-action baseline.",
+        f"Batch size {parameters['batch_size']}, seed {parameters['seed']}, learning rate {parameters['lr']:g}. "
+        f"{result['device_reason']}",
+        "", "## Loss by epoch", "",
+        "Training and validation losses measure mean squared error (MSE) on standardized actions.", "",
+        "| Epoch | Mean training loss | Validation loss |", "| --- | ---: | ---: |",
+    ]
+    for fit, validation in zip(result["train_loss_curve"], result["validation_loss_curve"], strict=True):
+        epoch = fit["epoch"]
+        mark = " (selected)" if epoch == selected else ""
+        lines.append(f"| {epoch}{mark} | {fit['loss']:.6f} | {validation['loss']:.6f} |")
+    lines += [
+        "",
         "## Episode splits", "", "| Split | Episodes | Eligible steps |", "| --- | ---: | ---: |",
     ]
     for split, label in zip(training.SPLITS, ("Fit", "Validation", "Held-out"), strict=True):
         counts = result["split_counts"][split]
         lines.append(f"| {label} | {counts['episodes']:,} | {counts['eligible_steps']:,} |")
     lines.extend([
-        "", "## Training parameters", "",
-        f"Batch size {parameters['batch_size']}, seed {parameters['seed']}, learning rate {parameters['lr']:g}.",
-        f"{mode}. Completed {result['steps']} optimizer steps. Selected epoch {result['selected_epoch']} by validation loss.",
-        "", "## Loss by optimizer step", "", "| Step | Standardized action MSE |", "| ---: | ---: |",
-    ])
-    lines.extend(f"| {step} | {loss:.6f} |" for step, loss in result["losses"])
-    lines.extend([
+        "", f"{result['excluded_no_primary_view']:,} steps lacked camera 0 and were excluded from training and evaluation.",
         "", "## Held-out evaluation", "",
+        "The selected checkpoint was evaluated on separate episodes in the original action units. "
         "The baselines use the mean action and the majority gripper state from the fit split.",
-        "These metrics describe this short demo run and are unsuitable for model benchmarking.", "",
+        "These metrics describe this demo run and are unsuitable for model benchmarking.", "",
         "| Metric | Model | Baseline |", "| --- | ---: | ---: |",
-        f"| Action MSE | {result['held_out_mse']:.6f} | {result['baseline_mse']:.6f} |",
+        f"| Overall action MSE | {result['held_out_mse']:.6f} | {result['baseline_mse']:.6f} |",
         f"| Gripper accuracy | {result['held_out_gripper_accuracy']:.6f} | {result['baseline_gripper_accuracy']:.6f} |",
+        "", "The motion channels encode translation x, y, z and rotation. "
+        "They are numbered below in the order stored in the dataset. The final channel is the gripper.", "",
+        "| Dimension | Model | Baseline | Comparison |", "| --- | ---: | ---: | --- |",
     ])
-    dimensions = zip(result["held_out_mse_by_dimension"], result["baseline_mse_by_dimension"], strict=True)
-    lines.extend(f"| Action {i} MSE | {model:.6f} | {baseline:.6f} |"
-                 for i, (model, baseline) in enumerate(dimensions, 1))
+    names = [*(f"Action {i}" for i in range(1, 7)), "Gripper"]
+    model_errors, baseline_errors = result["held_out_mse_by_dimension"], result["baseline_mse_by_dimension"]
+    for name, model, baseline in zip(names, model_errors, baseline_errors, strict=True):
+        comparison = "Beats the baseline" if model < baseline else "Model does not beat the baseline"
+        lines.append(f"| {name} MSE | {model:.6f} | {baseline:.6f} | {comparison} |")
+    for label, errors in (("model", model_errors), ("baseline", baseline_errors)):
+        largest = max(range(len(errors)), key=errors.__getitem__)
+        total = sum(errors)
+        if errors[largest] > total / 2:
+            share = errors[largest] / total
+            lines.extend(["", f"{names[largest]} accounts for {share:.1%} of the {label}'s overall action MSE, "
+                          "so this dimension dominates the average."])
+    losses = result["losses"]
+    shown = min(len(losses), 20)
+    lines.extend([
+        "", "## Loss by optimizer step", "",
+        f"`training.json` contains all {len(losses):,} optimizer step losses.", "",
+        "| Step | Standardized action MSE |", "| ---: | ---: |",
+    ])
+    for i in range(shown):
+        step, loss = losses[round(i * (len(losses) - 1) / max(1, shown - 1))]
+        lines.append(f"| {step} | {loss:.6f} |")
     return "\n".join(lines) + "\n"
 
 
@@ -138,8 +174,11 @@ def main(argv: list[str] | None = None) -> int:
         args = _parser().parse_args(argv)
         if not -(2**63) <= args.seed < 2**64:
             raise ValueError("The seed is outside PyTorch's supported integer range.")
-        dataset = open_dataset(args.dataset, args.version, prefix=args.prefix, shuffle=False, max_cache_size="512MB")
-        # Inspect one item before starting the ordered training passes.
+        # LitData uses NumPy's unsigned 32-bit shuffle seed.
+        dataset = open_dataset(
+            args.dataset, args.version, prefix=args.prefix, shuffle=False, seed=args.seed % 2**32, max_cache_size="512MB",
+        )
+        # Inspect one item before starting the training passes.
         first = dataset[0] if len(dataset) else {}
         if any(type(first.get(field)) is not kind for field, kind in _FIELDS.items()):
             raise ValueError(f"This version lacks BridgeData fields. Pack it with b2-dataset-chunks pack DATASET {_PACK}.")

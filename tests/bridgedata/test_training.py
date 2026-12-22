@@ -1,4 +1,5 @@
 import pickle
+import re
 from io import BytesIO
 from itertools import combinations
 from random import Random
@@ -124,9 +125,23 @@ def test_checkpoint_refuses_objects_outside_the_weights_format(tmp_path):
         model.load_checkpoint(path)
 
 
+class FixedOrderStream:
+    def set_shuffle(self, shuffle):
+        pass
+
+    def set_epoch(self, epoch):
+        pass
+
+
+class FixedOrderItems(list, FixedOrderStream):
+    pass
+
+
 def _train(items, workdir, **options):
     from examples.bridgedata import training
 
+    if isinstance(items, list):
+        items = FixedOrderItems(items)
     return training.train(items, dataset_id="demo", version="v1", workdir=workdir, device="cpu", verify_item=lambda _: None,
                           **({"seed": 7, "batch_size": 16} | options))
 
@@ -306,7 +321,7 @@ def test_nonfit_instructions_and_held_out_labels_do_not_affect_fit(training_item
 
 
 @pytest.mark.parametrize("full_epoch,expected_steps", [(False, 1), (True, 7)])
-def test_every_pass_iterates_in_order_without_retaining_metadata_images(
+def test_every_pass_streams_all_items_without_retaining_metadata_images(
     training_items, cpu_training, tmp_path, full_epoch, expected_steps,
 ):
     visits = []
@@ -322,12 +337,12 @@ def test_every_pass_iterates_in_order_without_retaining_metadata_images(
             nonlocal live_images
             live_images -= 1
 
-    class StreamedItems:
+    class StreamedItems(FixedOrderStream):
         def __len__(self):
             return len(training_items)
 
         def __getitem__(self, _index):
-            pytest.fail("Dataset must be iterated in packed order")
+            pytest.fail("Training must stream the dataset")
 
         def __iter__(self):
             metadata_pass = not visits
@@ -355,9 +370,110 @@ def test_training_refuses_unordered_packed_item_before_writing_a_checkpoint(trai
     assert not (tmp_path / "checkpoint.pt").exists()
 
 
+def _litdata_item(row):
+    from litdata import File, Text
+
+    return {
+        name: File(bytes=value) if isinstance(value, bytes) else Text(text=value) if isinstance(value, str) else value
+        for name, value in row.items()
+    }
+
+
+def test_fit_shuffles_the_same_litdata_dataset_by_epoch_and_seed(training_items, cpu_training, tmp_path, monkeypatch):
+    from litdata import StreamingDataset, optimize
+
+    from examples.bridgedata import model, training
+
+    monkeypatch.setenv("DATA_OPTIMIZER_CACHE_FOLDER", str(tmp_path / "cache-chunks"))
+    monkeypatch.setenv("DATA_OPTIMIZER_DATA_CACHE_FOLDER", str(tmp_path / "cache-data"))
+    directory = tmp_path / "packed"
+    optimize(
+        _litdata_item, [dict(row, state_6=float(row["index"])) for row in training_items],
+        output_dir=str(directory), chunk_size=23, num_workers=1, keep_data_ordered=True, start_method="spawn",
+        verbose=False,
+    )
+    forward = model.BehaviorCloningNet.forward
+    batches = []
+    visits = []
+
+    class ObservedDataset(StreamingDataset):
+        def __iter__(self):
+            visits.append([])
+            return super().__iter__()
+
+        def __next__(self):
+            item = super().__next__()
+            visits[-1].append(item["index"])
+            return item
+
+    def observe(net, images, state, ids):
+        if net.training:
+            batches.append(state[:, 6].tolist())
+        return forward(net, images, state, ids)
+
+    monkeypatch.setattr(model.BehaviorCloningNet, "forward", observe)
+    fit, _, _ = training.split_episodes((row["episode"] for row in training_items), seed=7)
+    expected = [row["index"] for row in training_items if row["episode"] in fit and row["camera_mask"] & 1]
+
+    def run(name):
+        batches.clear()
+        visits.clear()
+        dataset = ObservedDataset(input_dir=str(directory), shuffle=False, seed=7)
+        result = _train(dataset, tmp_path / name, batch_size=56, max_steps=4)
+        assert result["steps"] == 4
+        _, config = model.load_checkpoint(result["checkpoint_path"])
+        normal = config["normalization"]
+        mean, std = normal["state_mean"][6], normal["state_std"][6]
+        orders = [[round(value * std + mean) for batch in batches[start:start + 2] for value in batch]
+                  for start in (0, 2)]
+        assert all(sorted(order) == expected for order in orders)
+        packed = list(range(len(training_items)))
+        assert all(visits[i] == packed for i in (0, 2, 4, 5))
+        assert all(sorted(visits[i]) == packed for i in (1, 3))
+        assert orders[0] != orders[1] and all(order != expected for order in orders)
+        return orders
+
+    assert run("first") == run("again")
+
+
+@pytest.mark.parametrize(("fault", "message"), [
+    ("repeated", "repeated packed index"),
+    ("missing", "169 of 170 expected packed steps"),
+    ("out-of-range", "packed index.*out of range"),
+])
+def test_limited_fit_still_checks_every_index_in_shuffled_pass(
+    training_items, cpu_training, tmp_path, fault, message,
+):
+    class ShuffledStream:
+        shuffled = False
+
+        def __len__(self):
+            return len(training_items)
+
+        def set_shuffle(self, shuffle):
+            self.shuffled = shuffle
+
+        def set_epoch(self, epoch):
+            assert epoch == 1
+
+        def __iter__(self):
+            if not self.shuffled:
+                yield from training_items
+                return
+            yield from list(reversed(training_items))[:-1]
+            if fault == "repeated":
+                yield training_items[1]
+            elif fault == "out-of-range":
+                yield dict(training_items[0], index=len(training_items))
+
+    with pytest.raises(ValueError, match=message):
+        _train(ShuffledStream(), tmp_path, batch_size=1, max_steps=1)
+    assert not (tmp_path / "checkpoint.pt").exists()
+
+
 @pytest.mark.parametrize(("pass_number", "fault", "message"), [
     (1, "missing", "170 expected packed steps"),
-    (1, "extra", "extra packed step"),
+    (1, "extra", "packed index.*out of range"),
     (2, "missing", "170 expected packed steps"),
     (2, "checksum", "checksum"),
     (2, "step", "step identity"),
@@ -369,7 +485,7 @@ def test_training_refuses_unordered_packed_item_before_writing_a_checkpoint(trai
 def test_training_rejects_inconsistent_passes(training_items, cpu_training, tmp_path, pass_number, fault, message):
     passes = 0
 
-    class ChangingStream:
+    class ChangingStream(FixedOrderStream):
         def __len__(self):
             return len(training_items)
 
@@ -479,5 +595,38 @@ def test_training_report_contains_data_parameters_losses_and_baselines(training_
         assert f"| {step} | {loss:.6f} |" in report
     for metric in ("held_out_mse", "baseline_mse", "held_out_gripper_accuracy", "baseline_gripper_accuracy"):
         assert f"{result[metric]:.6f}" in report
-    assert all(f"| Action {dimension} MSE |" in report for dimension in range(1, 8))
+    assert all(f"| Action {dimension} MSE |" in report for dimension in range(1, 7))
+    assert "| Gripper MSE |" in report
     assert "http" not in report
+
+
+def test_report_shows_epoch_selection_held_out_comparison_and_sampled_losses(training_items, cpu_training, tmp_path):
+    from examples.bridgedata.train import render_report
+
+    result = _train(training_items, tmp_path, max_steps=8)
+    result.update(
+        steps=200, losses=[(i, i / 100) for i in range(1, 201)],
+        held_out_mse=105 / 7, held_out_mse_by_dimension=[1, 1, 1, 1, 1, 100, 0],
+        baseline_mse=112 / 7, baseline_mse_by_dimension=[2, 2, 2, 2, 2, 101, 1],
+    )
+    report = render_report(result)
+    headings = ["## Result summary", "## Loss by epoch", "## Episode splits",
+                "## Held-out evaluation", "## Loss by optimizer step"]
+    assert re.findall(r"^## .+$", report, re.M) == headings
+    assert all(word in report.split(headings[0])[0] for word in ("BridgeData V2", "Backblaze B2", "predict"))
+    for fit, validation in zip(result["train_loss_curve"], result["validation_loss_curve"], strict=True):
+        mark = " (selected)" if fit["epoch"] == result["selected_epoch"] else ""
+        assert f"| {fit['epoch']}{mark} | {fit['loss']:.6f} | {validation['loss']:.6f} |" in report
+    assert "translation x, y, z" in report and "rotation" in report
+    assert "Action 6 accounts for 95.2% of the model's overall action MSE" in report
+    assert "does not beat the baseline" in render_report({
+        **result, "held_out_mse_by_dimension": [2, 1, 1, 1, 1, 100, 0],
+    })
+    assert "accounts for" not in render_report({
+        **result, "held_out_mse_by_dimension": [1] * 7, "baseline_mse_by_dimension": [2] * 7,
+    })
+    tail = report.split(headings[-1])[1]
+    sample = list(map(int, re.findall(r"^\| (\d+) \| \d+\.\d+ \|$", tail, re.M)))
+    assert len(sample) == 20 and sample[0] == 1 and sample[-1] == 200
+    assert set(np.diff(sample)) == {10, 11}
+    assert "training.json" in tail and "all 200" in tail

@@ -6,7 +6,6 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
-from shlex import quote
 from shutil import disk_usage
 from tempfile import TemporaryDirectory
 
@@ -54,7 +53,9 @@ def _raw_files(catalog: Catalog, scope: Scope) -> list[SourceFile]:
     owner = catalog.read_owner(scope)
     receipt = storage.read_json(scope.prefix + UPLOAD, scope=scope.prefix)
     if owner is None or receipt is None:
-        raise InputError(f"No completed raw upload under prefix {scope.prefix!r}. Use upload or select a source.")
+        raise InputError(
+            f"No completed raw upload under prefix {scope.prefix!r}. Use upload, --folder, or --from-prefix."
+        )
     files = receipt.get("files")
     if (
         receipt.get("dataset") != scope.dataset or receipt.get("prefix") != scope.prefix
@@ -99,7 +100,8 @@ def _external_files(catalog: Catalog, prefix: str) -> tuple[list[SourceFile], in
 
 def _local_files(folder: Path, include_sensitive: bool, note: Callable[[str], None]) -> list[SourceFile]:
     paths, hidden = discover_files(folder, include_sensitive=include_sensitive)
-    note(f"Found {hidden:,} hidden {'file' if hidden == 1 else 'files'}.")
+    if hidden:
+        note(f"Found {hidden:,} hidden {'file' if hidden == 1 else 'files'}.")
     files = []
     for path in paths:
         with open_local_file(folder, path) as file:
@@ -221,9 +223,8 @@ def _publish(
         storage.put_bytes(prefix + INDEX, index_body, content_type="application/json", scope=prefix)
     except (Exception, KeyboardInterrupt):
         note(
-            f"Unfinished version {scope.name} is hidden. The next pack uses a new version. "
-            f"To remove it, run b2-dataset-chunks delete {scope.dataset} --version {scope.name} "
-            f"--prefix {quote(catalog.root)}"
+            f"Unfinished version {scope.name} is hidden from readers. The next pack uses a new version. "
+            f"To remove it, run {catalog.delete_command(scope)}"
         )
         raise
     return receipt
@@ -249,7 +250,8 @@ def pack_dataset(
         files, skipped, managed = _external_files(catalog, prefix)
         if managed:
             note(f"Skipped sample raw upload records under prefix {prefix!r}.")
-        note(f"Skipped {skipped:,} folder placeholder{'s' if skipped != 1 else ''} under prefix {prefix!r}.")
+        if skipped:
+            note(f"Skipped {skipped:,} folder placeholder{'s' if skipped != 1 else ''} under prefix {prefix!r}.")
     else:
         raw = catalog.raw_scope(dataset)
         kind, prefix = "raw", raw.prefix

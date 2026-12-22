@@ -157,8 +157,19 @@ def _raw_read(
 
 
 def _markdown(record: dict) -> bytes:
+    packed, raw = record["packed"], record["raw"]
+    packed_count, raw_count = packed["requests"]["count"], raw["requests"]["count"]
+    request_comparison = ("the same number of" if packed_count == raw_count else
+                          "fewer" if packed_count < raw_count else "more")
+    time_comparison = ("took the same time" if packed["seconds"] == raw["seconds"] else
+                       "finished faster" if packed["seconds"] < raw["seconds"] else "finished more slowly")
+    basis = "Based on estimated request counts, " if any(
+        data["requests"]["label"] == "estimated" for data in (packed, raw)
+    ) else "In this run, "
+    chunks = packed["chunks"]
     lines = [
         "# B2 read comparison", "",
+        f"{basis}the packed read used {request_comparison} HTTP requests and {time_comparison}.", "",
         "Packed first, then raw. Both reads started without a client data cache.",
         record["parallelism"],
         "Elapsed time includes checksum verification. Bytes are materialized data, including the packed index.", "",
@@ -173,7 +184,10 @@ def _markdown(record: dict) -> bytes:
             f"{requests['count']:,} ({requests['label']}) |"
         )
     lines += [
-        "", f"Packed prefix {record['packed_prefix']!r}. {record['packed']['requests']['method']}",
+        "", f"The packed read shows {packed_count - chunks:,} more requests than its {chunks:,} chunks because "
+        "it includes an index GET, one HEAD per chunk, and additional range GETs for large chunks "
+        "(measured counts also include any retries).",
+        "", f"Packed prefix {record['packed_prefix']!r}. {packed['requests']['method']}",
         f"Raw prefix {record['raw_prefix']!r}. {record['raw']['requests']['method']}", "",
         record["verification"]["summary"], "",
         f"Packed SHA-256 {record['packed']['sha256']}",

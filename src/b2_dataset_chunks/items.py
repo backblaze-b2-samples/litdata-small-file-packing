@@ -79,10 +79,13 @@ def _item_label(entry: dict) -> str:
     return f"Item {entry['index']:,} ({entry['files'][0]['path']!r})"
 
 
-def validate_custom_item(item, entry: dict) -> dict[str, str]:
+def validate_custom_item(item, entry: dict, filename: str, function: str) -> dict[str, str]:
     label = _item_label(entry)
     if type(item) is not dict:
-        raise StorageError(f"{label}, field <result>: return a dictionary.")
+        raise StorageError(
+            f"{label}, field <result>: {function} in {Path(filename).name!r} "
+            f"returned type {type(item).__name__!r}. Return a dictionary."
+        )
     if not item:
         raise StorageError(f"{label}, field <result>: the dictionary is empty.")
     for name in item:
@@ -180,7 +183,7 @@ def _build_custom(work: Path, source: list[str], paths: list[Path], entry: dict)
             raise _user_error(error, filename, entry) from None
         finally:
             sys.path.pop(0)
-        layout = validate_custom_item(item, entry)
+        layout = validate_custom_item(item, entry, filename, name)
         _verify_inputs(materialized, entry["files"])
         expected = _worker_layout(work)
         if not expected:

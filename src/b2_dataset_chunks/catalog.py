@@ -93,6 +93,10 @@ class Catalog:
             raise InputError("Use a run ID such as benchmark-20261221T123456Z.")
         return Scope(self.dataset_prefix(dataset) + f"runs/{run}/", dataset, "run", run)
 
+    def delete_command(self, scope: Scope) -> str:
+        target = f" --{scope.kind} {scope.name}" if scope.kind != "raw" else ""
+        return f"b2-dataset-chunks delete {scope.dataset}{target} --prefix {quote(self.root)}"
+
     def _scope_for_key(self, key: str) -> Scope | None:
         dataset, _, tail = key.removeprefix(self.root).partition("/")
         if not key.startswith(self.root) or not _DATASET.fullmatch(dataset):
@@ -155,7 +159,8 @@ class Catalog:
 
     def _owned_objects(
         self, prefix: str, *, kind: str | None = None, newest_first: bool = False,
-    ) -> Iterator[tuple[Scope, dict[str, int]]]:
+        include_unfinished: bool = False,
+    ) -> Iterator[tuple[Scope, dict[str, int], bool]]:
         groups: dict[Scope, dict[str, int]] = defaultdict(dict)
         for entry in self.storage.list_objects(prefix):
             scope = self._scope_for_key(entry["Key"])
@@ -168,30 +173,47 @@ class Catalog:
 
         for scope in sorted(groups, key=order, reverse=newest_first):
             sizes = groups[scope]
-            if OWNER not in sizes or not _REQUIRED[scope.kind].issubset(sizes):
+            if OWNER not in sizes or (not include_unfinished and not _REQUIRED[scope.kind].issubset(sizes)):
                 continue
             owner = self.read_owner(scope)
-            if owner is None or not set(owner["objects"]).issubset(sizes):
+            if owner is None:
                 continue
-            yield scope, {name: sizes[name] for name in [OWNER, *owner["objects"]]}
+            complete = set(owner["objects"]).issubset(sizes)
+            if complete or include_unfinished:
+                yield scope, {name: sizes[name] for name in [OWNER, *owner["objects"]] if name in sizes}, complete
+
+    def _records(
+        self, dataset: str | None, *, kind: str | None = None, include_unfinished: bool = False,
+    ) -> Iterator[tuple[Scope, dict | None, dict[str, int]]]:
+        prefix = self.root if dataset is None else self.dataset_prefix(dataset)
+        for scope, sizes, complete in self._owned_objects(prefix, kind=kind, include_unfinished=include_unfinished):
+            record = self.storage.read_json(scope.prefix + _COMPLETION[scope.kind], scope=scope.prefix) if complete else None
+            yield scope, record, sizes
 
     def _completed(
         self, dataset: str | None, *, kind: str | None = None,
     ) -> Iterator[tuple[Scope, dict, dict[str, int]]]:
-        prefix = self.root if dataset is None else self.dataset_prefix(dataset)
-        for scope, sizes in self._owned_objects(prefix, kind=kind):
-            record = self.storage.read_json(scope.prefix + _COMPLETION[scope.kind], scope=scope.prefix)
+        for scope, record, sizes in self._records(dataset, kind=kind):
             if record is not None:
                 yield scope, record, sizes
 
     def list_completed(self, dataset: str | None = None) -> list[dict]:
-        return [
-            {
+        return self.list_records(dataset, include_unfinished=False)[0]
+
+    def list_records(
+        self, dataset: str | None, *, include_unfinished: bool = True,
+    ) -> tuple[list[dict], list[dict]]:
+        ready, unfinished = [], []
+        for scope, record, sizes in self._records(dataset, include_unfinished=include_unfinished):
+            row = {
                 "dataset": scope.dataset, "kind": scope.kind, "name": scope.name,
                 "prefix": scope.prefix, "count": len(sizes), "bytes": sum(sizes.values()),
             }
-            for scope, _, sizes in self._completed(dataset)
-        ]
+            if record is not None:
+                ready.append({**row, "status": "ready"})
+            elif include_unfinished:
+                unfinished.append({**row, "status": "unfinished", "delete_command": self.delete_command(scope)})
+        return ready, unfinished
 
     def next_version(self, dataset: str) -> str:
         highest = 0
@@ -204,7 +226,7 @@ class Catalog:
 
     def resolve_version_record(self, dataset: str, version: str | None = None) -> tuple[Scope, dict]:
         prefix = self.dataset_prefix(dataset) if version is None else self.version_scope(dataset, version).prefix
-        for scope, _ in self._owned_objects(prefix, kind="version", newest_first=True):
+        for scope, _, _ in self._owned_objects(prefix, kind="version", newest_first=True):
             try:
                 record = self.storage.read_json(scope.prefix + VERSION, scope=scope.prefix)
             except StorageError:
@@ -215,7 +237,7 @@ class Catalog:
                 return scope, record
         raise InputError(
             f"No ready version found under prefix {prefix!r}. "
-            f"Run b2-dataset-chunks list {dataset} --prefix {quote(self.root)} to see available versions."
+            f"Run b2-dataset-chunks list --prefix {quote(self.root)} to see available datasets and versions."
         )
 
     def plan_delete(

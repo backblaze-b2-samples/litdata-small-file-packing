@@ -57,7 +57,7 @@ def test_custom_field_contract(item, field, message):
     from b2_dataset_chunks.storage import StorageError
 
     with pytest.raises(StorageError) as error:
-        validate_custom_item(item, {"index": 3, "files": [{"path": "input.txt"}]})
+        validate_custom_item(item, {"index": 3, "files": [{"path": "input.txt"}]}, "item.py", "build_item")
     assert all(word in str(error.value) for word in ("Item 3", "input.txt", field, message))
 
 
@@ -154,7 +154,7 @@ if __name__ == '__main__':
     assert run.returncode == 0, run.stderr
 
 
-@pytest.mark.parametrize("mode", ["layout", "exception"])
+@pytest.mark.parametrize("mode", ["layout", "exception", "result"])
 def test_later_worker_reports_one_safe_error(s3, tmp_path, capfd, mode):
     from b2_dataset_chunks.cli import main
 
@@ -163,14 +163,19 @@ def test_later_worker_reports_one_safe_error(s3, tmp_path, capfd, mode):
     (folder / "a.txt").touch()
     (folder / "z.txt").touch()
     path = tmp_path / "litdata.py"
-    bad = "return {'value': b'wrong type'}" if mode == "layout" else "raise ValueError('private-exception-content')"
+    bad = {
+        "layout": "return {'value': b'wrong type'}",
+        "exception": "raise ValueError('private-exception-content')",
+        "result": "return [1, 2]",
+    }[mode]
     path.write_text(f"def build_item(files):\n    if files[0].name == 'z.txt':\n        {bad}\n    return {{'value': 1}}\n")
     assert main(["pack", "demo", "--folder", str(folder), "--item-fn", f"{path}:build_item", "--workers", "2", "--json"]) == 1
     result = capfd.readouterr()
     assert not result.out and not s3.objects
     errors = [line for line in result.err.splitlines() if line.startswith("Error")]
     assert len(errors) == 1 and "Item 1" in errors[0] and "z.txt" in errors[0]
-    assert ("value" if mode == "layout" else "ValueError") in errors[0]
+    expected = {"layout": ("value",), "exception": ("ValueError",), "result": ("build_item", "litdata.py", "list")}
+    assert all(word in errors[0] for word in expected[mode])
     if mode == "exception":
         assert "line 3" in errors[0]
     assert "Traceback" not in result.err and "private-exception-content" not in result.err

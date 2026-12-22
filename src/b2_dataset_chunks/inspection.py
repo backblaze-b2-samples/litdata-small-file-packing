@@ -41,12 +41,14 @@ def inspect_item(
             if any("/" in name for name in files):
                 raise InputError("Byte field names must be filenames for export.")
         if files:
-            export_files(destination, files)
+            export_files(destination, files, overwrite_hint=" Choose a new --export-dir.")
             exported = list(files)
         else:
             note("Nothing to export. This item has no byte fields.")
+    fields = {name: _describe(value) for name, value in item.items()}
+    fields["checksum"]["description"] = "SHA-256 of the ordered source file paths, byte sizes, and SHA-256 hashes."
     return {
         "prefix": reader.packed_prefix, "version": reader.packed_version,
-        "items": count, "index": position, "fields": {name: _describe(value) for name, value in item.items()},
+        "items": count, "index": position, "fields": fields,
         "exported": exported,
     }

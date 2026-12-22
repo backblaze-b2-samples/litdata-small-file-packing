@@ -122,7 +122,7 @@ def _open_directories(base: Path, parts: Sequence[str], *, create: bool = False)
         os.close(descriptor)
 
 
-def export_files(destination: Path, files: Mapping[str, bytes]) -> None:
+def export_files(destination: Path, files: Mapping[str, bytes], *, overwrite_hint: str = "") -> None:
     """Write relative paths under the selected directory without following links."""
     for name in files:
         if not valid_relative_path(name):
@@ -135,7 +135,7 @@ def export_files(destination: Path, files: Mapping[str, bytes]) -> None:
                 try:
                     fd = os.open(filename, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=directory)
                 except FileExistsError:
-                    raise InputError(f"Refusing to overwrite export path {name!r}.") from None
+                    raise InputError(f"Refusing to overwrite export path {name!r}.{overwrite_hint}") from None
                 with os.fdopen(fd, "wb") as output:
                     output.write(data)
         except OSError as error:
