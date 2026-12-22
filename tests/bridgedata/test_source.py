@@ -315,7 +315,7 @@ def test_fetch_with_explicit_shard_count(archive, configure_catalog):
 
 
 def test_fetch_shell_wrapper_runs_from_another_directory(tmp_path):
-    shell = Path(__file__).resolve().parents[2] / "examples" / "fetch.sh"
+    shell = Path(__file__).resolve().parents[2] / "examples" / "bridgedata" / "fetch.sh"
     outcome = subprocess.run(["bash", shell, "--help"], cwd=tmp_path, capture_output=True, text=True, check=False)
     assert outcome.returncode == 0, outcome.stderr
     assert "--shards" in outcome.stdout

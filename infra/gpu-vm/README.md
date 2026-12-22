@@ -1,5 +1,7 @@
 # Verify BridgeData on a GPU host
 
+This GPU setup is only for the BridgeData example. You can use the CLI and library with other datasets without it.
+
 Use Linux x86-64 with Bash, GNU coreutils, curl, and `nvidia-smi`. Provision one NVIDIA CUDA GPU with at least 8 GiB of VRAM, a driver compatible with the locked PyTorch build, 16 GiB of RAM, and 40 GiB of local disk. Allow 64 GiB of disk for tier verification, which stages shards, decoded files, packed output, and cold read caches. Run from the repository root.
 
 ## Set up the host

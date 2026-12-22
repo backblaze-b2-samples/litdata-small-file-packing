@@ -33,7 +33,7 @@ OPTION = re.compile(r"(?<![\w-])(?:--[a-z][\w-]*|-h)\b")
 INVOCATION = re.compile(
     r"\bb2-dataset-chunks\s+(?P<core>[\w-]+)"
     r"|\bexamples\.bridgedata\.(?P<bridge>[a-z_]+)\b"
-    r"|\b(?P<fetch>bash examples/fetch\.sh)\b"
+    r"|\b(?P<fetch>bash examples/bridgedata/fetch\.sh)\b"
     r"|\b(?P<generic>python\s+examples/generic/train\.py)\b"
 )
 STEPS = ("fetch", "prepare", "upload", "pack", "inspect", "benchmark", "train", "list", "delete")

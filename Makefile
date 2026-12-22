@@ -16,4 +16,4 @@ verify: lint test
 	uv lock --check --offline
 	bash scripts/tests/test-gpu-prefix.sh
 	bash -n infra/gpu-vm/setup.sh
-	bash -n examples/fetch.sh
+	bash -n examples/bridgedata/fetch.sh
