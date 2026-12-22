@@ -16,6 +16,7 @@ from botocore.config import Config
 from botocore.exceptions import ClientError
 from dotenv import dotenv_values
 
+from .request_log import attach_request_log
 from .storage_errors import (
     DENIED_CODES,
     TEMPORARY_CODES,
@@ -78,6 +79,7 @@ class B2Config:
     bucket: str = field(repr=False)
     region: str
     public_url_base: str = field(default="", repr=False)
+    request_log: Path | None = field(default=None, repr=False)
 
     @property
     def endpoint_url(self) -> str:
@@ -206,6 +208,8 @@ class B2Storage:
         self.config = config
         with storage_operation("client setup", config.root):
             self.client = make_s3_client(config)
+            if config.request_log is not None:
+                attach_request_log(self.client, config.request_log, config.bucket)
 
     def require_write_key(self, key: str) -> None:
         if problem := key_problem(key):

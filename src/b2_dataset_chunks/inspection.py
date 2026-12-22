@@ -1,20 +1,17 @@
-import hashlib
 from collections.abc import Callable
 from pathlib import Path
 
-from .catalog import MANIFEST, Catalog
+from .catalog import Catalog
+from .integrity import read_manifest
 from .litdata_io import VerifiedDataset, open_verified_dataset
 from .local_files import export_files
-from .storage import InputError, StorageError, decode_json
+from .storage import InputError, StorageError
 
 
 def _manifest_item(catalog: Catalog, reader: VerifiedDataset, position: int) -> dict:
     prefix = reader.packed_prefix
-    body = catalog.storage.read_bytes(prefix + MANIFEST, scope=prefix)
-    if body is None or hashlib.sha256(body).hexdigest() != reader._receipt.get("manifest_sha256"):
-        raise StorageError(f"Packed manifest is missing or has the wrong digest under prefix {prefix!r}.")
     try:
-        manifest = decode_json(body)
+        manifest = read_manifest(catalog.storage, prefix, reader._receipt)
         entry = manifest["items"][position]
         if entry["index"] == position and isinstance(entry["files"], list) and entry["files"]:
             return entry

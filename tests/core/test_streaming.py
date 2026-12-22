@@ -68,6 +68,15 @@ assert 'torch' not in sys.modules and 'litdata' not in sys.modules
     assert result.returncode == 0, result.stderr
 
 
+def test_production_streaming_timeouts_and_retry_budget(published):
+    from b2_dataset_chunks import open_dataset
+
+    config = open_dataset("demo").storage_options["config"]
+    assert (config.connect_timeout, config.read_timeout, config.retries) == (
+        5, 10, {"mode": "standard", "total_max_attempts": 4}
+    )
+
+
 def test_open_snapshot_verifies_once_resolves_newest_and_cleans_up(s3, published, bundle, tmp_path, monkeypatch):
     from litdata import StreamingDataset
 

@@ -1,6 +1,8 @@
 import io
 import json
 import os
+import subprocess
+import sys
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
 from xml.etree import ElementTree
@@ -82,3 +84,24 @@ def install_spawn_transport(directory: Path, log: Path):
     patch = pytest.MonkeyPatch()
     install_network_guard(patch)
     install_transport(patch, directory, log)
+
+
+def run_spawn_reader(tmp_path: Path, objects: dict, script_body: str):
+    data, log = tmp_path / "store", tmp_path / "requests.log"
+    store_objects(data, objects)
+    startup = tmp_path / "startup"
+    startup.mkdir()
+    helper = Path(__file__).resolve().parent
+    (startup / "sitecustomize.py").write_text(
+        f"import sys\nfrom pathlib import Path\nsys.path.insert(0, {str(helper)!r})\n"
+        "from streaming_transport import install_spawn_transport\n"
+        f"install_spawn_transport(Path({str(data)!r}), Path({str(log)!r}))\n"
+    )
+    script = tmp_path / "reader.py"
+    script.write_text(script_body)
+    # Keep PyTorch's Unix socket path within its platform limit.
+    run = subprocess.run(
+        [sys.executable, str(script)], env={**os.environ, "PYTHONPATH": str(startup), "TMPDIR": "."},
+        cwd=tmp_path, capture_output=True, text=True, check=False, timeout=60,
+    )
+    return run, log

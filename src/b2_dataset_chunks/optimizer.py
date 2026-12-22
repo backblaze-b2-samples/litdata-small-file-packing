@@ -37,22 +37,30 @@ def _stop_group(child: subprocess.Popen) -> None:
     child.wait()
 
 
-def run_optimizer(work: Path, *, items: int, chunk_bytes: int, workers: int) -> tuple[bytes, dict]:
+def run_optimizer(
+    work: Path, *, items: int, chunk_bytes: int, workers: int, quiet: bool = False,
+) -> tuple[bytes, dict]:
     """Run one ordered optimizer in its own session and verify exit completeness."""
     env = {
         **os.environ,
+        "PYTHONSAFEPATH": "1",
         "DATA_OPTIMIZER_CACHE_FOLDER": str(work / "optimizer-chunks"),
         "DATA_OPTIMIZER_DATA_CACHE_FOLDER": str(work / "optimizer-data"),
     }
     child = subprocess.Popen(
         [sys.executable, "-m", "b2_dataset_chunks.optimizer", str(work),
          str(items), str(chunk_bytes), str(min(workers, items))],
-        env=env, stdout=2, start_new_session=True,
+        env=env, stdout=subprocess.DEVNULL if quiet else 2,
+        stderr=subprocess.DEVNULL if quiet else None, start_new_session=True,
     )
     try:
         code = child.wait()
     finally:
         _stop_group(child)
+    from .items import worker_failure
+
+    if failure := worker_failure(work):
+        raise StorageError(failure)
     if code:
         raise StorageError("LitData packing failed. Check the input files and available disk space.")
     return read_index(work / "packed", items=items)
@@ -61,7 +69,7 @@ def run_optimizer(work: Path, *, items: int, chunk_bytes: int, workers: int) -> 
 def _child() -> int:
     from litdata import optimize
 
-    from .packing import build_item
+    from .items import build_item
 
     directory, items, size, workers = sys.argv[1:]
     work = Path(directory)

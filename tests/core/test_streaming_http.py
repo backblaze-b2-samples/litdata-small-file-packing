@@ -13,7 +13,7 @@ SECOND_RANGE = "bytes=8388608-"
 
 @pytest.mark.parametrize("continues_stalling", [False, True])
 def test_stalled_b2_range_is_retried_within_chunk_wait_limit(s3, tmp_path, monkeypatch, continues_stalling):
-    from b2_dataset_chunks import open_dataset, packing, storage
+    from b2_dataset_chunks import litdata_io, open_dataset, packing, storage
     from b2_dataset_chunks.catalog import Catalog
 
     sent = []
@@ -56,6 +56,9 @@ def test_stalled_b2_range_is_retried_within_chunk_wait_limit(s3, tmp_path, monke
                 self.wfile.write(data)
 
     with ThreadingHTTPServer(("127.0.0.1", 0), Handler) as server:
+        monkeypatch.setattr(litdata_io, "STREAM_CONNECT_TIMEOUT", 0.25)
+        monkeypatch.setattr(litdata_io, "STREAM_READ_TIMEOUT", 0.25)
+        monkeypatch.setattr(litdata_io, "STREAM_TOTAL_ATTEMPTS", 2)
         source = tmp_path / "input"
         source.mkdir()
         payload = b"q" * (9 * 1024 * 1024)

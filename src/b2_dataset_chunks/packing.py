@@ -1,24 +1,29 @@
 import errno
 import hashlib
-import json
 import re
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
-from functools import lru_cache
 from importlib.metadata import version
 from pathlib import Path
 from shutil import disk_usage
 from tempfile import TemporaryDirectory
 
 from .catalog import INDEX, MANIFEST, OWNER, UPLOAD, VERSION, Catalog, Scope
+from .integrity import verify_item
+from .items import (
+    DEFAULT_FIELDS,
+    finish_custom_records,
+    group_paths,
+    resolve_item_function,
+    write_groups,
+)
 from .litdata_io import (
     MAX_CHUNK_BYTES,
     MAX_ITEMS,
     InvalidIndex,
     local_items,
     verify_chunks,
-    wrap_item,
 )
 from .local_files import discover_files, file_signature, hash_file, open_local_file
 from .optimizer import run_optimizer
@@ -33,8 +38,6 @@ from .storage import (
 )
 
 Progress = Callable[[str, int, int, int, int | None], None]
-GROUPS = "groups.json"
-_DEFAULT_FIELDS = {"path": "text", "data": "file", "index": "int", "checksum": "text"}
 
 
 @dataclass(frozen=True)
@@ -152,49 +155,6 @@ def _stage(
     return records
 
 
-def _group_checksum(files: list[dict]) -> str:
-    body = json.dumps(files, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(body).hexdigest()
-
-
-def _write_groups(work: Path, files: list[dict]) -> list[dict]:
-    groups = []
-    for position, file in enumerate(files):
-        group = [file]
-        item = {"index": position, "files": group, "checksum": _group_checksum(group)}
-        groups.append({"item": item, "staged": [f"{position:08x}"]})
-    (work / GROUPS).write_bytes(encode_json({"groups": groups}))
-    return [group["item"] for group in groups]
-
-
-@lru_cache(maxsize=1)
-def _groups(work: str) -> dict:
-    return json.loads((Path(work) / GROUPS).read_bytes())
-
-
-def _verify_inputs(paths: list[Path], files: list[dict]) -> None:
-    for path, file in zip(paths, files, strict=True):
-        with path.open("rb") as body:
-            if hash_file(body) != (file["size"], file["sha256"]):
-                raise StorageError(f"Staged file {file['path']!r} failed size or SHA-256 verification.")
-
-
-def _default_item(paths: list[Path], entry: dict) -> dict:
-    (path,) = paths
-    return {"path": entry["files"][0]["path"], "data": path.read_bytes()}
-
-
-def build_item(position: int, *, work: str) -> dict:
-    """Read one ordered group and build the item for the optimizer."""
-    group = _groups(work)["groups"][position]
-    entry = group["item"]
-    paths = [Path(work) / "inputs" / name for name in group["staged"]]
-    _verify_inputs(paths, entry["files"])
-    item = _default_item(paths, entry)
-    _verify_inputs(paths, entry["files"])
-    return wrap_item({**item, "index": position, "checksum": entry["checksum"]})
-
-
 def _verify_items(directory: Path, index: dict, manifest: dict, raw_bytes: int, report: Progress) -> None:
     if index["config"]["types"] != manifest["fields"]:
         raise InvalidIndex("LitData index field layout differs from the manifest.")
@@ -207,15 +167,9 @@ def _verify_items(directory: Path, index: dict, manifest: dict, raw_bytes: int, 
         if position >= len(items):
             raise InvalidIndex("LitData readback has more items than the manifest.")
         entry = items[position]
-        file = entry["files"][0]
-        if (
-            item.get("index") != position or item.get("checksum") != entry["checksum"]
-            or item.get("path") != file["path"] or type(item.get("data")) is not bytes
-            or len(item["data"]) != file["size"] or hashlib.sha256(item["data"]).hexdigest() != file["sha256"]
-        ):
-            raise StorageError(f"Packed item {position:,} differs from the source manifest.")
+        verify_item(item, entry, custom=manifest["custom"])
         checked += 1
-        total += len(item["data"])
+        total += sum(file["size"] for file in entry["files"])
         report("Verifying", checked, len(items), total, raw_bytes)
     if checked != len(items):
         raise InvalidIndex("LitData readback item count differs from the manifest.")
@@ -238,6 +192,7 @@ def _publish(
         "index_sha256": hashlib.sha256(index_body).hexdigest(),
         "chunk_size": index["config"]["chunk_bytes"],
         "fields": index["config"]["types"], "litdata_version": version("litdata"),
+        "group_by": manifest["group_by"], "custom": manifest["custom"],
     }
 
     def upload_chunk(chunk: dict) -> int:
@@ -261,8 +216,9 @@ def _publish(
 def pack_dataset(
     catalog: Catalog, dataset: str, *, folder: Path | None, from_prefix: str | None,
     chunk_bytes: int, workers: int, include_sensitive: bool,
-    note: Callable[[str], None], report: Progress,
+    note: Callable[[str], None], report: Progress, group_by: str = "file", item_fn: str | None = None,
 ) -> dict:
+    function = resolve_item_function(item_fn) if item_fn is not None else None
     scope = catalog.version_scope(dataset, catalog.next_version(dataset))
     storage = catalog.storage
     skipped = 0
@@ -279,6 +235,9 @@ def pack_dataset(
         raw = catalog.raw_scope(dataset)
         kind, prefix = "raw", raw.prefix
         files = _raw_files(catalog, raw)
+    ordered = group_paths([file.path for file in files], group_by)
+    if function is None and any(len(group) > 1 for group in ordered):
+        raise InputError("A group with several files requires a custom function, such as --item-fn item.py:build_item.")
     with TemporaryDirectory(prefix="b2-pack-") as scratch:
         work = Path(scratch)
         raw_bytes = _check_input(files, work)
@@ -286,10 +245,16 @@ def pack_dataset(
         note(f"Staging {len(files):,} files, {raw_bytes:,} bytes{origin}.")
         try:
             staged = _stage(work, storage, files, folder, prefix, raw_bytes, report)
-            items = _write_groups(work, staged)
-            manifest = {"source": {"kind": kind, "prefix": prefix}, "fields": _DEFAULT_FIELDS, "items": items}
+            items = write_groups(work, staged, ordered, function)
             note(f"Packing {len(items):,} items, {raw_bytes:,} raw bytes for prefix {scope.prefix!r}.")
-            index_body, index = run_optimizer(work, items=len(items), chunk_bytes=chunk_bytes, workers=workers)
+            index_body, index = run_optimizer(
+                work, items=len(items), chunk_bytes=chunk_bytes, workers=workers, quiet=function is not None,
+            )
+            fields = finish_custom_records(work, items) if function is not None else DEFAULT_FIELDS
+            manifest = {
+                "source": {"kind": kind, "prefix": prefix}, "fields": fields, "items": items,
+                "custom": function is not None, "group_by": group_by,
+            }
             directory = work / "packed"
             _verify_items(directory, index, manifest, raw_bytes, report)
             if kind == "prefix" and prefix is not None and _external_files(storage, prefix) != (files, skipped):

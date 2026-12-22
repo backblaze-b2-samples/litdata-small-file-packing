@@ -143,6 +143,7 @@ def pack(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Resu
     receipt = pack_dataset(
         catalog, args.dataset, folder=args.folder, from_prefix=args.from_prefix,
         chunk_bytes=args.chunk_size, workers=args.workers, include_sensitive=args.include_sensitive_files,
+        group_by=args.group_by, item_fn=args.item_fn,
         note=reporter.note, report=reporter.progress,
     )
     prefix, version = receipt["prefix"], receipt["version"]
@@ -187,6 +188,25 @@ def inspect(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> R
         lines.append(f"{name!r} ({field['type']}, {field['size']:,} bytes){preview}")
     if data["exported"]:
         lines.append(f"Exported {len(data['exported']):,} files to {str(args.export_dir)!r}.")
+    return Result(data, "\n".join(lines))
+
+
+def benchmark_command(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:
+    from .benchmark import benchmark
+
+    data = benchmark(
+        catalog, args.dataset, args.version, workers=args.workers, report_dir=args.report_dir,
+        note=reporter.note, report=reporter.progress,
+    )
+    lines = [f"Benchmarked {data['version']} under prefix {data['packed_prefix']!r}. Packed first."]
+    for name in ("packed", "raw"):
+        side, requests = data[name], data[name]["requests"]
+        lines.append(
+            f"{name.title()} read {side['bytes']:,} bytes in {side['seconds']:.3f} s, "
+            f"{requests['count']:,} {requests['label']} requests."
+        )
+    lines.append(data["verification"]["summary"])
+    lines.append(f"Saved run under prefix {data['prefix']!r} and reports to {data['report_dir']!r}.")
     return Result(data, "\n".join(lines))
 
 
@@ -265,6 +285,8 @@ def build_parser() -> argparse.ArgumentParser:
     source.add_argument("--from-prefix", help="Read objects under an existing B2 prefix.")
     pack_parser.add_argument("--chunk-size", type=_chunk_size, default="16MB")
     pack_parser.add_argument("--workers", type=_workers, default=4)
+    pack_parser.add_argument("--group-by", choices=["file", "stem", "folder"], default="file")
+    pack_parser.add_argument("--item-fn", metavar="FILE:FUNCTION", help="Run a trusted local Python item function.")
     pack_parser.add_argument("--include-sensitive-files", action="store_true", help="Allow .git and local environment files with --folder.")
 
     inspect_parser = add_command(commands, "inspect", "Read one packed item and optionally export its files.", inspect)
@@ -272,6 +294,12 @@ def build_parser() -> argparse.ArgumentParser:
     inspect_parser.add_argument("version", nargs="?")
     inspect_parser.add_argument("--index", type=int, default=0)
     inspect_parser.add_argument("--export-dir", type=Path)
+
+    benchmark_parser = add_command(commands, "benchmark", "Compare verified cold packed and per-object reads.", benchmark_command)
+    benchmark_parser.add_argument("dataset")
+    benchmark_parser.add_argument("version", nargs="?")
+    benchmark_parser.add_argument("--workers", type=_workers, default=2)
+    benchmark_parser.add_argument("--report-dir", type=Path, default=Path("reports"))
 
     list_parser = add_command(commands, "list", "List raw uploads, ready versions, and completed runs.", list_command)
     list_parser.add_argument("dataset", nargs="?")
@@ -305,7 +333,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except OSError as error:
         reason = " ".join((error.strerror or "A local file or stream operation failed.").splitlines())
-        folder = getattr(args, "folder", None) or getattr(args, "export_dir", None)
+        folder = getattr(args, "folder", None) or getattr(args, "export_dir", None) or getattr(args, "report_dir", None)
         if folder is not None and isinstance(error.filename, (str, Path)):
             path = Path(error.filename)
             if path.absolute().is_relative_to(folder.absolute()):

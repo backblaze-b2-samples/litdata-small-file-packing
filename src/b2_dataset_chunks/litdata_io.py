@@ -1,5 +1,4 @@
 import hashlib
-import math
 import re
 import stat
 from contextlib import contextmanager
@@ -22,13 +21,17 @@ from litdata.streaming import downloader
 from litdata.streaming.resolver import Dir
 
 from .catalog import INDEX, Catalog, Scope
+from .integrity import FIELD_SERIALIZERS, item_layout
 from .local_files import open_local_file
-from .storage import USER_AGENT, InputError, StorageError, decode_json, storage_operation
+from .request_log import attach_request_log
+from .storage import USER_AGENT, B2Storage, InputError, StorageError, decode_json, storage_operation
 
 MAX_INDEX_BYTES = 32 * 1024 * 1024
 MAX_CHUNK_BYTES = 2**32 - 1
 MAX_ITEMS = 2**32 - 1
-_SERIALIZERS = {bytes: "file", str: "text", int: "int", float: "float"}
+STREAM_CONNECT_TIMEOUT = 5
+STREAM_READ_TIMEOUT = 10
+STREAM_TOTAL_ATTEMPTS = 4
 _NULL_CONFIG = {
     "compression", "compression_level", "compression_batch_size",
     "ipc_compression", "chunk_size", "encryption",
@@ -81,7 +84,7 @@ def _flat_fields(config: dict) -> list[str]:
     if (
         not isinstance(types, dict) or set(types) != set(names)
         or [types[name] for name in names] != config["data_format"]
-        or any(serializer not in _SERIALIZERS.values() for serializer in types.values())
+        or any(serializer not in FIELD_SERIALIZERS.values() for serializer in types.values())
     ):
         raise ValueError
     return names
@@ -151,21 +154,6 @@ def verify_chunks(directory: Path, index: dict) -> None:
         raise InvalidIndex(f"LitData chunk {path.name!r} is missing or has the wrong size.")
 
 
-def item_layout(item: dict) -> dict[str, str]:
-    """Validate types before selecting serializers, including the numeric wire limits."""
-    fields = {}
-    for name, value in item.items():
-        kind = type(value)
-        if (
-            type(name) is not str or not name or kind not in _SERIALIZERS
-            or (kind is float and not math.isfinite(value))
-            or (kind is int and not -(2**63) <= value < 2**63)
-        ):
-            raise StorageError(f"Packed field {name!r} has an unsupported name or value.")
-        fields[name] = _SERIALIZERS[kind]
-    return fields
-
-
 def wrap_item(item: dict) -> dict:
     from litdata import File, Text
 
@@ -188,6 +176,8 @@ class _StreamConfig(Config):
     # Unpickling the config imports the downloader here in spawned workers.
     snapshot: Path
     prefix: str
+    request_log: Path | None
+    bucket: str
 
 
 class _StalledConnection(StorageError):
@@ -224,6 +214,8 @@ class _B2Downloader(downloader.S3Downloader):
             return
         key = unquote(urlsplit(remote).path.lstrip("/"))
         with storage_operation("read chunk", config.prefix, key=key):
+            if config.request_log is not None:
+                attach_request_log(self._client.client, config.request_log, config.bucket)
             if "%" in remote:
                 self._client.client.meta.events.register(
                     "before-parameter-build.s3", _decode_object_key, unique_id="sample-uri-key",
@@ -290,11 +282,15 @@ def open_verified_dataset(
         raise InputError("Cannot override verified reader options: " + ", ".join(sorted(locked)))
 
     scope, receipt = catalog.resolve_version_record(dataset, version)
+    return open_verified_version(catalog.storage, scope, receipt, **options)
+
+
+def open_verified_version(storage: B2Storage, scope: Scope, receipt: dict, **options) -> VerifiedDataset:
     prefix = scope.prefix
     count = receipt.get("item_count")
     if not _bounded_int(count, MAX_ITEMS):
         raise InvalidIndex(f"Invalid item count in the packed version record under prefix {prefix!r}.")
-    with catalog.storage.open_read(prefix + INDEX, scope=prefix) as stream:
+    with storage.open_read(prefix + INDEX, scope=prefix) as stream:
         if stream is None:
             raise InvalidIndex(f"Missing LitData index under prefix {prefix!r}.")
         body = stream.read(MAX_INDEX_BYTES + 1)
@@ -312,17 +308,20 @@ def open_verified_dataset(
         parent.mkdir(parents=True, exist_ok=True)
     directory = Path(mkdtemp(prefix="b2-stream-", dir=parent))
     path = directory / INDEX
-    b2 = catalog.storage.config
+    b2 = storage.config
     try:
         path.write_bytes(body)
         path.chmod(0o400)
         transport = _StreamConfig(
-            signature_version="s3v4", connect_timeout=2, read_timeout=3,
-            retries={"mode": "standard", "total_max_attempts": 2},
+            signature_version="s3v4",
+            connect_timeout=STREAM_CONNECT_TIMEOUT, read_timeout=STREAM_READ_TIMEOUT,
+            retries={"mode": "standard", "total_max_attempts": STREAM_TOTAL_ATTEMPTS},
             user_agent_extra=USER_AGENT,
         )
         transport.snapshot = path
         transport.prefix = prefix
+        transport.request_log = b2.request_log
+        transport.bucket = b2.bucket
         reader = VerifiedDataset(
             scope, receipt, path,
             input_dir=Dir(path=str(directory), url=f"s3://{b2.bucket}/{quote(prefix.rstrip('/'), safe='/')}"),
@@ -338,6 +337,8 @@ def open_verified_dataset(
         rmtree(directory, ignore_errors=True)
         raise
     finalize(reader, rmtree, directory, ignore_errors=True)
+    reader.packed_chunks = {chunk["filename"]: chunk["chunk_bytes"] for chunk in index["chunks"]}
+    reader.packed_index_bytes = len(body)
     return reader
 
 
