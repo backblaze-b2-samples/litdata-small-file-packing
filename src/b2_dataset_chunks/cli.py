@@ -1,5 +1,6 @@
 import argparse
 import json
+import signal
 import sys
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
@@ -316,7 +317,14 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> int:
     reporter = Reporter()
     args = None
+
+    def interrupt(signum, frame):
+        raise KeyboardInterrupt(signum)
+
+    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
     try:
+        for sig in handlers:
+            signal.signal(sig, interrupt)
         args = build_parser().parse_args(argv)
         catalog = Catalog(B2Storage(load_config(args.prefix)))
         result = args.handler(args, catalog, reporter)
@@ -340,9 +348,12 @@ def main(argv: list[str] | None = None) -> int:
                 reason = f"{str(path)!r} ({reason})"
         reporter.note(f"Error: {reason}")
         return 1
-    except KeyboardInterrupt:
+    except KeyboardInterrupt as error:
         reporter.note("Interrupted.")
-        return 130
+        return 143 if error.args == (signal.SIGTERM,) else 130
+    finally:
+        for sig, handler in handlers.items():
+            signal.signal(sig, handler)
 
 
 if __name__ == "__main__":

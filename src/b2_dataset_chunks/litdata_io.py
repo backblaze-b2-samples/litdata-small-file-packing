@@ -21,7 +21,7 @@ from litdata.streaming import downloader
 from litdata.streaming.resolver import Dir
 
 from .catalog import INDEX, Catalog, Scope
-from .integrity import FIELD_SERIALIZERS, item_layout
+from .integrity import FIELD_SERIALIZERS, bind_manifest, item_layout
 from .local_files import open_local_file
 from .request_log import attach_request_log
 from .storage import USER_AGENT, B2Storage, InputError, StorageError, decode_json, storage_operation
@@ -240,7 +240,8 @@ class _B2Downloader(downloader.S3Downloader):
             return super().download_bytes(remote_filepath, offset, length, local_chunkpath)
 
 
-# The alternative transport does not carry botocore's custom user agent.
+# The alternative transport does not carry botocore's custom user agent. Both settings are global:
+# other LitData readers of s3:// in this process keep working, through boto3 and their own options.
 downloader._OBSTORE_AVAILABLE = False
 downloader.register_downloader("s3://", _B2Downloader, overwrite=True)
 
@@ -337,6 +338,7 @@ def open_verified_version(storage: B2Storage, scope: Scope, receipt: dict, **opt
         rmtree(directory, ignore_errors=True)
         raise
     finalize(reader, rmtree, directory, ignore_errors=True)
+    bind_manifest(reader, storage)
     reader.packed_chunks = {chunk["filename"]: chunk["chunk_bytes"] for chunk in index["chunks"]}
     reader.packed_index_bytes = len(body)
     return reader

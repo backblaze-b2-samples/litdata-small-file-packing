@@ -1,9 +1,17 @@
 import hashlib
 import json
 import math
+import os
 import struct
+from threading import Lock
+from typing import TYPE_CHECKING
+from weakref import WeakKeyDictionary
 
 from .storage import B2Storage, StorageError, decode_json
+
+if TYPE_CHECKING:
+    from .litdata_io import VerifiedDataset
+
 
 RESERVED_FIELDS = {"index", "checksum", "packed_checksum"}
 FIELD_SERIALIZERS = {bytes: "file", str: "text", int: "int", float: "float"}
@@ -97,3 +105,39 @@ def read_manifest(storage: B2Storage, prefix: str, receipt: dict) -> dict:
     except (KeyError, TypeError, ValueError, RecursionError):
         pass
     raise StorageError(f"Invalid packed manifest under prefix {prefix!r}.")
+
+
+# Keep the client and cached manifest out of the dataset serialized to loader workers.
+_manifests: WeakKeyDictionary["VerifiedDataset", tuple[int, B2Storage, dict | None]] = WeakKeyDictionary()
+_manifest_lock = Lock()
+
+
+def bind_manifest(dataset: "VerifiedDataset", storage: B2Storage) -> None:
+    with _manifest_lock:
+        _manifests[dataset] = (os.getpid(), storage, None)
+
+
+def check_item(dataset: "VerifiedDataset", item: dict) -> None:
+    from .litdata_io import VerifiedDataset
+
+    if not isinstance(dataset, VerifiedDataset):
+        raise StorageError("Check items using a dataset from open_dataset.")
+    position = item.get("index") if isinstance(item, dict) else None
+    if type(position) is not int or not 0 <= position < dataset.packed_item_count:
+        raise StorageError("Packed item has an invalid manifest position.")
+    receipt = dataset._receipt
+    with _manifest_lock:
+        owner, storage, manifest = _manifests.get(dataset, (0, None, None))
+        if owner != os.getpid():
+            raise StorageError("Check items in the process that opened the packed dataset.")
+        if manifest is None:
+            manifest = read_manifest(storage, dataset.packed_prefix, receipt)
+            _manifests[dataset] = (owner, storage, manifest)
+    try:
+        entry = manifest["items"][position]
+        if entry["index"] == position and item_layout(item) == receipt["fields"]:
+            verify_item(item, entry, custom=receipt["custom"])
+            return
+    except (KeyError, TypeError, ValueError, RecursionError):
+        pass
+    raise StorageError(f"Packed item {position:,} differs from the source manifest.")

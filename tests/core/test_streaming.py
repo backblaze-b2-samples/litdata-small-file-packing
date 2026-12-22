@@ -1,5 +1,4 @@
 import gc
-import hashlib
 import json
 import os
 import subprocess
@@ -170,20 +169,21 @@ def test_inspect_only_reads_target_chunk_and_exports_original_bytes(published, b
     assert any("b2ai-litdata-small-file-packing" in row["agent"] for row in log)
 
 
-def test_inspect_exports_bytes_fields_for_a_multi_file_item(s3, published, bundle, tmp_path, capsys):
+@pytest.mark.parametrize("export", [False, True])
+def test_inspect_rejects_corrupt_item_before_display_or_export(published, bundle, tmp_path, capsys, export):
     from b2_dataset_chunks.cli import main
 
-    manifest = json.loads(bundle[V1 + "manifest.json"])
-    manifest["items"][0]["files"].append(manifest["items"][1]["files"][0])
-    body = json.dumps(manifest).encode()
-    receipt = json.loads(bundle[V1 + "version.json"])
-    receipt["manifest_sha256"] = hashlib.sha256(body).hexdigest()
-    for name, value in [("manifest.json", body), ("version.json", json.dumps(receipt).encode())]:
-        s3.put_object(Bucket="fixture-bucket", Key=V1 + name, Body=value)
-    out = tmp_path / "custom"
-    assert main(["inspect", "demo", "--export-dir", str(out)]) == 0
-    assert (out / "data").read_bytes() == b"private-payload-00"
-    assert "bytes" in capsys.readouterr().out
+    chunk = json.loads(bundle[V1 + "index.json"])["chunks"][0]["filename"]
+    path = published[1] / V1 / chunk
+    body = path.read_bytes()
+    assert b"private-payload-00" in body
+    path.write_bytes(body.replace(b"private-payload-00", b"private-payload-xx"))
+    out = tmp_path / "export"
+    args = ["--export-dir", str(out)] if export else []
+    assert main(["inspect", "demo", "--json", *args]) == 1
+    result = capsys.readouterr()
+    assert not result.out and "manifest" in result.err
+    assert not out.exists()
 
 
 @pytest.mark.parametrize("position", ["-1", "12"])
@@ -204,6 +204,17 @@ def test_export_rejects_unsafe_item_paths(tmp_path, name):
     with pytest.raises(InputError, match=r"export.*path"):
         export_files(tmp_path / "export", {name: b"data"})
     assert not list(tmp_path.iterdir())
+
+
+def test_export_resolves_the_selected_root_through_a_symlinked_parent(tmp_path):
+    from b2_dataset_chunks.local_files import export_files
+
+    parent = tmp_path / "physical"
+    parent.mkdir()
+    alias = tmp_path / "alias"
+    alias.symlink_to(parent, target_is_directory=True)
+    export_files(alias / "new-root", {"nested/file": b"payload"})
+    assert (parent / "new-root" / "nested" / "file").read_bytes() == b"payload"
 
 
 @pytest.mark.parametrize("target", ["directory", "file", "existing"])
@@ -272,3 +283,30 @@ if __name__ == '__main__':
     assert len({row["pid"] for row in chunks}) == 2
     assert all("b2ai-litdata-small-file-packing" in row["agent"] for row in chunks)
     assert {row["method"] for row in chunks} == {"HEAD", "GET"}
+
+
+def test_check_item_reads_the_manifest_only_on_demand(s3, published, monkeypatch):
+    from b2_dataset_chunks import check_item, open_dataset
+    from b2_dataset_chunks.storage import StorageError
+
+    reads = []
+    get_object = s3.get_object
+
+    def record(**kwargs):
+        if kwargs["Key"].endswith("/manifest.json"):
+            reads.append(kwargs["Key"])
+        return get_object(**kwargs)
+
+    monkeypatch.setattr(s3, "get_object", record)
+    reader = open_dataset("demo")
+    first, second = reader[0], reader[1]
+    assert reads == []
+    check_item(reader, first)
+    check_item(reader, second)
+    for changed in (
+        {**first, "index": -1}, {**first, "index": 1}, {**first, "data": b"private-payload-xx"},
+        {**first, "checksum": "0" * 64},
+    ):
+        with pytest.raises(StorageError):
+            check_item(reader, changed)
+    assert reads == [V1 + "manifest.json"]

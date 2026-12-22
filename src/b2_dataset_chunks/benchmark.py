@@ -201,7 +201,6 @@ def benchmark(
     if not inventory:
         raise StorageError("The packed manifest has no raw files.")
     parallel = min(workers, len(manifest["items"]))
-    report_dir.mkdir(parents=True, exist_ok=True)
     base = catalog.storage.config
     with TemporaryDirectory(prefix="b2-compare-") as scratch:
         root = Path(scratch)
@@ -232,7 +231,10 @@ def benchmark(
         ),
     }
     markdown = _markdown(record)
-    receipt = publish_run(catalog, dataset, record, {"benchmark.md": markdown})
-    out = (report_dir / receipt["run"]).absolute()
-    export_files(out, {"benchmark.json": encode_json(receipt), "benchmark.md": markdown})
-    return {**receipt, "report_dir": str(out)}
+
+    def write_reports(receipt: dict) -> None:
+        run = receipt["run"]
+        export_files(report_dir, {f"{run}/benchmark.json": encode_json(receipt), f"{run}/benchmark.md": markdown})
+
+    receipt = publish_run(catalog, dataset, record, {"benchmark.md": markdown}, before_publish=write_reports)
+    return {**receipt, "report_dir": str((report_dir / receipt["run"]).absolute())}

@@ -3,12 +3,12 @@ import signal
 import subprocess
 import sys
 from collections.abc import Callable
-from contextlib import suppress
+from contextlib import nullcontext, suppress
 from functools import partial
 from pathlib import Path
 from time import monotonic, sleep
 
-from .items import BUILT_ITEMS, USER_OUTPUT, worker_failure
+from .items import BUILT_ITEMS, DEFAULT_FIELDS, USER_OUTPUT, finish_custom_records, worker_failure
 from .litdata_io import read_index
 from .storage import StorageError
 
@@ -40,9 +40,9 @@ def _stop_group(child: subprocess.Popen) -> None:
 
 
 def run_optimizer(
-    work: Path, *, items: int, chunk_bytes: int, workers: int, quiet: bool,
+    work: Path, *, items: int, chunk_bytes: int, workers: int, custom_entries: list[dict] | None = None,
     raw_bytes: int, report: Callable[[str, int, int, int, int], None], note: Callable[[str], None],
-) -> tuple[bytes, dict]:
+) -> tuple[bytes, dict, dict]:
     """Run one ordered optimizer in its own session and verify exit completeness."""
     env = {
         **os.environ,
@@ -51,19 +51,33 @@ def run_optimizer(
         "DATA_OPTIMIZER_DATA_CACHE_FOLDER": str(work / "optimizer-data"),
     }
     report("Building items", 0, items, 0, raw_bytes)
-    with (work / BUILT_ITEMS).open("a+", encoding="ascii") as built, (work / USER_OUTPUT).open(
-        "a+", encoding="utf-8",
-    ) as messages:
-        child = subprocess.Popen(
-            [sys.executable, "-m", "b2_dataset_chunks.optimizer", str(work),
-             str(items), str(chunk_bytes), str(min(workers, items))],
-            env=env, stdout=subprocess.DEVNULL if quiet else 2,
-            stderr=subprocess.DEVNULL if quiet else None, start_new_session=True,
-        )
+    quiet = custom_entries is not None
+    interrupted = None
+
+    def defer_interrupt(signum, frame):
+        nonlocal interrupted
+        if interrupted is None:
+            interrupted = signum
+
+    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    child = None
+    with (
+        (work / BUILT_ITEMS).open("a+", encoding="ascii") as built,
+        ((work / USER_OUTPUT).open("a+", encoding="utf-8") if quiet else nullcontext(())) as messages,
+    ):
         try:
+            # Defer signals until Popen has returned and teardown can reach the new session.
+            for sig in handlers:
+                signal.signal(sig, defer_interrupt)
+            child = subprocess.Popen(
+                [sys.executable, "-m", "b2_dataset_chunks.optimizer", str(work),
+                 str(items), str(chunk_bytes), str(min(workers, items))],
+                env=env, stdout=subprocess.DEVNULL if quiet else 2,
+                stderr=subprocess.DEVNULL if quiet else None, start_new_session=True,
+            )
             count = size = 0
             code = None
-            while True:
+            while interrupted is None:
                 for line in messages:
                     note(line.rstrip("\n"))
                 previous = count
@@ -78,13 +92,22 @@ def run_optimizer(
                 with suppress(subprocess.TimeoutExpired):
                     code = child.wait(timeout=0.25)
         finally:
-            _stop_group(child)
+            try:
+                if child is not None:
+                    _stop_group(child)
+            finally:
+                for sig, handler in handlers.items():
+                    signal.signal(sig, handler)
 
+    if interrupted is not None:
+        raise KeyboardInterrupt(interrupted)
     if failure := worker_failure(work):
         raise StorageError(failure)
+    fields = finish_custom_records(work, custom_entries) if custom_entries is not None else DEFAULT_FIELDS
     if code:
         raise StorageError("LitData packing failed. Check the input files and available disk space.")
-    return read_index(work / "packed", items=items)
+    body, index = read_index(work / "packed", items=items)
+    return body, index, fields
 
 
 def _child() -> int:

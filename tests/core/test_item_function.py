@@ -176,15 +176,20 @@ def test_later_worker_reports_one_safe_error(s3, tmp_path, capfd, mode):
     assert "Traceback" not in result.err and "private-exception-content" not in result.err
 
 
-def test_readback_rejects_changed_custom_value(custom_bundle):
-    from b2_dataset_chunks.integrity import verify_item
+def test_check_item_rejects_changed_custom_value(s3, custom_bundle, tmp_path, monkeypatch):
+    from b2_dataset_chunks import check_item, open_dataset
     from b2_dataset_chunks.storage import StorageError
 
-    entry = json.loads(custom_bundle[PACKED + "manifest.json"])["items"][0]
-    changed = {"index": 0, "checksum": entry["checksum"], "packed_checksum": entry["packed_checksum"],
-               "score": 999, "pixel": b"photo0", "weight": 0.0, "caption": "0"}
+    for key, body in custom_bundle.items():
+        s3.put_object(Bucket="fixture-bucket", Key=key, Body=body)
+    data = tmp_path / "s3"
+    store_objects(data, custom_bundle)
+    install_transport(monkeypatch, data, tmp_path / "requests")
+    reader = open_dataset("custom")
+    item = reader[0]
+    check_item(reader, item)
     with pytest.raises(StorageError, match="packed checksum"):
-        verify_item(changed, entry, custom=True)
+        check_item(reader, {**item, "score": 999})
 
 
 def test_pack_forwards_only_user_output_to_stderr(s3, tmp_path, capfd):

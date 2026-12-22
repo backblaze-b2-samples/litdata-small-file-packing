@@ -2,6 +2,7 @@ import ast
 import hashlib
 import importlib.util
 import json
+import os
 import shutil
 import sys
 from collections.abc import Callable
@@ -9,7 +10,6 @@ from contextlib import redirect_stderr, redirect_stdout
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
-from time import sleep
 from types import FunctionType
 
 from .integrity import RESERVED_FIELDS, group_checksum, item_layout, packed_checksum
@@ -20,7 +20,7 @@ from .storage import InputError, StorageError, encode_json
 GROUPS = "groups.json"
 BUILT_ITEMS = "built-items"
 USER_OUTPUT = "item-output"
-_LAYOUT = "item-layout.json"
+_LAYOUT = "item-layout-"
 _FAILURES = "item-error-*"
 DEFAULT_FIELDS = {"path": "text", "data": "file", "index": "int", "checksum": "text"}
 
@@ -129,14 +129,17 @@ def _load_item_function(filename: str, name: str) -> Callable:
 
 
 @lru_cache(maxsize=1)
-def _expected_layout(work: Path) -> dict:
-    while True:
-        try:
-            return json.loads((work / _LAYOUT).read_bytes())
-        except FileNotFoundError:
-            if (work / "item-error-00000000").exists():
-                raise StorageError("An earlier item failed before declaring its field layout.") from None
-            sleep(0.02)
+def _worker_layout(work: Path) -> dict:
+    return {}
+
+
+def _check_layout(layout: dict, expected: dict, entry: dict) -> None:
+    if layout != expected:
+        changed = next(name for name in sorted(layout.keys() | expected.keys()) if layout.get(name) != expected.get(name))
+        raise StorageError(
+            f"{_item_label(entry)}, field {changed!r}: expected {expected.get(changed, 'absent')}, "
+            f"got {layout.get(changed, 'absent')}. Keep the same fields and types for every item."
+        )
 
 
 def _verify_inputs(paths: list[Path], files: list[dict]) -> None:
@@ -179,17 +182,11 @@ def _build_custom(work: Path, source: list[str], paths: list[Path], entry: dict)
             sys.path.pop(0)
         layout = validate_custom_item(item, entry)
         _verify_inputs(materialized, entry["files"])
-        if entry["index"] == 0:
-            pending = work / "layout.pending"
-            pending.write_bytes(encode_json(layout))
-            pending.replace(work / _LAYOUT)
-        expected = _expected_layout(work)
-        if layout != expected:
-            changed = sorted(name for name in layout.keys() | expected.keys() if layout.get(name) != expected.get(name))[0]
-            raise StorageError(
-                f"{_item_label(entry)}, field {changed!r}: expected {expected.get(changed, 'absent')}, "
-                f"got {layout.get(changed, 'absent')}. Keep the same fields and types for every item."
-            )
+        expected = _worker_layout(work)
+        if not expected:
+            (work / f"{_LAYOUT}{os.getpid()}.json").write_bytes(encode_json([entry["index"], layout]))
+            expected.update(layout)
+        _check_layout(layout, expected, entry)
         return {**dict(sorted(item.items())), "packed_checksum": packed_checksum(item)}
 
 
@@ -230,4 +227,8 @@ def finish_custom_records(work: Path, entries: list[dict]) -> dict:
         raise StorageError("Incomplete packed checksum inventory.")
     for entry in entries:
         entry["packed_checksum"] = digests[str(entry["index"])]
-    return {**_expected_layout(work), "index": "int", "checksum": "text", "packed_checksum": "text"}
+    layouts = sorted(json.loads(path.read_bytes()) for path in work.glob(f"{_LAYOUT}*.json"))
+    expected = layouts[0][1]
+    for position, layout in layouts[1:]:
+        _check_layout(layout, expected, entries[position])
+    return {**expected, "index": "int", "checksum": "text", "packed_checksum": "text"}

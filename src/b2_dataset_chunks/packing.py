@@ -12,8 +12,6 @@ from tempfile import TemporaryDirectory
 from .catalog import INDEX, MANIFEST, OWNER, UPLOAD, VERSION, Catalog, Scope
 from .integrity import verify_item
 from .items import (
-    DEFAULT_FIELDS,
-    finish_custom_records,
     group_paths,
     resolve_item_function,
     write_groups,
@@ -36,6 +34,8 @@ from .storage import (
     transfer_many,
     valid_key_path,
 )
+
+SINGLE_PUT_LIMIT = 100_000_000
 
 Progress = Callable[[str, int, int, int, int | None], None]
 
@@ -198,7 +198,7 @@ def _publish(
     def upload_chunk(chunk: dict) -> int:
         name = chunk["filename"]
         with open_local_file(directory, name) as file:
-            storage.upload_file(prefix + name, file, scope=prefix)
+            storage.upload_file(prefix + name, file, scope=prefix, single_put=chunk["chunk_bytes"] <= SINGLE_PUT_LIMIT)
         return chunk["chunk_bytes"]
 
     catalog.write_owner(scope, [*(chunk["filename"] for chunk in chunks), MANIFEST, VERSION, INDEX])
@@ -219,7 +219,7 @@ def pack_dataset(
     note: Callable[[str], None], report: Progress, group_by: str = "file", item_fn: str | None = None,
 ) -> dict:
     function = resolve_item_function(item_fn) if item_fn is not None else None
-    scope = catalog.version_scope(dataset, catalog.next_version(dataset))
+    dataset_prefix = catalog.dataset_prefix(dataset)
     storage = catalog.storage
     skipped = 0
     if folder is not None:
@@ -227,14 +227,17 @@ def pack_dataset(
         files = _local_files(folder, include_sensitive, note)
     elif from_prefix is not None:
         kind, prefix = "prefix", normalize_prefix(from_prefix)
-        if prefix.startswith(scope.prefix) or scope.prefix.startswith(prefix):
-            raise InputError("The B2 source prefix overlaps the packed destination.")
+        if prefix.startswith(dataset_prefix) or dataset_prefix.startswith(prefix):
+            raise InputError(
+                f"The B2 source overlaps the target dataset. To use its raw upload, run pack {dataset} without --from-prefix."
+            )
         files, skipped = _external_files(storage, prefix)
         note(f"Skipped {skipped:,} folder placeholder{'s' if skipped != 1 else ''} under prefix {prefix!r}.")
     else:
         raw = catalog.raw_scope(dataset)
         kind, prefix = "raw", raw.prefix
         files = _raw_files(catalog, raw)
+    scope = catalog.version_scope(dataset, catalog.next_version(dataset))
     ordered = group_paths([file.path for file in files], group_by)
     if function is None and any(len(group) > 1 for group in ordered):
         raise InputError("A group with several files requires a custom function, such as --item-fn item.py:build_item.")
@@ -247,11 +250,10 @@ def pack_dataset(
             staged = _stage(work, storage, files, folder, prefix, raw_bytes, report)
             items = write_groups(work, staged, ordered, function)
             note(f"Packing {len(items):,} items, {raw_bytes:,} raw bytes for prefix {scope.prefix!r}.")
-            index_body, index = run_optimizer(
-                work, items=len(items), chunk_bytes=chunk_bytes, workers=workers, quiet=function is not None,
-                raw_bytes=raw_bytes, report=report, note=note,
+            index_body, index, fields = run_optimizer(
+                work, items=len(items), chunk_bytes=chunk_bytes, workers=workers,
+                custom_entries=items if function is not None else None, raw_bytes=raw_bytes, report=report, note=note,
             )
-            fields = finish_custom_records(work, items) if function is not None else DEFAULT_FIELDS
             manifest = {
                 "source": {"kind": kind, "prefix": prefix}, "fields": fields, "items": items,
                 "custom": function is not None, "group_by": group_by,

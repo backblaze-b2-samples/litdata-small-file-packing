@@ -9,6 +9,33 @@ from urllib.parse import unquote, urlsplit
 from botocore.httpsession import URLLib3Session
 
 
+class RequestRecorder:
+    """Capture botocore sends in a CLI subprocess and its spawned readers."""
+
+    def __init__(self, work: Path):
+        self.work = work.resolve()
+        self.startup = self.work / "startup"
+        self.startup.mkdir()
+        (self.startup / "sitecustomize.py").write_text(
+            f"import sys\nsys.path.insert(0, {str(Path(__file__).resolve().parent)!r})\n"
+            "from live_b2_probe import install\nsys.path.pop(0)\ninstall()\n",
+            encoding="utf-8",
+        )
+
+    def options(self, name, **settings):
+        return {
+            "cwd": self.work,
+            "env": {
+                **os.environ, "PYTHONPATH": str(self.startup), "PYTHON_DOTENV_DISABLED": "1",
+                "TMPDIR": ".", "LIVE_B2_REQUEST_LOG": str(self.work / f"{name}.jsonl"), **settings,
+            },
+        }
+
+    def requests(self, name):
+        path = self.work / f"{name}.jsonl"
+        return [json.loads(line) for line in path.read_text(encoding="ascii").splitlines()]
+
+
 def request_entry(request, root, bucket):
     url = urlsplit(request.url)
     path = unquote(url.path.removeprefix("/"))

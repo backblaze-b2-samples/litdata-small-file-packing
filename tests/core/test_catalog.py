@@ -41,10 +41,10 @@ def test_ready_version_resolution_and_next_allocation(catalog, s3):
     s3.delete_object(Bucket=BUCKET, Key=ROOT + "sample/v12/foreign")
     put(s3, ROOT + "sample-2/v99/owner.json")
     assert catalog.next_version("sample") == "v13"
-    assert catalog.resolve_version("sample") == v10
-    assert catalog.resolve_version("sample", "v9") == v9
+    assert catalog.resolve_version_record("sample")[0] == v10
+    assert catalog.resolve_version_record("sample", "v9")[0] == v9
     with pytest.raises(InputError, match="ready"):
-        catalog.resolve_version("sample", "v11")
+        catalog.resolve_version_record("sample", "v11")
     assert [item["prefix"] for item in catalog.list_completed("sample")] == [
         v1.prefix, v9.prefix, v10.prefix,
     ]
@@ -233,3 +233,23 @@ def test_delete_incomplete_version_and_exact_run(catalog, s3):
     catalog.execute_delete(catalog.plan_delete("demo", run=run.name))
     assert all(not key.startswith(run.prefix) for key in s3.objects)
     assert complete.prefix + "index.json" in s3.objects
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_resolving_a_version_isolated_from_an_unreadable_newer_receipt(catalog, s3, monkeypatch, explicit):
+    v1 = publish_version(catalog, "sample", "v1")
+    v2 = publish_version(catalog, "sample", "v2")
+    put(s3, v2.prefix + "version.json", b"{invalid")
+    get_object = s3.get_object
+    reads = []
+
+    def record(**kwargs):
+        reads.append(kwargs["Key"])
+        return get_object(**kwargs)
+
+    monkeypatch.setattr(s3, "get_object", record)
+    assert catalog.resolve_version_record("sample", "v1" if explicit else None) == (v1, {"item_count": 1})
+    if explicit:
+        assert reads == [v1.owner_key, v1.prefix + "version.json"]
+    else:
+        assert v2.prefix + "version.json" in reads

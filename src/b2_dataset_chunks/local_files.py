@@ -127,7 +127,7 @@ def export_files(destination: Path, files: Mapping[str, bytes]) -> None:
     for name in files:
         if not valid_relative_path(name):
             raise InputError(f"Unsafe export path {name!r}. Use a relative path without empty, '.' or '..' segments.")
-    root = Path(os.path.abspath(destination))
+    root = destination.resolve()
     for name, data in files.items():
         *parents, filename = name.split("/")
         try:

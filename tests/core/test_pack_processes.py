@@ -22,7 +22,8 @@ def folder(tmp_path):
     return directory
 
 
-def test_pack_sigint_stops_the_process_group_and_preserves_input(configured, folder, tmp_path):
+@pytest.mark.parametrize(("received", "exit_code"), [(signal.SIGINT, 130), (signal.SIGTERM, 143)])
+def test_pack_signal_stops_the_process_group_and_preserves_input(configured, folder, tmp_path, received, exit_code):
     data = tmp_path / "data"
     folder.rename(data)
     (data / "second").write_bytes(b"preserve")
@@ -48,9 +49,9 @@ def test_pack_sigint_stops_the_process_group_and_preserves_input(configured, fol
         writer = _until(open_when_worker_reads, process)
         group = int((control / "group").read_text())
         with os.fdopen(writer, "wb"):
-            process.send_signal(signal.SIGINT)
+            process.send_signal(received)
             stdout, stderr = process.communicate(timeout=25)
-        assert process.returncode == 130, stderr
+        assert process.returncode == exit_code, stderr
         assert not stdout and "Interrupted" in stderr
         deadline = time.monotonic() + 5
         while _group_exists(group) and time.monotonic() < deadline:
@@ -59,10 +60,54 @@ def test_pack_sigint_stops_the_process_group_and_preserves_input(configured, fol
         assert (data / "file").read_bytes() == b"dataset input"
         assert (data / "second").read_bytes() == b"preserve"
     finally:
-        if (control / "group").exists():
-            group = int((control / "group").read_text())
-            with suppress(ProcessLookupError):
-                os.killpg(group, signal.SIGKILL)
+        _kill_optimizer(control)
+        _kill(process)
+
+
+@pytest.mark.parametrize(("received", "exit_code"), [(signal.SIGINT, 130), (signal.SIGTERM, 143)])
+def test_startup_interrupt_stops_optimizer_even_with_sigint_inherited_ignored(
+    configured, folder, tmp_path, received, exit_code,
+):
+    control = tmp_path / "control"
+    control.mkdir()
+    process = _start_cli(
+        tmp_path / "bucket.json", tmp_path, "pack", "demo", "--folder", str(folder), "--json",
+        interrupt=control, startup_signal=received,
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=25)
+        assert process.returncode == exit_code, stderr
+        assert not stdout and "Interrupted" in stderr
+        group = int((control / "group").read_text())
+        assert not _group_exists(group), "Packing left its optimizer running"
+    finally:
+        _kill_optimizer(control)
+        _kill(process)
+
+
+def test_killed_first_item_worker_does_not_block_other_workers(configured, folder, tmp_path):
+    control = tmp_path / "control"
+    control.mkdir()
+    state = tmp_path / "bucket.json"
+    (folder / "second").touch()
+    path = tmp_path / "item.py"
+    path.write_text(
+        "import os, signal\n"
+        "def build_item(files):\n"
+        "    if files[0].name == 'file':\n"
+        "        os.kill(os.getpid(), signal.SIGKILL)\n"
+        "    return {'value': 1}\n"
+    )
+    process = _start_cli(
+        state, tmp_path, "pack", "demo", "--folder", str(folder), "--workers", "2",
+        "--item-fn", f"{path}:build_item", "--json", interrupt=control, block_worker=False,
+    )
+    try:
+        stdout, stderr = process.communicate(timeout=25)
+        assert process.returncode == 1 and not stdout and "Error:" in stderr
+        assert not state.exists()
+    finally:
+        _kill_optimizer(control)
         _kill(process)
 
 
@@ -122,10 +167,18 @@ def _kill(process):
         process.communicate(timeout=10)
 
 
-def _start_cli(state, temp, *args, pause=None, interrupt=None):
+def _kill_optimizer(control):
+    if (control / "group").exists():
+        group = int((control / "group").read_text())
+        with suppress(ProcessLookupError):
+            os.killpg(group, signal.SIGKILL)
+
+
+def _start_cli(state, temp, *args, pause=None, interrupt=None, block_worker=True, startup_signal=None):
     script = """
 from pathlib import Path
 import os
+import signal
 import sys
 import threading
 
@@ -142,13 +195,16 @@ if sys.argv[3]:
             threading.Event().wait(90)
         return put(**kwargs)
     fake.put_object = delay_index
+startup_signal = int(sys.argv[6])
+if startup_signal:
+    signal.signal(signal.SIGINT, signal.SIG_IGN)
 if sys.argv[4]:
     from b2_dataset_chunks import optimizer, packing
     control = Path(sys.argv[4])
     optimize = packing.run_optimizer
     start = optimizer.subprocess.Popen
     def block_one_worker(work, **kwargs):
-        # A real optimizer worker blocks reading this input until the test sends SIGINT.
+        # Block a real worker until the test interrupts the CLI.
         fifo = work / 'inputs' / '00000000'
         fifo.unlink()
         os.mkfifo(fifo)
@@ -159,14 +215,17 @@ if sys.argv[4]:
         pending = control / 'pending'
         pending.write_text(str(child.pid))
         pending.replace(control / 'group')
+        if startup_signal:
+            signal.raise_signal(startup_signal)
         return child
-    packing.run_optimizer = block_one_worker
+    if sys.argv[5] == 'True' and not startup_signal:
+        packing.run_optimizer = block_one_worker
     optimizer.subprocess.Popen = record_group
-raise SystemExit(cli.main(sys.argv[5:]))
+raise SystemExit(cli.main(sys.argv[7:]))
 """
     return subprocess.Popen(
         [sys.executable, "-c", script, str(Path(__file__).resolve().parents[1]),
-         str(state), str(pause or ""), str(interrupt or ""), *args],
+         str(state), str(pause or ""), str(interrupt or ""), str(block_worker), str(int(startup_signal or 0)), *args],
         env={**os.environ, "TMPDIR": str(temp)},
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )

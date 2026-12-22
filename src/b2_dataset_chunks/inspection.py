@@ -2,22 +2,10 @@ from collections.abc import Callable
 from pathlib import Path
 
 from .catalog import Catalog
-from .integrity import read_manifest
-from .litdata_io import VerifiedDataset, open_verified_dataset
+from .integrity import check_item
+from .litdata_io import open_verified_dataset
 from .local_files import export_files
 from .storage import InputError, StorageError
-
-
-def _manifest_item(catalog: Catalog, reader: VerifiedDataset, position: int) -> dict:
-    prefix = reader.packed_prefix
-    try:
-        manifest = read_manifest(catalog.storage, prefix, reader._receipt)
-        entry = manifest["items"][position]
-        if entry["index"] == position and isinstance(entry["files"], list) and entry["files"]:
-            return entry
-    except (IndexError, KeyError, TypeError, ValueError, RecursionError):
-        pass
-    raise StorageError(f"Invalid manifest entry for item {position:,} under prefix {prefix!r}.")
 
 
 def _describe(value: bytes | str | int | float) -> dict:
@@ -41,10 +29,12 @@ def inspect_item(
     # Initialize chunk caching without advancing the iterator or prefetching other chunks.
     iter(reader)
     item = reader[position]
+    if item.get("index") != position:
+        raise StorageError(f"Packed item {position:,} differs from the source manifest.")
+    check_item(reader, item)
     exported = []
     if destination is not None:
-        entry = _manifest_item(catalog, reader, position)
-        if len(entry["files"]) == 1 and set(item) == {"path", "data", "index", "checksum"}:
+        if not reader._receipt["custom"]:
             files = {item["path"]: item["data"]}
         else:
             files = {name: value for name, value in item.items() if isinstance(value, bytes)}

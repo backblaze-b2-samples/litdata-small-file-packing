@@ -91,7 +91,7 @@ def test_zero_exit_with_missing_output_is_an_error(tmp_path, monkeypatch):
     monkeypatch.setattr(optimizer, "_stop_group", lambda child: None)
     with pytest.raises(InvalidIndex, match="incomplete"):
         optimizer.run_optimizer(
-            tmp_path, items=1, chunk_bytes=200, workers=1, quiet=False, raw_bytes=0,
+            tmp_path, items=1, chunk_bytes=200, workers=1, raw_bytes=0,
             report=lambda *args: None, note=lambda message: None,
         )
 

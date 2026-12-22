@@ -152,10 +152,9 @@ class Catalog:
             return marker
         return None
 
-    def _completed(
-        self, dataset: str | None, *, kind: str | None = None,
-    ) -> Iterator[tuple[Scope, dict, dict[str, int]]]:
-        prefix = self.root if dataset is None else self.dataset_prefix(dataset)
+    def _owned_objects(
+        self, prefix: str, *, kind: str | None = None, newest_first: bool = False,
+    ) -> Iterator[tuple[Scope, dict[str, int]]]:
         groups: dict[Scope, dict[str, int]] = defaultdict(dict)
         for entry in self.storage.list_objects(prefix):
             scope = self._scope_for_key(entry["Key"])
@@ -166,16 +165,23 @@ class Catalog:
             name = int(scope.name[1:]) if scope.kind == "version" else scope.name
             return scope.dataset, scope.kind, name
 
-        for scope in sorted(groups, key=order):
+        for scope in sorted(groups, key=order, reverse=newest_first):
             sizes = groups[scope]
             if OWNER not in sizes or not _REQUIRED[scope.kind].issubset(sizes):
                 continue
             owner = self.read_owner(scope)
             if owner is None or not set(owner["objects"]).issubset(sizes):
                 continue
+            yield scope, {name: sizes[name] for name in [OWNER, *owner["objects"]]}
+
+    def _completed(
+        self, dataset: str | None, *, kind: str | None = None,
+    ) -> Iterator[tuple[Scope, dict, dict[str, int]]]:
+        prefix = self.root if dataset is None else self.dataset_prefix(dataset)
+        for scope, sizes in self._owned_objects(prefix, kind=kind):
             record = self.storage.read_json(scope.prefix + _COMPLETION[scope.kind], scope=scope.prefix)
             if record is not None:
-                yield scope, record, {name: sizes[name] for name in [OWNER, *owner["objects"]]}
+                yield scope, record, sizes
 
     def list_completed(self, dataset: str | None = None) -> list[dict]:
         return [
@@ -195,19 +201,18 @@ class Catalog:
                 highest = max(highest, int(scope.name[1:]))
         return f"v{highest + 1}"
 
-    def resolve_version(self, dataset: str, version: str | None = None) -> Scope:
-        return self.resolve_version_record(dataset, version)[0]
-
     def resolve_version_record(self, dataset: str, version: str | None = None) -> tuple[Scope, dict]:
-        if version is not None:
-            self.version_scope(dataset, version)
-        ready = [
-            (scope, record) for scope, record, _ in self._completed(dataset, kind="version")
-            if version is None or scope.name == version
-        ]
-        if not ready:
-            raise InputError(f"No ready version found under prefix {self.dataset_prefix(dataset)!r}.")
-        return ready[-1]
+        prefix = self.dataset_prefix(dataset) if version is None else self.version_scope(dataset, version).prefix
+        for scope, _ in self._owned_objects(prefix, kind="version", newest_first=True):
+            try:
+                record = self.storage.read_json(scope.prefix + VERSION, scope=scope.prefix)
+            except StorageError:
+                if version is not None:
+                    raise
+                continue
+            if record is not None:
+                return scope, record
+        raise InputError(f"No ready version found under prefix {prefix!r}.")
 
     def plan_delete(
         self, dataset: str, *, version: str | None = None, run: str | None = None,

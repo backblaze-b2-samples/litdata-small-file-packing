@@ -266,3 +266,46 @@ assert all(name not in sys.modules for name in ('litdata', 'torch', 'b2_dataset_
     assert "pack" in run.stdout
 
 
+
+
+def test_pack_refuses_an_explicit_source_inside_its_own_dataset(s3, folder, capfd):
+    (folder / "nested").mkdir()
+    (folder / "nested" / "data").write_bytes(b"data")
+    assert invoke("upload", "demo", str(folder)) == 0
+    capfd.readouterr()
+    original = {key: versions.copy() for key, versions in s3.objects.items()}
+    assert invoke("pack", "demo", "--from-prefix", ROOT + "demo/raw/nested/", "--json") == 2
+    result = capfd.readouterr()
+    assert not result.out and "pack demo" in result.err and "without --from-prefix" in result.err
+    assert s3.objects == original
+
+
+def test_ordinary_packed_chunks_are_uploaded_with_one_put(s3, folder, monkeypatch):
+    (folder / "file").write_bytes(b"x" * (9 * 1024 * 1024))
+    put_object = s3.put_object
+    chunks = []
+
+    def record(**kwargs):
+        if kwargs["Key"].endswith(".bin"):
+            chunks.append(kwargs["Key"])
+        return put_object(**kwargs)
+
+    def no_managed_upload(*args, **kwargs):
+        pytest.fail("The chunk was sent through the multipart upload path")
+
+    monkeypatch.setattr(s3, "put_object", record)
+    monkeypatch.setattr(s3, "upload_fileobj", no_managed_upload)
+    assert invoke("pack", "demo", "--folder", str(folder), "--workers", "1") == 0
+    assert len(chunks) == len(set(chunks)) == 1
+
+
+def test_four_real_workers_keep_manifest_order(s3, folder, tmp_path, capfd):
+    (folder / "file").unlink()
+    expected = {f"file-{i:02d}": bytes([i]) * 32 for i in reversed(range(16))}
+    for name, data in expected.items():
+        (folder / name).write_bytes(data)
+    assert invoke("pack", "demo", "--folder", str(folder), "--workers", "4", "--chunk-size", "200", "--json") == 0
+    result = json.loads(capfd.readouterr().out)
+    index = json.loads(s3.objects[result["prefix"] + "index.json"][0].body)
+    assert {chunk["filename"].split("-")[1] for chunk in index["chunks"]} == {"0", "1", "2", "3"}
+    assert_published_bytes(s3, result["prefix"], expected, tmp_path)

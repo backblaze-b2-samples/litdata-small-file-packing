@@ -30,3 +30,22 @@ def test_live_recorder_passes_through_attempts_and_keeps_only_safe_metadata(monk
     assert all(row.keys() == {"method", "key", "user_agent", "pid"} for row in rows)
     assert {row["key"] for row in rows} == {"nested/#% café\\.bin"}
     assert {row["user_agent"] for row in rows} == {headers["User-Agent"].decode()}
+
+
+def test_request_recorder_sets_up_a_subprocess_log(configured, tmp_path):
+    import subprocess
+    import sys
+
+    from live_b2_probe import RequestRecorder
+
+    recorder = RequestRecorder(tmp_path)
+    run = subprocess.run([sys.executable, "-c", """
+from pathlib import Path
+import os
+from botocore.httpsession import URLLib3Session
+
+assert URLLib3Session.send.__module__ == "live_b2_probe"
+Path(os.environ["LIVE_B2_REQUEST_LOG"]).write_text('{"method": "GET"}\\n')
+"""], **recorder.options("observe"), capture_output=True, text=True, check=False, timeout=10)
+    assert run.returncode == 0, run.stderr
+    assert recorder.requests("observe") == [{"method": "GET"}]

@@ -1,3 +1,4 @@
+import hashlib
 import json
 import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -70,7 +71,14 @@ def test_benchmark_reports_cold_reads_and_distinguishes_transformed_bytes(
         return read(**kwargs)
 
     monkeypatch.setattr(s3, "get_object", track_raw)
-    report_dir = tmp_path / "reports"
+    if custom:
+        parent = tmp_path / "physical"
+        parent.mkdir()
+        alias = tmp_path / "alias"
+        alias.symlink_to(parent, target_is_directory=True)
+        report_dir = alias / "reports"
+    else:
+        report_dir = tmp_path / "reports"
     assert main(["benchmark", "sample", "--workers", "1", "--report-dir", str(report_dir), "--json"]) == 0
     capture = capsys.readouterr()
     result = json.loads(capture.out)
@@ -169,6 +177,10 @@ def test_run_round_trip_lists_and_deletes_only_its_files(s3, tmp_path, capsys):
     prefix = run["prefix"]
     assert next(iter(s3.objects)) == prefix + "owner.json"
     assert list(s3.objects)[-1] == prefix + "run.json"
+    assert run["files"] == {
+        "checkpoint.bin": {"size": len(b"checkpoint payload"), "sha256": hashlib.sha256(b"checkpoint payload").hexdigest()},
+        "report.md": {"size": len(b"Report"), "sha256": hashlib.sha256(b"Report").hexdigest()},
+    }
     assert read_run_file("sample", run["run"], "checkpoint.bin") == b"checkpoint payload"
     assert json.loads(read_run_file("sample", run["run"], "run.json"))["items"] == 3
     assert main(["list", "sample", "--json"]) == 0
@@ -282,3 +294,77 @@ def test_independent_http_counts_match_benchmark_with_503_retry(s3, bundles, tmp
     assert data["packed"]["requests"]["label"] == data["raw"]["requests"]["label"] == "measured"
     assert data["packed"]["requests"]["count"] == len(packed)
     assert data["raw"]["requests"]["count"] == len(raw) == 2
+
+
+def test_failed_second_local_report_leaves_no_completed_run(s3, bundles, tmp_path, monkeypatch, capsys):
+    from datetime import UTC, datetime
+
+    from b2_dataset_chunks import runs
+    from b2_dataset_chunks.cli import main
+
+    class Clock:
+        @staticmethod
+        def now(tz):
+            return datetime(2026, 1, 1, tzinfo=UTC)
+
+    monkeypatch.setattr(runs, "datetime", Clock)
+    objects = bundles[False]
+    seed(s3, objects)
+    data = tmp_path / "bucket"
+    store_objects(data, objects)
+    install_transport(monkeypatch, data, tmp_path / "requests")
+    reports = tmp_path / "reports"
+    directory = reports / "benchmark-20260101T000000.000000Z"
+    directory.mkdir(parents=True)
+    markdown = directory / "benchmark.md"
+    markdown.write_bytes(b"existing")
+    assert main(["benchmark", "sample", "--workers", "1", "--report-dir", str(reports), "--json"]) == 2
+    capture = capsys.readouterr()
+    assert "overwrite" in capture.err and not capture.out
+    assert (directory / "benchmark.json").is_file() and markdown.read_bytes() == b"existing"
+    assert not any(key.endswith("/run.json") for key in s3.objects)
+
+
+def test_save_run_refuses_to_publish_a_receipt_after_failed_readback(s3, monkeypatch):
+    from b2_dataset_chunks import save_run
+    from b2_dataset_chunks.storage import StorageError
+
+    put_object = s3.put_object
+
+    def alter(**kwargs):
+        if kwargs["Key"].endswith("/report.md"):
+            kwargs["Body"] = b"changed!"
+        return put_object(**kwargs)
+
+    monkeypatch.setattr(s3, "put_object", alter)
+    with pytest.raises(StorageError, match="SHA-256"):
+        save_run("sample", {"kind": "training"}, {"report.md": b"original"})
+    assert not any(key.endswith("/run.json") for key in s3.objects)
+
+
+@pytest.mark.parametrize("oversized", [False, True])
+def test_read_run_file_rejects_modified_artifacts(s3, monkeypatch, oversized):
+    from b2_dataset_chunks import read_run_file, save_run
+    from b2_dataset_chunks.storage import StorageError
+
+    run = save_run("sample", {"kind": "training"}, {"report.md": b"original"})
+    key = run["prefix"] + "report.md"
+    get_object = s3.get_object
+
+    class NeverRead:
+        def read(self, *args):
+            pytest.fail("Read an oversized run file")
+
+        def close(self):
+            pass
+
+    def alter(**kwargs):
+        response = get_object(**kwargs)
+        if kwargs["Key"] == key and oversized:
+            response.update(Body=NeverRead(), ContentLength=100)
+        return response
+
+    s3.put_object(Bucket="fixture-bucket", Key=key, Body=b"changed!")
+    monkeypatch.setattr(s3, "get_object", alter)
+    with pytest.raises(StorageError, match="size" if oversized else "SHA-256"):
+        read_run_file("sample", run["run"], "report.md")

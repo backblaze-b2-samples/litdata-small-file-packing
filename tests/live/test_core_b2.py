@@ -10,6 +10,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 import pytest
+from live_b2_probe import RequestRecorder
 
 from b2_dataset_chunks.storage import B2Storage, load_config
 
@@ -18,7 +19,7 @@ pytestmark = [
     pytest.mark.skipif(os.getenv("RUN_LIVE_B2_TESTS") != "1", reason="Set RUN_LIVE_B2_TESTS=1 to use B2."),
 ]
 
-DATASETS = ("external", "interrupted", "custom", "mixed")
+DATASETS = ("external", "interrupted", "custom", "mixed", "folder-only")
 CONSOLE = Path(sys.executable).parent / "b2-dataset-chunks"
 PROBE = Path(__file__).resolve().parents[1] / "live_b2_probe.py"
 USER_AGENT = "b2ai-litdata-small-file-packing"
@@ -39,27 +40,12 @@ class LiveB2:
     def __init__(self, storage, work, evidence):
         self.storage, self.work, self.evidence = storage, work, evidence
         self.root = storage.config.root
-        self.startup = work / "startup"
-        self.startup.mkdir()
-        (self.startup / "sitecustomize.py").write_text(
-            f"import sys\nsys.path.insert(0, {str(PROBE.parent)!r})\n"
-            "from live_b2_probe import install\nsys.path.pop(0)\ninstall()\n",
-            encoding="utf-8",
-        )
-
-    def options(self, name, **settings):
-        return {
-            "cwd": self.work,
-            "env": {
-                **os.environ, "PYTHONPATH": str(self.startup), "PYTHON_DOTENV_DISABLED": "1",
-                "TMPDIR": ".", "LIVE_B2_REQUEST_LOG": str(self.work / f"{name}.jsonl"), **settings,
-            },
-        }
+        self.recorder = RequestRecorder(work)
 
     def command(self, *args, log=None):
         name = log or "other-requests"
         result = subprocess.run(
-            [CONSOLE, *args, "--json"], **self.options(name), capture_output=True, text=True, timeout=180,
+            [CONSOLE, *args, "--json"], **self.recorder.options(name), capture_output=True, text=True, timeout=180,
         )
         assert result.returncode == 0, f"{args[0]} failed with exit code {result.returncode}: {result.stderr}"
         return json.loads(result.stdout)
@@ -67,15 +53,11 @@ class LiveB2:
     def read(self, dataset, source=""):
         output = self.work / f"{dataset}-read.json"
         result = subprocess.run(
-            [sys.executable, PROBE, dataset, str(source), output], **self.options(f"{dataset}-read"),
+            [sys.executable, PROBE, dataset, str(source), output], **self.recorder.options(f"{dataset}-read"),
             capture_output=True, text=True, timeout=180,
         )
         assert result.returncode == 0, f"{dataset} reader failed with exit code {result.returncode}"
         return json.loads(output.read_text(encoding="utf-8"))
-
-    def requests(self, name):
-        path = self.work / f"{name}.jsonl"
-        return [json.loads(line) for line in path.read_text(encoding="ascii").splitlines()]
 
     def save(self, name, data):
         if self.evidence is not None:
@@ -135,7 +117,7 @@ def live():
 
 
 @pytest.fixture(scope="module")
-def mixed(live):
+def mixed_folder(live):
     files = {
         "00-first.pdf": b"%PDF-1.4\n1 0 obj\n<< /Type /Catalog >>\nendobj\n%%EOF\n",
         "notes.txt": b"plain text\n",
@@ -152,6 +134,12 @@ def mixed(live):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(body)
     files = {path.relative_to(source).as_posix(): path.read_bytes() for path in source.rglob("*") if path.is_file()}
+    return source, files
+
+
+@pytest.fixture(scope="module")
+def mixed(live, mixed_folder):
+    source, files = mixed_folder
     uploaded = live.command("upload", "mixed", str(source), log="mixed-upload")
     assert uploaded["count"] == len(files)
     packed = live.command("pack", "mixed", "--workers", "2", log="mixed-pack")
@@ -187,7 +175,7 @@ def custom(live):
     return expected, live.read("custom")
 
 
-def test_mixed_folder_upload_pack_and_read_back_every_original_byte(live, mixed):
+def test_mixed_folder_upload_pack_and_read_back_every_original_byte(live, mixed, mixed_folder):
     files, _, observed = mixed
     raw = live.inventory(live.root + "mixed/raw/")
     raw = {key: value for key, value in raw.items() if key not in {"mixed/raw/owner.json", "mixed/raw/upload.json"}}
@@ -196,6 +184,15 @@ def test_mixed_folder_upload_pack_and_read_back_every_original_byte(live, mixed)
     live.save("mixed-items", observed["items"])
     assert raw == {"mixed/raw/" + name: _hash(body) for name, body in files.items()}
     assert [{k: v for k, v in item.items() if k != "checksum"} for item in observed["items"]] == expected
+
+    source, _ = mixed_folder
+    packed = live.command("pack", "folder-only", "--folder", str(source), log="folder-only-pack")
+    directly_packed = live.read("folder-only", source)
+    assert packed["items"] == len(expected)
+    assert directly_packed["items"] == observed["items"]
+    assert live.versions(live.root + "folder-only/v1/")
+    assert all(row["key"].startswith("folder-only/v1/") for row in live.versions(live.root + "folder-only/"))
+    live.save("folder-only-items", directly_packed["items"])
 
 
 def test_external_item_function_batches_grouped_fields_with_two_workers(live, custom):
@@ -217,7 +214,7 @@ def test_from_prefix_preserves_source_objects_through_pack_and_delete(live, mixe
     assert live.command("delete", "external", "--yes")["count"] > 0
     after_delete, versions_after_delete = live.inventory(source), live.versions(source)
     live.save("source-inventories", {"before": before, "after_pack": after_pack, "after_delete": after_delete})
-    live.save("requests-external-pack", live.requests("external-pack"))
+    live.save("requests-external-pack", live.recorder.requests("external-pack"))
     assert before == after_pack == after_delete
     assert versions_before == versions_after_pack == versions_after_delete
 
@@ -226,7 +223,7 @@ def test_all_uploads_and_reads_carry_the_user_agent_including_spawned_workers(li
     files, packed, _ = mixed
     _, custom_read = custom
     phases = ("mixed-upload", "mixed-pack", "mixed-read", "custom-pack", "custom-read")
-    logs = {phase: live.requests(phase) for phase in phases}
+    logs = {phase: live.recorder.requests(phase) for phase in phases}
     for phase, rows in logs.items():
         live.save(f"requests-{phase}", rows)
         assert rows and all(USER_AGENT in row["user_agent"].split() for row in rows)
@@ -246,7 +243,7 @@ def test_all_uploads_and_reads_carry_the_user_agent_including_spawned_workers(li
 def test_benchmark_measures_the_independently_recorded_attempts(live, mixed):
     files, _, _ = mixed
     record = live.command("benchmark", "mixed", "--workers", "2", "--report-dir", str(live.work), log="benchmark")
-    rows = live.requests("benchmark")
+    rows = live.recorder.requests("benchmark")
     live.save("requests-benchmark", rows)
     record.pop("report_dir")
     for field in ("prefix", "packed_prefix", "raw_prefix"):
@@ -274,7 +271,7 @@ def test_sigkill_during_chunk_upload_leaves_no_ready_version_and_retry_uses_new_
     args = ("pack", "interrupted", "--folder", str(folder), "--workers", "1")
     pause = live.work / "chunk-accepted"
     with subprocess.Popen(
-        [CONSOLE, *args, "--json"], **live.options("interrupted-pack", LIVE_B2_PAUSE_AFTER_CHUNK=str(pause)),
+        [CONSOLE, *args, "--json"], **live.recorder.options("interrupted-pack", LIVE_B2_PAUSE_AFTER_CHUNK=str(pause)),
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
     ) as process:
         try:
@@ -291,7 +288,7 @@ def test_sigkill_during_chunk_upload_leaves_no_ready_version_and_retry_uses_new_
     versions = live.versions(live.root + "interrupted/")
     keys = {entry["key"] for entry in versions}
     before = live.command("list", "interrupted")["items"]
-    live.save("requests-interrupted-pack", live.requests("interrupted-pack"))
+    live.save("requests-interrupted-pack", live.recorder.requests("interrupted-pack"))
     live.save("interrupted-objects", versions)
     assert before == [] and "interrupted/v1/owner.json" in keys
     assert any(key.startswith("interrupted/v1/chunk-") for key in keys) and "interrupted/v1/index.json" not in keys

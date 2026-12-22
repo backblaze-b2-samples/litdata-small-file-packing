@@ -228,11 +228,14 @@ class B2Storage:
             self.client.put_object(Bucket=self.config.bucket, Key=key, Body=data, ContentType=content_type)
 
     def upload_file(
-        self, key: str, file: BinaryIO, *, scope: str, sha256: str | None = None,
+        self, key: str, file: BinaryIO, *, scope: str, sha256: str | None = None, single_put: bool = False,
     ) -> None:
         self.require_write_key(key)
         extra = {"Metadata": {"sha256": sha256}} if sha256 is not None else None
         with storage_operation("upload", scope, key=key):
+            if single_put:
+                self.client.put_object(Bucket=self.config.bucket, Key=key, Body=file, **(extra or {}))
+                return
             self.client.upload_fileobj(
                 file, self.config.bucket, key, ExtraArgs=extra,
                 Config=TransferConfig(preferred_transfer_client="classic", use_threads=False),
@@ -250,6 +253,7 @@ class B2Storage:
     @contextmanager
     def open_read(
         self, key: str, *, scope: str, version_id: str | None = None, etag: str | None = None,
+        expected_size: int | None = None,
     ) -> Iterator[BinaryIO | None]:
         with storage_operation("read", scope, key=key):
             arguments = {"VersionId": version_id} if version_id is not None else {}
@@ -266,6 +270,8 @@ class B2Storage:
                     return
                 raise
             with closing(response["Body"]) as body:
+                if expected_size is not None and response.get("ContentLength") != expected_size:
+                    raise StorageError(f"B2 object size differs from the recorded size under prefix {scope!r}.")
                 yield body
 
     def read_bytes(self, key: str, *, scope: str, version_id: str | None = None) -> bytes | None:
