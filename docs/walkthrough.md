@@ -1,113 +1,170 @@
 # BridgeData V2 walkthrough
 
-The default three shards yield 6,039 steps and 17,224 raw objects. A full read
-at the default chunk size takes an estimated 49 cold packed GETs. A warm pass
-can reuse all 19 chunks from disk. See the [storage evidence](evidence.md#read-comparison)
-for the request counts and throughput calculation.
+This example downloads three official BridgeData V2 shards (335,150,767 bytes) and uploads 17,224 small objects. Fetch transfers the shards, prepare decodes each step, upload sends each file, and pack reads the raw objects back before publishing chunks. Benchmark reads the whole dataset both ways. Those steps can take a while. Start with the [small text example](../README.md#quick-start) to try the CLI on a smaller input. See the [measured storage counts](evidence.md).
 
-## 1. Fetch and inspect a shard
+## Before you start
 
-Clone the sample and install dependencies using the
-[quick start](../README.md#quick-start). Follow the [B2 setup guide](setup-b2.md)
-for the app. From the repository root, fetch and inspect the first entry in
-`examples/bridgedata-v2-shards.tsv`.
+Clone the repository and run these commands from its root. Create a scoped key and keep `B2_SAMPLE_ROOT` exported. The examples use the locked Python environment, so `make setup` also installs the BridgeData dependencies. Use a fresh root and new local output directories for a repeat run. [B2 setup](setup-b2.md)
+
+```bash
+make setup
+```
+
+## 1. Fetch verified shards
+
+**Example only**. Download the catalog's pinned shards so the next command can decode verified local files. The fetch script calls [`download_shard`](../examples/bridgedata/fetch.py#L63).
 
 ```bash
 bash examples/fetch.sh
-services/api/.venv/bin/python services/api/scripts/litpack.py inspect-shard --row 1
 ```
 
 **Expected:**
 
-- The fetcher prints a verified TFRecord path under `examples/bridgedata-v2/`.
-  It checks the whole shard against the catalog's size and SHA-256 pins.
-- Local inspection rechecks the pins and lists episodes, steps, a few
-  instructions, the number of kept views per camera, the number of black
-  placeholders omitted, and a sample step's state and action. Inspection is
-  read-only and works without B2 configuration.
+**In the terminal**
 
-Run `pnpm dev` and open `http://localhost:3000`.
+- Fetch reports that each selected shard was verified, including any reused from the cache.
 
-## 2. Create and pack a dataset
+**On disk**
 
-In "Datasets", open "New dataset", enter `bridge-rlds`, leave the chunk
-size at 16 MB, and select "Create and pack". The app imports the first three
-train shards and reuses the first shard from the local example cache.
+- The verified TFRecord files are in `.work/bridgedata/shards/`.
 
-**Expected:**
+## 2. Prepare step folders
 
-- After verifying the shards, the job writes one JPEG per real camera view
-  and one JSON per step, omits black placeholders, and packs v1. JPEG bytes
-  match the source views.
-- B2 holds the raw step objects, the manifest and the packed version.
+**Example only**. Decode the cached shards into ordinary folders, one per robot step. This makes the original JPEG bytes and the step's metadata available to the generic uploader. See [`prepare_shards`](../examples/bridgedata/prepare.py#L33).
 
-**In the app:** Wait for "Overview" to show the finished job and for the
-packed version to list its chunk files.
-
-## 3. Read a packed step
-
-In "Item inspector", enter `0` and select "Read item". The position is the
-location in the packed dataset. The stored index identifies the manifest entry.
+```bash
+.venv/bin/python -m examples.bridgedata.prepare --output-dir .work/bridgedata/steps
+```
 
 **Expected:**
 
-- The inspector shows the retained camera views, and the aggregate checksum matches the raw manifest.
+**In the terminal**
 
-**In the app:** Check "Episode", "Step", "Language instruction", "State", and "Action". The panel shows
-"Checksum matches the raw manifest" and links to "BridgeData V2" and "CC BY 4.0".
+- Prepare reports the number of decoded steps and their destination.
 
-## 4. Compare packed and per-file reads
+**On disk**
 
-On the dataset page, under "Next step:" in "Overview", select the benchmark
-button for v1, choose "All" for the item count to use the full dataset, and
-select "Start run".
+- Each numbered folder contains `step.json` and the JPEGs for cameras present in that step. Known black placeholder views are omitted.
 
-**Expected:**
+## 3. Upload the raw files
 
-- The report compares a cold packed read with one GET per original camera JPEG
-  and one GET per step JSON for the same manifest steps. It shows elapsed time, bytes, and request counts for each side.
-- To calculate MB/s for either side, divide the transferred bytes by elapsed
-  seconds and by 1,000,000.
+**Reusable**. Upload the prepared folder as individual B2 objects so the benchmark has a per-file baseline. See [`upload`](../src/b2_dataset_chunks/cli.py#L91).
 
-**In the app:** Check that the digests for "Packed (LitData chunks)" and
-"One GET per file" match and both checksum mismatch counts are zero.
-
-## 5. Train to predict robot actions
-
-Return to the dataset, select the train button for v1 under "Next step:", and
-choose "Start run" with the defaults. The model takes the camera image,
-robot state, and language instruction for each step streamed from B2.
+```bash
+.venv/bin/b2-dataset-chunks upload bridge .work/bridgedata/steps --prefix "$B2_SAMPLE_ROOT"
+```
 
 **Expected:**
 
-- Training runs on data streamed from B2 and the training loss trends down.
-  The training step serves only as a demonstration of streaming from B2.
+**In the terminal**
 
-**In the app:** Watch the training loss chart and download the checkpoint
-from the completed report.
+- Upload reports the destination prefix, file count, and byte total.
 
-## 6. Check the stored files
+**In B2**
 
-Open "Files" and browse the sample's B2 prefix.
+- Under `${B2_SAMPLE_ROOT}bridge/raw/`, each file has its original relative path. `upload.json` records the completed inventory.
 
-**Expected:**
+## 4. Pack a version
 
-- Raw camera JPEGs and step JSON live in `litdata/raw/bridgedata/bridge-rlds/`. Version files
-  and the raw manifest live in `litdata/optimized/bridge-rlds/`.
-  The runs each have a folder under `litdata/reports/`.
+**Reusable**. Use the completed raw upload. Group each step folder into one item and use the BridgeData item function to flatten its metadata and keep the camera bytes. See [`pack_dataset`](../src/b2_dataset_chunks/packing.py#L216) and [`build_item`](../examples/bridgedata/item.py#L20).
 
-**In the app:** Open the `litdata/` folder if it appears in the browser, then
-check the `raw/`, `optimized/`, and `reports/` folders.
-
-## 7. Delete the sample dataset
-
-After the runs finish, use "Delete dataset" under "Danger zone" on the dataset
-page, then confirm with "Delete".
+```bash
+.venv/bin/b2-dataset-chunks pack bridge --group-by folder --item-fn examples/bridgedata/item.py:build_item --prefix "$B2_SAMPLE_ROOT"
+```
 
 **Expected:**
 
-- The app removes this dataset's raw step objects, packed versions, and run reports,
-  including the checkpoint.
+**In the terminal**
 
-**In the app:** Check that `bridge-rlds` is absent from "Datasets".
-The verified shard cache remains local to this checkout.
+- Pack reports a version, item count, and chunk count. The following commands select the newest ready version automatically. Keep the printed version, such as `v1` on a fresh root, to pin the same data if you pack another version.
+
+**In B2**
+
+- The version prefix contains the chunks, `manifest.json`, `version.json`, and the ready marker `index.json`.
+
+## 5. Inspect an item and export camera files
+
+**Reusable**. Inspect item zero to see what the trainer will receive. Export its byte fields so you can open a camera frame. See [`inspect_item`](../src/b2_dataset_chunks/inspection.py#L32).
+
+```bash
+.venv/bin/b2-dataset-chunks inspect bridge --index 0 --export-dir .work/bridgedata/export --prefix "$B2_SAMPLE_ROOT"
+```
+
+**Expected:**
+
+**In the terminal**
+
+- Inspect lists the resolved version, fields, types, and byte sizes. A nonzero size for an `image_N` field indicates a present camera.
+
+**On disk**
+
+- For each exported field with a nonzero size, open `.work/bridgedata/export/image_N` as a JPEG. Its bytes match `.work/bridgedata/steps/000000/image_N.jpg` for the same camera slot. Empty exports represent missing cameras.
+
+## 6. Compare cold reads
+
+**Reusable**. Read the same inputs from packed chunks and from individual B2 objects so you can compare HTTP requests. This benchmark runs no model. See [`benchmark`](../src/b2_dataset_chunks/benchmark.py#L185).
+
+```bash
+.venv/bin/b2-dataset-chunks benchmark bridge --workers 2 --report-dir .work/bridgedata/reports --prefix "$B2_SAMPLE_ROOT"
+```
+
+**Expected:**
+
+**In the terminal**
+
+- Benchmark reports packed and raw reads and prints the local report directory.
+
+**On disk**
+
+- Open `benchmark.md` in the reported directory under `.work/bridgedata/reports/`. Compare both HTTP request counts and their measurement labels. Check the verification summary for the packed field checksums and raw file hashes.
+- `benchmark.json` in the same directory contains the run receipt.
+
+## 7. Train from the packed version
+
+**Example only**. Read packed items from B2 and train the example to predict robot actions from the primary image, robot state, and instruction. The trainer chooses CUDA if PyTorch detects it, otherwise Apple MPS if available, otherwise CPU. It prints the choice and reason. See [`main`](../examples/bridgedata/train.py#L99) and [`pick_device`](../examples/bridgedata/model.py#L24).
+
+```bash
+.venv/bin/python -m examples.bridgedata.train bridge --report-dir .work/bridgedata/reports --prefix "$B2_SAMPLE_ROOT"
+```
+
+**Expected:**
+
+**In the terminal**
+
+- Training reports which device it selected, where it saved the reports, and that it verified the checkpoint read back from B2.
+
+**On disk**
+
+- Open `training.md` in the reported directory under `.work/bridgedata/reports/`. Check the device, episode splits, and the loss by optimizer step. `training.json` contains the same run's recorded results.
+- Training metrics stay in the local reports and are unsuitable for model benchmarking.
+
+**In B2**
+
+- The completed training run holds `run.json` and `checkpoint.pt`.
+
+## 8. List what is stored
+
+**Reusable**. List completed records for the dataset so you can see which raw upload, version, and runs cleanup will target. See [`list_command`](../src/b2_dataset_chunks/cli.py#L213).
+
+```bash
+.venv/bin/b2-dataset-chunks list bridge --prefix "$B2_SAMPLE_ROOT"
+```
+
+**Expected:**
+
+- The terminal lists a completed raw upload, a packed version, a benchmark run, and a training run under the chosen root.
+
+## 9. Delete the dataset
+
+**Reusable**. Preview permanent deletion of the raw objects, packed version, and run files owned by the sample for this dataset. Review the prefix before confirming at the prompt. See [`delete`](../src/b2_dataset_chunks/cli.py#L228).
+
+```bash
+.venv/bin/b2-dataset-chunks delete bridge --prefix "$B2_SAMPLE_ROOT"
+```
+
+**Expected:**
+
+- The terminal reports how many object versions and delete markers were removed.
+- The owned objects are gone from the dataset prefix. The local shard cache, exports, and reports are still available under `.work/bridgedata/`.
+
+If a command fails, see [If it does not work](setup-b2.md#if-it-does-not-work).

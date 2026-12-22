@@ -1,42 +1,45 @@
-# Run BridgeData on a GPU host
+# Verify BridgeData on a GPU host
 
-Use a Linux x86-64 host with Bash, GNU coreutils, curl, and a CUDA-capable GPU with a driver compatible with the locked PyTorch wheel. The setup checks CUDA from the installed Python project. For the initial one-shard probe, allow 8 GiB of VRAM, 16 GiB of RAM, and 40 GiB of local disk. Check the disk available for the selected workload, including downloads, decoded files, packing, and cold read caches.
+Use a Linux host with Bash, GNU coreutils, curl, and an NVIDIA GPU with a driver compatible with the locked PyTorch build. Allow local disk space for shards, decoded files, packed output, and cold read caches. Run from the repository root.
 
-## Set up and verify
+## Set up the host
 
-Run from a clean checkout of the repository. Follow the [B2 setup guide](../../docs/setup-b2.md) and supply the required B2 variables in the host process. Use a key scoped to a dedicated root of this form, replacing `run-example` with your run name.
+Follow the [B2 setup guide](../../docs/setup-b2.md), substituting this GPU-specific root before creating the scoped key. The wrapper checks the exact slash-terminated shape before running Python. Supply the B2 settings as exported variables on the host.
 
 ```bash
-export B2_SAMPLE_ROOT=litdata/litdata-small-file-packing/run-example/gpu/
+export B2_SAMPLE_ROOT="litdata/litdata-small-file-packing/run-$(date -u +%Y%m%dT%H%M%SZ)/gpu/"
+```
+
+The setup script waits for host initialization when available, installs the locked Python project with uv, chooses local disk-backed caches, and checks that PyTorch sees CUDA. Set `LITDATA_CACHE_DIR` to use a specific cache disk. Set `REPORT_DIR` to override `.local/gpu-reports/`.
+
+```bash
 bash infra/gpu-vm/setup.sh setup
+```
+
+## Verify a workload
+
+Verification checks the driver and CUDA, then probes one pinned shard from a fresh cache. It records fetch, decode, upload, and pack separately. The projection considers whole-shard tiers of 25,000, 50,000, 100,000, and 200,000 steps. The default catalog is too short for those tiers. Extend it with verified shard pins to exercise a full tier.
+
+```bash
 bash infra/gpu-vm/setup.sh verify
 ```
 
-Both commands require the exact slash-terminated GPU root before running Python. Setup waits for host initialization when available, installs the locked Python project with uv, and checks CUDA. Verification records the driver and GPU visible to the host.
+The verifier selects the largest available tier projected to fit the configured 3,600-second preparation deadline. On expiry it stops the active command and its workers. If no tier qualifies, it writes the projection and stops. For a qualifying tier, it verifies cold reads over the full workload, runs one fit epoch on CUDA, and independently reloads the checkpoint declared by the training receipt. [GPU verifier](verify.py), [tier selection and deadlines](../../examples/bridgedata/gpu_preparation.py)
 
-By default, setup selects a writable local disk for the caches. Set `LITDATA_CACHE_DIR` to a writable path on a local disk to control the location of the TorchInductor cache, verified shards, and temporary dataset and benchmark files. Set `REPORT_DIR` to change the report destination from `.local/gpu-reports/`.
-
-## Probe and select a workload
-
-Verification downloads one pinned shard into a fresh cache, decodes it to step folders, uploads those files, and packs them with the example item function. The [preparation probe](../../examples/bridgedata/bridge_probe.py) records the four phases separately, including pinned shard identities and bytes, object counts, steps, and measured times.
-
-The [projection](../../examples/bridgedata/gpu_preparation.py) considers tiers of 25,000, 50,000, 100,000, and 200,000 steps. Each tier uses the shortest leading set of whole shards that meets its target. Projections take the larger of the byte-based and step-based estimates for each phase. The three default pins make all four tiers unavailable. An extended pinned catalog is required for GPU workload verification.
-
-Verification takes the largest available tier projected to fit within 3,600 seconds. It starts with fresh shards and applies one deadline across fetch, decode, upload, and pack. On deadline expiry it interrupts the command so it can stop its workers before verification returns. When no tier qualifies, verification keeps the projection evidence and stops.
-
-To measure the same preparation phases on macOS, activate the locked local Python project and supply a separate scoped B2 root. The probe does not require CUDA.
+To measure the same preparation phases on a local computer without CUDA, use its locked environment and a dedicated root from the setup guide.
 
 ```bash
-.venv/bin/python -m examples.bridgedata.bridge_probe \
-  --prefix "$B2_SAMPLE_ROOT" --report .work/bridge-probe.json
+.venv/bin/python -m examples.bridgedata.bridge_probe --prefix "$B2_SAMPLE_ROOT" --report .work/bridge-probe.json
 ```
 
 ## Reports and cleanup
 
-Open `summary.md` in the report directory for the host checks and logs. The verification command also writes the probe, projection, and workload preparation JSON files. After preparation, the benchmark verifies the packed and raw reads over the full workload. Training runs one fit epoch on CUDA and independently reloads the checkpoint named in the completed B2 receipt. Model metrics and the loss table are in the local training report folder.
+Open `summary.md` in the GPU report directory for host checks and logs. Check `probe.json`, `projection.json`, and, for a qualifying tier, `workload-preparation.json` for the selected shards and phases. `benchmark.json` records read verification, and `training-evidence.json` records the device and checkpoint verification. The training metrics are in the local training report.
 
-The probe and workload receipts record their dataset names as `dataset_id`, including partial preparation. To clean up, use the applicable receipt's dataset name and the same GPU root.
+Each preparation receipt names its B2 dataset as `dataset_id`, including a partial preparation. Use the recorded name and the same root to preview and confirm cleanup. Repeat for each probe or workload dataset you created.
 
 ```bash
-.venv/bin/b2-dataset-chunks delete DATASET --prefix "$B2_SAMPLE_ROOT" --yes
+printf 'Dataset ID from the preparation receipt: '
+read -r SAMPLE_DATASET
+.venv/bin/b2-dataset-chunks delete "$SAMPLE_DATASET" --prefix "$B2_SAMPLE_ROOT"
 ```
