@@ -38,7 +38,7 @@ To probe locally without CUDA, use the locked environment, a dedicated root, and
 
 ## Reports and cleanup
 
-Open `summary.md` in the GPU report directory for host checks and logs. Check `probe.json`, `projection.json`, and, for a qualifying tier, `workload-preparation.json` for the selected shards and phases. `benchmark.json` records read verification, and `training-evidence.json` records the device and checkpoint verification. The training metrics are in the local training report.
+Open `summary.md` in the GPU report directory for host checks and logs. Check `probe.json`, `projection.json`, and, for a qualifying tier, `workload-preparation.json` for the selected shards and phases. `run.json` records read verification, and `training-evidence.json` records the device and checkpoint verification. The training metrics are in the local training report.
 
 After workers stop, use `dataset_id` and `b2_prefix` from each preparation receipt, including partial preparations. Preview and confirm the delete for each probe or workload dataset.
 

@@ -105,7 +105,7 @@ def test_benchmark_reports_cold_reads_and_distinguishes_transformed_bytes(
     assert checks["mode"] == expected_mode
     assert (result["packed"]["sha256"] == result["raw"]["sha256"]) is not custom
     report = Path(result["report_dir"])
-    json_report = (report / "benchmark.json").read_text()
+    json_report = (report / "run.json").read_text()
     record = json.loads(json_report)
     assert record == json.loads(s3.objects[result["prefix"] + "run.json"][0].body)
     markdown = (report / "benchmark.md").read_text()
@@ -352,7 +352,7 @@ def test_failed_second_local_report_leaves_no_completed_run(s3, bundles, tmp_pat
     assert main(["benchmark", "sample", "--workers", "1", "--report-dir", str(reports), "--json"]) == 2
     capture = capsys.readouterr()
     assert "overwrite" in capture.err and not capture.out
-    assert (directory / "benchmark.json").is_file() and markdown.read_bytes() == b"existing"
+    assert (directory / "run.json").is_file() and markdown.read_bytes() == b"existing"
     assert not any(key.endswith("/run.json") for key in s3.objects)
 
 

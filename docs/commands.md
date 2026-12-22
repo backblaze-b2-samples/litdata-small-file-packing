@@ -2,74 +2,261 @@
 
 ## Install
 
-Install the global command as in the [quick start](../README.md#quick-start). Use Python 3.12. Try the command without a persistent installation by asking for help through uvx.
+Use Python 3.12. See the [quick start](../README.md#quick-start) for global installation, or run help without a persistent install.
 
 ```bash
 uvx --python 3.12 --from git+https://github.com/backblaze-b2-samples/litdata-small-file-packing b2-dataset-chunks --help
 ```
 
-From a clone, `make install` installs an editable global command from the checkout. Use `make setup` for the locked local environment, then run commands through `uv run` or call the executable under `.venv/bin/`.
-
-```bash
-make setup
-uv run --locked --no-sync b2-dataset-chunks --help
-```
+From the clone, use `make install` for an editable global command. For the locked project environment and the Python examples, run `make setup` and `source .venv/bin/activate` at the repo root.
 
 ## Core CLI
 
-Set the B2 variables in the [setup guide](setup-b2.md). Pass `--prefix` and `--json` after the subcommand. The prefix overrides `B2_SAMPLE_ROOT`. If you omit the version, inspect and benchmark report the newest ready version they read.
+Configure B2 using the [setup guide](setup-b2.md). Pass subcommand options after the subcommand name.
 
-| Command | Purpose and inputs | Writes to B2 | Main options | Source |
-| --- | --- | --- | --- | --- |
-| `b2-dataset-chunks --help` or `b2-dataset-chunks --version` | Find commands or print the installed version. | None. | No B2 settings needed. Each subcommand also supports `-h` and `--help`. | [`build_parser`](../src/b2_dataset_chunks/cli.py#L285) |
-| `b2-dataset-chunks upload DATASET FOLDER` | Copy original bytes and relative paths from a local folder to use as a raw input or comparison baseline. A retry resumes an incomplete upload only if the inventory matches. | Raw objects, an owner marker, and a completed `upload.json`. | `--include-sensitive-files` allows files the default filter refuses. Use it only for reviewed inputs. | [`upload`](../src/b2_dataset_chunks/cli.py#L93) |
-| `b2-dataset-chunks pack DATASET` | Pack the completed raw upload, or select a source. | A new version with chunks, a manifest, an owner and version record, and the final index. | `--folder DIR` or `--from-prefix PREFIX`. Choose `--group-by file\|stem\|folder` (default `file`). Set a trusted `--item-fn FILE:FUNCTION`, `--workers N` (default 4), or `--chunk-size SIZE` (default `16MB`, LitData size syntax). `--include-sensitive-files` applies to local folders. | [`pack_dataset`](../src/b2_dataset_chunks/packing.py#L233) |
-| `b2-dataset-chunks inspect DATASET [VERSION]` | Read one item and show field names, types, sizes, and scalar previews. | None. | `--index N` starts at zero and defaults to zero. `--export-dir DIR` writes the original file at its relative path or custom byte fields by field name. | [`inspect_item`](../src/b2_dataset_chunks/inspection.py#L20) |
-| `b2-dataset-chunks benchmark DATASET [VERSION]` | Compare full cold packed and per-object reads for a version with a B2 raw source. | Owner marker, benchmark Markdown, and completed run receipt. | `--workers N` defaults to 2 and is capped by item count. `--workers 1` reads in-process. `--report-dir DIR` defaults to `reports/` for local Markdown and JSON. | [`benchmark`](../src/b2_dataset_chunks/benchmark.py#L199) |
-| `b2-dataset-chunks list [DATASET]` | Show ready raw uploads, packed versions and runs, along with unfinished ones. | None. | The dataset argument limits the listing. | [`list_command`](../src/b2_dataset_chunks/cli.py#L221) |
-| `b2-dataset-chunks delete DATASET` | Preview and permanently remove owned object versions and delete markers. | Deletes selected objects. | Use `--version VERSION` or `--run RUN` to limit the target. A nonempty delete needs terminal confirmation or `--yes`. | [`delete`](../src/b2_dataset_chunks/cli.py#L241) |
+### CLI help and version
+
+Find commands or show the installed version. [`build_parser`](../src/b2_dataset_chunks/cli.py#L285)
+
+Usage `b2-dataset-chunks --help` or `b2-dataset-chunks --version`
+
+- `-h, --help` (off) shows help.
+- `--version` (off) shows the installed version.
+
+```bash
+b2-dataset-chunks --help
+```
+
+Writes nothing to B2.
+
+### Upload
+
+Copy original files and relative paths to B2. An incomplete upload can resume if the local inventory matches. [`upload`](../src/b2_dataset_chunks/cli.py#L93)
+
+Usage `b2-dataset-chunks upload DATASET FOLDER [options]`
+
+- `-h, --help` (off) shows help.
+- `--prefix PREFIX` (default `B2_SAMPLE_ROOT`) sets the B2 root.
+- `--json` (off) prints the result as JSON.
+- `--include-sensitive-files` (off) allows inputs such as `.git` and local environment files. Review them before upload.
+
+```bash
+b2-dataset-chunks upload my-data ./my-files
+```
+
+Writes raw files, `owner.json`, and the completed `upload.json` to B2.
+
+### Pack
+
+Pack verified inputs into LitData chunks. Without a source option, pack uses the dataset's completed raw upload. [`pack_dataset`](../src/b2_dataset_chunks/packing.py#L233)
+
+Usage `b2-dataset-chunks pack DATASET [options]`
+
+- `-h, --help` (off) shows help.
+- `--prefix PREFIX` (default `B2_SAMPLE_ROOT`) sets the B2 root.
+- `--json` (off) prints the result as JSON.
+- `--folder DIR` (unset) reads directly from disk. Use at most one source option.
+- `--from-prefix PREFIX` (unset) reads from an existing B2 prefix.
+- `--chunk-size SIZE` (default `16MB`) sets the target chunk size in LitData size syntax.
+- `--workers N` (default `4`) sets the worker count. Each active worker writes its own chunks.
+- `--group-by MODE` (default `file`) groups by `file`, `stem`, or `folder`.
+- `--item-fn FILE:FUNCTION` (unset) runs a trusted local item function.
+- `--include-sensitive-files` (off) allows inputs such as `.git` and local environment files with `--folder`. Review them before packing.
+
+```bash
+b2-dataset-chunks pack my-data
+```
+
+Writes a new version to B2 with `owner.json`, chunks, `manifest.json`, `version.json`, and the final `index.json`.
+
+### Inspect
+
+Read one item and show its fields, types, sizes, and scalar previews. The version defaults to the newest ready version. [`inspect_item`](../src/b2_dataset_chunks/inspection.py#L20)
+
+Usage `b2-dataset-chunks inspect DATASET [VERSION] [options]`
+
+- `-h, --help` (off) shows help.
+- `--prefix PREFIX` (default `B2_SAMPLE_ROOT`) sets the B2 root.
+- `--json` (off) prints the result as JSON.
+- `--index N` (default `0`) selects a zero-based item.
+- `--export-dir DIR` (unset) exports byte fields locally, using the original relative path for default items or field names for custom items.
+
+```bash
+b2-dataset-chunks inspect my-data --index 0
+```
+
+Writes nothing to B2.
+
+### Benchmark
+
+Compare verified cold packed and per-object reads. Use a version made from a raw upload or `--from-prefix`. The version defaults to the newest ready version. [`benchmark`](../src/b2_dataset_chunks/benchmark.py#L199)
+
+Usage `b2-dataset-chunks benchmark DATASET [VERSION] [options]`
+
+- `-h, --help` (off) shows help.
+- `--prefix PREFIX` (default `B2_SAMPLE_ROOT`) sets the B2 root.
+- `--json` (off) prints the result as JSON.
+- `--workers N` (default `2`) sets the packed reader count, capped by item count. One worker reads in-process.
+- `--report-dir DIR` (default `reports`) sets the local destination for `benchmark.md` and `run.json`.
+
+```bash
+b2-dataset-chunks benchmark my-data
+```
+
+Writes `owner.json`, `benchmark.md`, and the completed `run.json` to B2.
+
+### List
+
+Show ready and unfinished uploads, versions, and runs. Omit the dataset to list the configured root. [`list_command`](../src/b2_dataset_chunks/cli.py#L221)
+
+Usage `b2-dataset-chunks list [DATASET] [options]`
+
+- `-h, --help` (off) shows help.
+- `--prefix PREFIX` (default `B2_SAMPLE_ROOT`) sets the B2 root.
+- `--json` (off) prints the result as JSON.
+
+```bash
+b2-dataset-chunks list my-data
+```
+
+Writes nothing to B2.
+
+### Delete
+
+Preview permanent removal of owned object versions and delete markers. Review the preview before confirming. [`delete`](../src/b2_dataset_chunks/cli.py#L241)
+
+Usage `b2-dataset-chunks delete DATASET [options]`
+
+- `-h, --help` (off) shows help.
+- `--prefix PREFIX` (default `B2_SAMPLE_ROOT`) sets the B2 root.
+- `--json` (off) prints the result as JSON.
+- `--version VERSION` (unset) limits deletion to one version. Use at most one of the version and run options.
+- `--run RUN` (unset) limits deletion to one run.
+- `--yes` (off) accepts the preview without a terminal prompt.
+
+```bash
+b2-dataset-chunks delete my-data
+```
+
+Writes nothing to B2. Deletes the selected owned objects.
 
 ### Input rules
 
 - Start dataset names with an ASCII letter or digit. Use up to 128 letters, digits, underscores, or hyphens.
-- Use a nonempty folder of regular files. Symlinks and names that collide after Unicode normalization are refused. Upload reserves top-level `owner.json` and `upload.json` and refuses B2 keys with control characters or more than 1,024 UTF-8 bytes, including the prefix.
-- Groups containing multiple files require `--item-fn`. Inspect exports custom byte fields with filename-safe field names. Scalar-only custom items produce no export files.
-- `--from-prefix` refuses sources inside the target dataset. For its own raw upload, use `pack DATASET`. When the source is another sample raw upload, packing omits its owner and upload records. Every version at a declared object name belongs to the sample. Keep other tools from writing under the sample root.
+- Use a nonempty folder of regular files. The CLI rejects symlinks and names that collide after Unicode normalization. Upload reserves top-level `owner.json` and `upload.json` and rejects B2 keys with control characters or more than 1,024 UTF-8 bytes, including the prefix.
+- Groups with several files require `--item-fn`. Use filename-safe names for custom byte fields you plan to export.
+- A `--from-prefix` source must be outside the target dataset. For its own raw upload, run `pack DATASET`. Packing another sample raw upload skips its owner and upload records. Keep other tools from writing at object names owned by the sample.
 
-Chunk count depends on `--chunk-size` and `--workers`. Each active worker writes its own chunks, so a small input that fits within the size target can produce one chunk per active worker.
+On SIGTERM, upload stops starting transfers and waits for in-flight requests. Give a container at least 30 seconds to stop. An interrupted pack leaves an unfinished version and the next pack allocates a fresh version. Before deleting an unfinished record, check that the writer has stopped. The suggested cleanup for an unfinished raw upload targets the whole dataset.
 
-During an upload, SIGTERM stops new transfers and waits for requests already in flight. Give a container at least 30 seconds to stop.
+In JSON listings, `count`, `bytes`, and `items` cover ready records. The `unfinished` array lists unfinished records. The `ready` and `unfinished_totals` objects give separate record, object, and byte totals.
 
-An interrupted or failed publish leaves an unfinished version that readers cannot open. The next pack allocates a fresh version. A command that is still writing also appears as unfinished in `list`, so check that it has stopped before you delete. Use `list` to see the dataset, version, run, or raw scope, status, current owned objects and bytes, and the delete command. An unfinished raw upload can resume with identical local files. Its delete command targets the whole dataset, so review the preview before confirming.
+## Exit codes and output
 
-The totals for ready and unfinished records are separate. In JSON, `count`, `bytes`, and `items` describe ready records as before. The added `unfinished` array contains unfinished records. `ready` and `unfinished_totals` each give record, object, and byte totals.
+For the core CLI and BridgeData Python commands, exit `0` means success, `1` means a failed operation or declined deletion, `2` means invalid input or configuration, and `130` means a terminal interruption. The core CLI returns `143` on SIGTERM.
 
-## Example commands
+Core subcommands and BridgeData training print one result to stdout, as text by default or JSON with `--json`. Progress and errors go to stderr. Fetch, prepare, and generic training report in text. The GPU wrapper returns nonzero for failed checks and `2` for an invalid mode or root.
 
-Run these from the clone after `make setup`. Local report destinations are printed by the commands that generate them.
+## Generic training example
 
-| Command | Purpose and inputs | Writes to B2 | Main options | Source |
-| --- | --- | --- | --- | --- |
-| `bash examples/bridgedata/fetch.sh` or `.venv/bin/python -m examples.bridgedata.fetch` | Download or verify the pinned BridgeData shards in a local cache. The shell script calls the same Python command. | None. | `--shards N` takes the first N catalog entries, default 3. `--cache-dir DIR` defaults to `.work/bridgedata/shards/`. | [`main`](../examples/bridgedata/fetch.py#L109) |
-| `.venv/bin/python -m examples.bridgedata.prepare` | Decode cached shards into local step folders. | None. | `--output-dir DIR` is required and must be new or empty. Use the same `--shards N` and `--cache-dir DIR` as for fetch. | [`prepare_shards`](../examples/bridgedata/prepare.py#L33) |
-| `.venv/bin/python -m examples.bridgedata.train DATASET [VERSION]` | Train the robot action model from packed BridgeData items and safely reload the stored checkpoint. | Owner marker, checkpoint, and completed run receipt. | `--report-dir DIR` defaults to `reports/` for local reports and the checkpoint. Use `--batch-size N` (64), `--seed N` (0), `--device cpu\|mps\|cuda\|cuda:N`, and either `--max-steps N` (200) or `--full-epoch`. `--prefix` and `--json` work as in the core CLI. | [`main`](../examples/bridgedata/train.py#L172) |
-| `.venv/bin/python examples/generic/train.py DATASET [VERSION]` | Train a small text classifier on packed `text` and `label` fields. The B2 root comes from `B2_SAMPLE_ROOT`. | None. | Omit the version to load the newest ready one. | [Text training script](../examples/generic/train.py) |
-| `.venv/bin/python -m examples.bridgedata.bridge_probe` | Measure fetch, prepare, upload, and pack for one freshly fetched shard by default. | Raw upload and packed version with their owner records. | `--report FILE` is required. `--prefix PREFIX` defaults to `B2_SAMPLE_ROOT`. `--tier N` requires the GPU root and more pinned shards than the included catalog contains. | [`run_probe`](../examples/bridgedata/bridge_probe.py#L57) |
-| `bash infra/gpu-vm/setup.sh setup` | Prepare the locked Python environment and check CUDA on the host. | None. | Requires the exact GPU root shape. | [GPU setup script](../infra/gpu-vm/setup.sh) |
-| `bash infra/gpu-vm/setup.sh verify` | Probe preparation and, if a tier qualifies, benchmark and train on it. | Probe data and the selected workload's raw data, packed version, benchmark, and checkpoint. | Requires the exact GPU root shape. | [GPU verification](../infra/gpu-vm/verify.py) |
+Train a small classifier on packed `text` and `label` fields. The root comes from `B2_SAMPLE_ROOT` and the version defaults to the newest ready version. [Text training script](../examples/generic/train.py)
 
-See the [GPU host guide](../infra/gpu-vm/README.md) for prerequisites, report locations, and cleanup.
+Usage `python examples/generic/train.py DATASET [VERSION] [options]`
 
-## Exit codes and JSON
+- `-h, --help` (off) shows help.
 
-| Exit | Core CLI and BridgeData Python commands |
-| --- | --- |
-| `0` | Success, including help and the core version display. |
-| `1` | An operation failed, such as a storage error, or the deletion prompt was declined. |
-| `2` | Invalid arguments or configuration. |
-| `130` | Interrupted from the terminal. |
-| `143` | The core CLI stopped on `SIGTERM`. |
+```bash
+python examples/generic/train.py support-pairs
+```
 
-For the core subcommands and BridgeData training, `--json` writes one successful result object to stdout. Progress and errors go to stderr. With text output, the successful result is a human-readable summary. Fetch and prepare report in text. The preparation probe writes its JSON to the requested report file.
+Writes nothing to B2.
 
-The generic training example uses positional arguments and text output. The GPU wrapper returns a nonzero status for failed checks and uses exit `2` for an invalid mode or root.
+## BridgeData-only commands
+
+### Fetch shards
+
+Download or verify pinned shards in the local cache. [`main`](../examples/bridgedata/fetch.py#L109)
+
+Usage `python -m examples.bridgedata.fetch [options]` or `bash examples/bridgedata/fetch.sh [options]`
+
+- `-h, --help` (off) shows help.
+- `--shards N` (default `3`) selects the first N catalog shards.
+- `--cache-dir DIR` (default `.work/bridgedata/shards` in the clone) sets the shard directory.
+
+```bash
+python -m examples.bridgedata.fetch
+```
+
+Writes nothing to B2.
+
+### Prepare step folders
+
+Decode cached shards into local step folders. Use the shard count and cache directory from fetch. [`prepare_shards`](../examples/bridgedata/prepare.py#L33)
+
+Usage `python -m examples.bridgedata.prepare --output-dir DIR [options]`
+
+- `-h, --help` (off) shows help.
+- `--output-dir DIR` (required) sets a new or empty destination for the step folders.
+- `--shards N` (default `3`) selects the first N catalog shards.
+- `--cache-dir DIR` (default `.work/bridgedata/shards` in the clone) sets the shard directory.
+
+```bash
+python -m examples.bridgedata.prepare --output-dir .work/bridgedata/steps
+```
+
+Writes nothing to B2.
+
+### Train on BridgeData
+
+Train on packed BridgeData items and safely reload the stored checkpoint. The version defaults to the newest ready version. [`main`](../examples/bridgedata/train.py#L173)
+
+Usage `python -m examples.bridgedata.train DATASET [VERSION] [options]`
+
+- `-h, --help` (off) shows help.
+- `--prefix PREFIX` (default `B2_SAMPLE_ROOT`) sets the B2 root.
+- `--report-dir DIR` (default `reports`) sets the local report and checkpoint directory.
+- `--batch-size N` (default `64`) sets the batch size.
+- `--seed N` (default `0`) sets the random seed.
+- `--device DEVICE` (automatic) accepts `cpu`, `mps`, `cuda`, or `cuda:N`. Automatic selection checks CUDA, MPS, then CPU.
+- `--json` (off) prints the result as JSON.
+- `--epochs N` (default `4`) caps the number of fit epochs.
+- `--max-steps N` (unset) optionally caps the total optimizer steps across epochs.
+
+```bash
+python -m examples.bridgedata.train bridge --epochs 1
+```
+
+Writes `owner.json`, the selected `checkpoint.pt`, and the completed `run.json` to B2.
+
+### Probe preparation
+
+Measure fetch, prepare, upload, and pack. The probe writes its JSON to the requested report file. [`run_probe`](../examples/bridgedata/bridge_probe.py#L57)
+
+Usage `python -m examples.bridgedata.bridge_probe --report FILE [options]`
+
+- `-h, --help` (off) shows help.
+- `--report FILE` (required) sets the local JSON output path.
+- `--tier N` (unset) selects a GPU workload of `25000`, `50000`, `100000`, or `200000` steps. A tier requires the scoped GPU root and an expanded pinned catalog. Without a tier, the probe uses one fresh shard.
+- `--prefix PREFIX` (default `B2_SAMPLE_ROOT` from the environment) sets the B2 root.
+
+```bash
+python -m examples.bridgedata.bridge_probe --report .work/bridge-probe.json
+```
+
+Writes the raw upload and packed version with their owner and completion records to B2.
+
+### GPU host setup and verification
+
+Set up the locked environment and check CUDA, or verify preparation, benchmarking, and training for a qualifying tier. Use the scoped GPU root described in the [GPU host guide](../infra/gpu-vm/README.md). [GPU wrapper](../infra/gpu-vm/setup.sh)
+
+Usage `bash infra/gpu-vm/setup.sh [setup|verify]`
+
+- `setup` (default) prepares the host and checks CUDA.
+- `verify` runs the workload on the prepared host.
+
+```bash
+bash infra/gpu-vm/setup.sh setup
+bash infra/gpu-vm/setup.sh verify
+```
+
+Writes probe data and the qualifying workload's raw and packed data, benchmark receipt, and training checkpoint and receipt to B2 during verification. Setup writes nothing to B2.

@@ -11,10 +11,18 @@ def _run(tmp_path, *args):
     return train.main(["example", "--prefix", "sample/test/", "--report-dir", str(tmp_path), *args])
 
 
-@pytest.mark.parametrize("flags", [("--max-steps", "1", "--full-epoch"), ("--batch-size", "0"), ("--device", "bogus")])
+@pytest.mark.parametrize("flags", [("--epochs", "0"), ("--max-steps", "0"), ("--batch-size", "0"), ("--device", "bogus")])
 def test_train_rejects_invalid_arguments(tmp_path, capsys, flags):
     assert _run(tmp_path, *flags) == 2
     assert "error:" in capsys.readouterr().err.lower()
+
+
+def test_training_duration_defaults_to_four_epochs_without_a_step_cap():
+    from examples.bridgedata.train import _parser
+
+    args = _parser().parse_args(["example"])
+    assert args.epochs == 4
+    assert args.max_steps is None
 
 
 def test_train_reports_how_to_pack_an_incompatible_dataset(tmp_path, capsys, monkeypatch):
@@ -65,7 +73,7 @@ def test_train_keeps_metrics_local_and_verifies_the_readback(
     monkeypatch.setattr(train, "open_dataset", open_dataset)
     monkeypatch.setattr(train, "check_item", check_item)
     flags = () if mode == "text" else ("--json",)
-    assert _run(tmp_path, "--max-steps", "1", "--device", "cpu", *flags) == int(mode == "corrupt")
+    assert _run(tmp_path, "--epochs", "2", "--max-steps", "1", "--device", "cpu", *flags) == int(mode == "corrupt")
     out = capsys.readouterr()
     assert "Using CPU because it was requested." in out.err
     assert "Reading metadata" in out.err
@@ -92,6 +100,9 @@ def test_train_keeps_metrics_local_and_verifies_the_readback(
             assert f"{len(checkpoint):,} bytes" in out.out and receipt["prefix"] in out.out
         local = json.loads((report_dir / "training.json").read_text())
         assert local["held_out_mse"] >= 0 and len(local["losses"]) == 1
+        assert local["parameters"] == receipt["parameters"] == {
+            "batch_size": 64, "epochs": 2, "max_steps": 1, "lr": 0.003, "seed": 0,
+        }
         assert "## Held-out evaluation" in (report_dir / "training.md").read_text()
         assert checked == list(range(len(training_items)))
 

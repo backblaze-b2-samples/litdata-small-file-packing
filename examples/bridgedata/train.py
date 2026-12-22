@@ -63,16 +63,17 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--seed", type=int, default=0, help="Random seed (default: 0).")
     parser.add_argument("--device", type=_device, help="Training device: cpu, mps, cuda, or cuda:N.")
     parser.add_argument("--json", action="store_true", help="Write the successful result as JSON.")
-    duration = parser.add_mutually_exclusive_group()
-    duration.add_argument("--max-steps", type=_positive, default=200, help="Maximum optimizer steps (default: 200).")
-    duration.add_argument("--full-epoch", action="store_true", help="Train for one full epoch.")
+    parser.add_argument("--epochs", type=_positive, default=training.DEFAULT_EPOCHS, help="Maximum fit epochs (default: %(default)s).")
+    parser.add_argument("--max-steps", type=_positive, help="Optional cap on total optimizer steps.")
     return parser
 
 
 def render_report(result: dict) -> str:
     """Render local training results as Markdown."""
     parameters = result["parameters"]
-    mode = "One full fit epoch" if parameters["full_epoch"] else f"Step limit {parameters['max_steps']:,}"
+    mode = f"Epoch limit {parameters['epochs']:,}"
+    if parameters["max_steps"] is not None:
+        mode += f", step limit {parameters['max_steps']:,}"
     selected = result["selected_epoch"]
     model_mse, baseline_mse = result["held_out_mse"], result["baseline_mse"]
     comparison = "the same as" if model_mse == baseline_mse else "below" if model_mse < baseline_mse else "above"
@@ -147,8 +148,8 @@ def _train(args: argparse.Namespace, dataset) -> dict:
     result = training.train(
         dataset, dataset_id=args.dataset, version=dataset.packed_version, workdir=directory,
         verify_item=partial(check_item, dataset),
-        batch_size=args.batch_size, seed=args.seed, device=args.device, max_steps=args.max_steps,
-        full_epoch=args.full_epoch, on_progress=partial(emit, progress=True),
+        batch_size=args.batch_size, seed=args.seed, device=args.device, epochs=args.epochs,
+        max_steps=args.max_steps, on_progress=partial(emit, progress=True),
     )
     checkpoint = result["checkpoint_path"]
     local = {**result, "checkpoint_path": checkpoint.name}

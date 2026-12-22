@@ -249,7 +249,7 @@ def benchmark(
     def write_reports(receipt: dict) -> None:
         run = receipt["run"]
         export_files(report_dir, {
-            f"{run}/benchmark.json": encode_json(receipt, indent=2) + b"\n",
+            f"{run}/run.json": encode_json(receipt, indent=2) + b"\n",
             f"{run}/benchmark.md": markdown,
         })
 

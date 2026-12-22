@@ -2,13 +2,18 @@
 
 Pack any folder of files into LitData chunks on [Backblaze B2 Cloud Storage](https://www.backblaze.com/sign-up/ai-cloud-storage?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-litdata-small-file-packing), then stream the items into your Python training code. The CLI accepts arbitrary file types and keeps each file's relative path and bytes by default. BridgeData V2 is the realistic example. It groups robot camera images and step metadata for PyTorch training.
 
-**Your own folder: one command.** Run `b2-dataset-chunks pack my-data --folder ./my-files --prefix "$B2_SAMPLE_ROOT"` after setup. [Pack your own data](docs/adapt.md)
+**Your own folder: one command.** Run `b2-dataset-chunks pack my-data --folder ./my-files` after setup.
 
 | Part | What to reuse |
 | --- | --- |
 | [CLI and Python library](src/b2_dataset_chunks/) | Pack, inspect, stream, compare reads, and clean up your datasets. |
 | [Small text example](examples/generic/files/) | Try the CLI with short support messages and label files. |
 | [BridgeData V2 example](examples/bridgedata/) | Fetch and decode the shards, build robot-step items, and train the example model. |
+
+## Which guide do I need?
+
+- [Use your own data](docs/adapt.md) to pack a folder, customize items, and load them in your training code.
+- [Complete BridgeData V2 walkthrough](docs/walkthrough.md) to run the packed versus raw read comparison and train the example model.
 
 ## Example output
 
@@ -44,9 +49,9 @@ cd litdata-small-file-packing
 Pack the example directly from disk. Each text or label file becomes one item. Inspect the new version, export its first file to a fresh directory, and list what is ready in B2.
 
 ```bash
-b2-dataset-chunks pack support-files --folder examples/generic/files --prefix "$B2_SAMPLE_ROOT"
-b2-dataset-chunks inspect support-files --index 0 --export-dir "$(mktemp -d)" --prefix "$B2_SAMPLE_ROOT"
-b2-dataset-chunks list support-files --prefix "$B2_SAMPLE_ROOT"
+b2-dataset-chunks pack support-files --folder examples/generic/files
+b2-dataset-chunks inspect support-files --index 0 --export-dir "$(mktemp -d)"
+b2-dataset-chunks list support-files
 ```
 
 Open the export directory shown in the terminal. Item zero is `001.json`, the JSON label for the first support message. To keep the text and label together in one item, follow the [custom item example](docs/adapt.md#2-build-your-own-item).
@@ -58,12 +63,10 @@ Try the loader on `support-files` before deleting it. Run this from the clone wi
 ```bash
 uv sync --locked --python 3.12
 .venv/bin/python - <<'PY'
-import os
-
 from litdata import StreamingDataLoader
 from b2_dataset_chunks import open_dataset
 
-dataset = open_dataset("support-files", prefix=os.environ["B2_SAMPLE_ROOT"])
+dataset = open_dataset("support-files")
 loader = StreamingDataLoader(dataset, batch_size=4, num_workers=0, collate_fn=list)
 batch = next(iter(loader))
 print([(item["path"], len(item["data"])) for item in batch])
@@ -77,7 +80,7 @@ Each default item has `path` (str), `data` (bytes), `index` (int), and `checksum
 When you're done, preview deletion of the B2 objects this sample owns for `support-files` and confirm at the prompt. The exported copy stays on disk.
 
 ```bash
-b2-dataset-chunks delete support-files --prefix "$B2_SAMPLE_ROOT"
+b2-dataset-chunks delete support-files
 ```
 
 ## Benchmark your own data
@@ -85,9 +88,9 @@ b2-dataset-chunks delete support-files --prefix "$B2_SAMPLE_ROOT"
 `pack --folder` writes only the packed version to B2. `benchmark` rejects it because there are no raw objects to read. For a per-file baseline, upload your folder and pack the completed raw upload. Replace `my-data` and `./my-files` with your dataset name and folder.
 
 ```bash
-b2-dataset-chunks upload my-data ./my-files --prefix "$B2_SAMPLE_ROOT"
-b2-dataset-chunks pack my-data --prefix "$B2_SAMPLE_ROOT"
-b2-dataset-chunks benchmark my-data --prefix "$B2_SAMPLE_ROOT"
+b2-dataset-chunks upload my-data ./my-files
+b2-dataset-chunks pack my-data
+b2-dataset-chunks benchmark my-data
 ```
 
 ## When to use it
@@ -119,8 +122,6 @@ Match the configured bucket and root to the application key, including the trail
 ## Docs and license
 
 - [Commands and other ways to install](docs/commands.md)
-- [Pack and train on your own data](docs/adapt.md)
-- [BridgeData V2 walkthrough](docs/walkthrough.md)
 - [B2 bucket and key setup](docs/setup-b2.md)
 - [Architecture](ARCHITECTURE.md) and [verification](docs/verification.md)
 

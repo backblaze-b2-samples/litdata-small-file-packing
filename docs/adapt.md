@@ -7,24 +7,24 @@ Install the CLI and configure B2 as in the [quick start](../README.md#quick-star
 Run this command with the path to your folder in place of `examples/generic/files`. The CLI reads it recursively and stores each file's relative path and bytes. It writes a packed version to B2 directly.
 
 ```bash
-b2-dataset-chunks pack own-files --folder examples/generic/files --prefix "$B2_SAMPLE_ROOT"
+b2-dataset-chunks pack own-files --folder examples/generic/files
 ```
 
 Use inspect to see the fields in the first item and export the original file to a new directory.
 
 ```bash
-b2-dataset-chunks inspect own-files --index 0 --export-dir "$(mktemp -d)" --prefix "$B2_SAMPLE_ROOT"
+b2-dataset-chunks inspect own-files --index 0 --export-dir "$(mktemp -d)"
 ```
 
-If you need a raw-object comparison for this folder, use [upload and pack](commands.md#core-cli) to create a version with raw objects in B2.
+If you need a raw-object comparison for this folder, use [upload](commands.md#upload) and [pack](commands.md#pack) to create a version with raw objects in B2.
 
 ## 2. Build your own item
 
 The example folder pairs each `NNN.txt` message with a `NNN.json` label like `{"label": "billing"}`. Group by `stem` to bring files with the same stem and parent together. The example function returns the message as `text` and its class ID as `label`. [`build_item`](../examples/generic/item.py)
 
 ```bash
-b2-dataset-chunks pack support-pairs --folder examples/generic/files --group-by stem --item-fn examples/generic/item.py:build_item --prefix "$B2_SAMPLE_ROOT"
-b2-dataset-chunks inspect support-pairs --prefix "$B2_SAMPLE_ROOT"
+b2-dataset-chunks pack support-pairs --folder examples/generic/files --group-by stem --item-fn examples/generic/item.py:build_item
+b2-dataset-chunks inspect support-pairs
 ```
 
 For a different shape, pass a top-level `build_item(files: list[Path]) -> dict` from your own Python file. It receives temporary copies of the group's files by basename. Return a nonempty flat dictionary using the same keys and exact types for each item. Use UTF-8 `str`, `bytes`, signed 64-bit `int`, or finite `float`. The packer reserves `index`, `checksum`, and `packed_checksum`. Use trusted code because it can access your environment.
@@ -146,7 +146,7 @@ Use a slash-terminated source in the same bucket and outside the target dataset'
 ```bash
 printf 'Existing B2 source prefix: '
 read -r SOURCE_PREFIX
-b2-dataset-chunks pack existing-files --from-prefix "$SOURCE_PREFIX" --prefix "$B2_SAMPLE_ROOT"
+b2-dataset-chunks pack existing-files --from-prefix "$SOURCE_PREFIX"
 ```
 
 Cleanup preserves the external source. The sample owns every version at each object name it declares, so keep other tools from writing under the sample root.
@@ -156,7 +156,7 @@ Cleanup preserves the external source. The sample owns every version at each obj
 Run each delete only for the dataset you created. Check the preview before confirming.
 
 ```bash
-b2-dataset-chunks delete own-files --prefix "$B2_SAMPLE_ROOT"
-b2-dataset-chunks delete support-pairs --prefix "$B2_SAMPLE_ROOT"
-b2-dataset-chunks delete existing-files --prefix "$B2_SAMPLE_ROOT"
+b2-dataset-chunks delete own-files
+b2-dataset-chunks delete support-pairs
+b2-dataset-chunks delete existing-files
 ```

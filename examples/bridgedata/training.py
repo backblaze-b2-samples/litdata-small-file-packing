@@ -25,7 +25,7 @@ from .rlds import MAX_JPEG_BYTES
 
 STD_FLOOR = 1e-6
 GRIPPER_THRESHOLD = 0.5
-MAX_EPOCHS = 20
+DEFAULT_EPOCHS = 4
 PATIENCE = 3
 SPLITS = ("fit", "validation", "held_out")
 MAX_FRAME_DIMENSION = 2048
@@ -262,16 +262,16 @@ def train(
     workdir: Path,
     verify_item: Callable[[dict], None],
     batch_size: int = 64,
-    max_steps: int = 200,
-    full_epoch: bool = False,
+    epochs: int = DEFAULT_EPOCHS,
+    max_steps: int | None = None,
     lr: float = 3e-3,
     seed: int = 0,
     device: str | torch.device | None = None,
     on_progress: Callable[[str], None] | None = None,
 ) -> dict:
     """Shuffle each fit pass and save the checkpoint with the lowest validation loss."""
-    if batch_size < 1 or (not full_epoch and max_steps < 1):
-        raise ValueError("Batch size and optimizer step limit must be positive")
+    if batch_size < 1 or epochs < 1 or (max_steps is not None and max_steps < 1):
+        raise ValueError("Batch size, epochs, and any optimizer step limit must be positive")
     report = on_progress if on_progress is not None else (lambda _: None)
     chosen_device, device_reason = cloning.pick_device(device)
     report(device_reason)
@@ -311,9 +311,11 @@ def train(
     next_gpu_sample = 0.0
     best_loss, best_epoch, best_weights = float("inf"), 0, None
     steps_per_epoch = ceil(len(fit_steps) / batch_size)
-    total = steps_per_epoch if full_epoch else min(max_steps, MAX_EPOCHS * steps_per_epoch)
+    total = epochs * steps_per_epoch
+    if max_steps is not None:
+        total = min(total, max_steps)
 
-    for epoch in range(1, (1 if full_epoch else MAX_EPOCHS) + 1):
+    for epoch in range(1, epochs + 1):
         report(f"Starting training epoch {epoch}.")
         model.train()
         epoch_started = perf_counter()
@@ -378,7 +380,7 @@ def train(
         "selected_epoch": best_epoch, "excluded_no_primary_view": len(steps) - sum(map(len, eligible.values())),
         "train_loss_curve": train_curve, "validation_loss_curve": validation_curve, **evaluation,
         "device": chosen_device.type, "device_reason": device_reason, "steps": len(losses),
-        "parameters": {"batch_size": batch_size, "max_steps": max_steps, "full_epoch": full_epoch, "lr": lr, "seed": seed},
+        "parameters": {"batch_size": batch_size, "epochs": epochs, "max_steps": max_steps, "lr": lr, "seed": seed},
         "items_per_second": fit_items / fit_seconds, "epoch_seconds": epoch_seconds,
         "losses": losses, "checkpoint_path": checkpoint,
     }
