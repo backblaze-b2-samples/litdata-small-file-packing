@@ -67,6 +67,7 @@ services/api/data/
 
 # Local-only working area (machine/user-specific)
 .local/
+.work/
 
 # Downloaded BridgeData V2 example frames
 examples/bridgedata-v2/

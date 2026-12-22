@@ -1,0 +1,54 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "b2-dataset-chunks"
+version = "0.1.0"
+description = "Pack small files into LitData chunks on Backblaze B2, then stream them into PyTorch training."
+readme = "README.md"
+requires-python = ">=3.12,<3.13"
+license = "MIT"
+license-files = ["LICENSE"]
+dependencies = [
+    "boto3>=1.44.13",
+    # Pinned exactly: the B2 transport boundary is verified against this version.
+    "litdata==0.2.76",
+    "python-dotenv>=1.2.4",
+    "torch>=2.15.0",
+]
+
+[project.optional-dependencies]
+bridgedata = [
+    "numpy>=2.5.5",
+    "pillow>=13.0.0",
+]
+
+[project.scripts]
+b2-dataset-chunks = "b2_dataset_chunks.cli:main"
+
+[dependency-groups]
+dev = [
+    "pytest>=8.0.0",
+    "ruff>=0.17.6",
+]
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/b2_dataset_chunks"]
+
+[tool.hatch.build.targets.sdist]
+include = ["src", "README.md", "LICENSE"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "--strict-markers"
+markers = ["live: contacts a real B2 bucket; opt in with RUN_LIVE_B2_TESTS=1"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 100
+extend-exclude = ["services"]
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "T20", "SIM", "RUF"]
+ignore = ["E501"]
