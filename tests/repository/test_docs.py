@@ -1,6 +1,8 @@
 import re
 import subprocess
 import sys
+import xml.etree.ElementTree as ET
+from itertools import pairwise
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
@@ -183,6 +185,22 @@ def test_walkthrough_steps_have_command_source_mark_and_checks():
         if not re.search(r"^- \S", expected, re.M):
             problems.append(f"{name}: missing Expected bullets")
     assert not problems, "\n".join(problems)
+
+
+def test_walkthrough_diagram_commands_match_steps():
+    walkthrough = _read(DOCS / "walkthrough.md")
+    commands = [
+        line.strip() for block in FENCE.findall(walkthrough)
+        for line in block.splitlines()[1:-1] if INVOCATION.search(line)
+    ]
+    diagram = ET.parse(DOCS / "walkthrough.svg")
+    labels = ("".join(element.itertext()).strip() for element in diagram.iter("{http://www.w3.org/2000/svg}text"))
+    numbered_commands = [
+        (int(number), command) for number, command in pairwise(labels)
+        if number.isdecimal() and (INVOCATION.search(command) or command.startswith("bash "))
+    ]
+    assert len(commands) == len(STEPS)
+    assert sorted(numbered_commands) == list(enumerate(commands, start=1))
 
 
 def test_readme_word_and_faq_limits():

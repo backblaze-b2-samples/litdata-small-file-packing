@@ -2,6 +2,12 @@
 
 This example downloads three official BridgeData V2 shards (335,150,767 bytes) and uploads 17,224 small objects. Fetch transfers the shards, prepare decodes each step, upload sends each file, and pack reads the raw objects back before publishing chunks. Benchmark reads the whole dataset both ways. Those steps can take a while. Start with the [small text example](../README.md#quick-start) to try the CLI on a smaller input. See the [measured storage counts](evidence.md).
 
+The numbers match the steps below, with dashed orange arrows for BridgeData-specific work and solid blue arrows for reusable operations.
+
+![Nine steps from fetching BridgeData shards to packing, reading, training on, and deleting the dataset in Backblaze B2](walkthrough.svg)
+
+The first pack in a fresh root creates `v1`.
+
 ## Before you start
 
 Clone the repository and run these commands from its root. Create a scoped key and keep `B2_SAMPLE_ROOT` exported. The examples use the locked Python environment, so `make setup` also installs the BridgeData dependencies. Use a fresh root and new local output directories for a repeat run. [B2 setup](setup-b2.md)
