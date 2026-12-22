@@ -5,6 +5,7 @@ import json
 import shutil
 import sys
 from collections.abc import Callable
+from contextlib import redirect_stderr, redirect_stdout
 from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from tempfile import TemporaryDirectory
@@ -17,8 +18,9 @@ from .local_files import hash_file
 from .storage import InputError, StorageError, encode_json
 
 GROUPS = "groups.json"
+BUILT_ITEMS = "built-items"
+USER_OUTPUT = "item-output"
 _LAYOUT = "item-layout.json"
-_CHECKSUMS = "item-checksums"
 _FAILURES = "item-error-*"
 DEFAULT_FIELDS = {"path": "text", "data": "file", "index": "int", "checksum": "text"}
 
@@ -166,7 +168,11 @@ def _build_custom(work: Path, source: list[str], paths: list[Path], entry: dict)
         filename, name = source
         sys.path.insert(0, str(Path(filename).parent))
         try:
-            item = _load_item_function(filename, name)(materialized)
+            with (
+                (work / USER_OUTPUT).open("a", encoding="utf-8", errors="replace", buffering=1) as output,
+                redirect_stdout(output), redirect_stderr(output),
+            ):
+                item = _load_item_function(filename, name)(materialized)
         except BaseException as error:
             raise _user_error(error, filename, entry) from None
         finally:
@@ -184,10 +190,7 @@ def _build_custom(work: Path, source: list[str], paths: list[Path], entry: dict)
                 f"{_item_label(entry)}, field {changed!r}: expected {expected.get(changed, 'absent')}, "
                 f"got {layout.get(changed, 'absent')}. Keep the same fields and types for every item."
             )
-        checksum = packed_checksum(item)
-        with (work / _CHECKSUMS).open("ab", buffering=0) as log:
-            log.write(f"{entry['index']} {checksum}\n".encode())
-        return {**dict(sorted(item.items())), "packed_checksum": checksum}
+        return {**dict(sorted(item.items())), "packed_checksum": packed_checksum(item)}
 
 
 def build_item(position: int, *, work: str) -> dict:
@@ -204,7 +207,12 @@ def build_item(position: int, *, work: str) -> dict:
             (path,) = paths
             item = {"path": entry["files"][0]["path"], "data": path.read_bytes()}
         _verify_inputs(paths, entry["files"])
-        return wrap_item({**item, "index": position, "checksum": entry["checksum"]})
+        wrapped = wrap_item({**item, "index": position, "checksum": entry["checksum"]})
+        size = sum(file["size"] for file in entry["files"])
+        checksum = item.get("packed_checksum", "-")
+        with (work_path / BUILT_ITEMS).open("ab", buffering=0) as log:
+            log.write(f"{position} {size} {checksum}\n".encode("ascii"))
+        return wrapped
     except StorageError as error:
         (work_path / f"item-error-{position:08x}").write_text(str(error), encoding="utf-8")
         raise StorageError("Item packing failed.") from None
@@ -216,8 +224,8 @@ def worker_failure(work: Path) -> str | None:
 
 
 def finish_custom_records(work: Path, entries: list[dict]) -> dict:
-    lines = (work / _CHECKSUMS).read_text(encoding="ascii").splitlines()
-    digests = dict(line.split() for line in lines)
+    lines = (work / BUILT_ITEMS).read_text(encoding="ascii").splitlines()
+    digests = {position: digest for position, _, digest in map(str.split, lines)}
     if len(lines) != len(entries) or set(digests) != {str(entry["index"]) for entry in entries}:
         raise StorageError("Incomplete packed checksum inventory.")
     for entry in entries:

@@ -185,3 +185,64 @@ def test_readback_rejects_changed_custom_value(custom_bundle):
                "score": 999, "pixel": b"photo0", "weight": 0.0, "caption": "0"}
     with pytest.raises(StorageError, match="packed checksum"):
         verify_item(changed, entry, custom=True)
+
+
+def test_pack_forwards_only_user_output_to_stderr(s3, tmp_path, capfd):
+    from b2_dataset_chunks.cli import main
+
+    folder = tmp_path / "input"
+    folder.mkdir()
+    (folder / "a.txt").touch()
+    path = tmp_path / "item.py"
+    path.write_text(
+        "import sys\n"
+        "def build_item(files):\n"
+        "    sys.stdout.write('user stdout: ' + files[0].name + '\\n')\n"
+        "    sys.stderr.write('user stderr\\n')\n"
+        "    raise ValueError('private-exception-content')\n"
+    )
+    assert main(["pack", "demo", "--folder", str(folder), "--item-fn", f"{path}:build_item", "--json"]) == 1
+    result = capfd.readouterr()
+    assert result.out == ""
+    assert "user stdout: a.txt\n" in result.err
+    assert "user stderr\n" in result.err
+    assert "ValueError at line 5" in result.err
+    assert "Traceback" not in result.err and "private-exception-content" not in result.err
+
+
+def test_packing_reports_work_completed_before_optimizer_exits(s3, tmp_path, capfd, monkeypatch):
+    from b2_dataset_chunks.cli import Reporter, main
+
+    folder = tmp_path / "input"
+    folder.mkdir()
+    (folder / "a.txt").write_bytes(b"a")
+    (folder / "z.txt").write_bytes(b"zz")
+    path = tmp_path / "item.py"
+    release = tmp_path / "continue-packing"
+    path.write_text(
+        "from pathlib import Path\n"
+        "from time import monotonic, sleep\n"
+        "def build_item(files):\n"
+        "    if files[0].name == 'z.txt':\n"
+        "        deadline = monotonic() + 4\n"
+        f"        release = Path({str(release)!r})\n"
+        "        while not release.exists() and monotonic() < deadline:\n"
+        "            sleep(0.01)\n"
+        "        if not release.exists():\n"
+        "            raise TimeoutError\n"
+        "    return {'data': files[0].read_bytes()}\n"
+    )
+    progress = Reporter.progress
+
+    def observe(self, label, count, total, size, total_bytes=None):
+        progress(self, label, count, total, size, total_bytes)
+        if (label, count, total) == ("Building items", 1, 2):
+            release.touch()
+
+    monkeypatch.setattr(Reporter, "progress", observe)
+    assert main(["pack", "demo", "--folder", str(folder), "--item-fn", f"{path}:build_item",
+                 "--workers", "1", "--json"]) == 0
+    result = capfd.readouterr()
+    assert json.loads(result.out)["items"] == 2
+    assert "Building items 0 of 2, 0 of 3 bytes" in result.err
+    assert "Building items 2 of 2, 3 of 3 bytes" in result.err

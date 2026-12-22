@@ -2,11 +2,13 @@ import os
 import signal
 import subprocess
 import sys
+from collections.abc import Callable
 from contextlib import suppress
 from functools import partial
 from pathlib import Path
 from time import monotonic, sleep
 
+from .items import BUILT_ITEMS, USER_OUTPUT, worker_failure
 from .litdata_io import read_index
 from .storage import StorageError
 
@@ -38,7 +40,8 @@ def _stop_group(child: subprocess.Popen) -> None:
 
 
 def run_optimizer(
-    work: Path, *, items: int, chunk_bytes: int, workers: int, quiet: bool = False,
+    work: Path, *, items: int, chunk_bytes: int, workers: int, quiet: bool,
+    raw_bytes: int, report: Callable[[str, int, int, int, int], None], note: Callable[[str], None],
 ) -> tuple[bytes, dict]:
     """Run one ordered optimizer in its own session and verify exit completeness."""
     env = {
@@ -47,17 +50,35 @@ def run_optimizer(
         "DATA_OPTIMIZER_CACHE_FOLDER": str(work / "optimizer-chunks"),
         "DATA_OPTIMIZER_DATA_CACHE_FOLDER": str(work / "optimizer-data"),
     }
-    child = subprocess.Popen(
-        [sys.executable, "-m", "b2_dataset_chunks.optimizer", str(work),
-         str(items), str(chunk_bytes), str(min(workers, items))],
-        env=env, stdout=subprocess.DEVNULL if quiet else 2,
-        stderr=subprocess.DEVNULL if quiet else None, start_new_session=True,
-    )
-    try:
-        code = child.wait()
-    finally:
-        _stop_group(child)
-    from .items import worker_failure
+    report("Building items", 0, items, 0, raw_bytes)
+    with (work / BUILT_ITEMS).open("a+", encoding="ascii") as built, (work / USER_OUTPUT).open(
+        "a+", encoding="utf-8",
+    ) as messages:
+        child = subprocess.Popen(
+            [sys.executable, "-m", "b2_dataset_chunks.optimizer", str(work),
+             str(items), str(chunk_bytes), str(min(workers, items))],
+            env=env, stdout=subprocess.DEVNULL if quiet else 2,
+            stderr=subprocess.DEVNULL if quiet else None, start_new_session=True,
+        )
+        try:
+            count = size = 0
+            code = None
+            while True:
+                for line in messages:
+                    note(line.rstrip("\n"))
+                previous = count
+                for line in built:
+                    _, item_size, _ = line.split()
+                    count += 1
+                    size += int(item_size)
+                if count != previous:
+                    report("Building items", count, items, size, raw_bytes)
+                if code is not None:
+                    break
+                with suppress(subprocess.TimeoutExpired):
+                    code = child.wait(timeout=0.25)
+        finally:
+            _stop_group(child)
 
     if failure := worker_failure(work):
         raise StorageError(failure)

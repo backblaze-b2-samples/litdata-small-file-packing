@@ -249,6 +249,7 @@ def pack_dataset(
             note(f"Packing {len(items):,} items, {raw_bytes:,} raw bytes for prefix {scope.prefix!r}.")
             index_body, index = run_optimizer(
                 work, items=len(items), chunk_bytes=chunk_bytes, workers=workers, quiet=function is not None,
+                raw_bytes=raw_bytes, report=report, note=note,
             )
             fields = finish_custom_records(work, items) if function is not None else DEFAULT_FIELDS
             manifest = {

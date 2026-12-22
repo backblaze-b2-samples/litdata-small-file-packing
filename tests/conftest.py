@@ -6,18 +6,25 @@ import pytest
 from fake_s3 import FakeS3
 
 
+def _live_b2(request):
+    return request.node.get_closest_marker("live") is not None and os.getenv("RUN_LIVE_B2_TESTS") == "1"
+
+
 @pytest.fixture(autouse=True)
-def isolate_b2(monkeypatch, tmp_path):
+def isolate_b2(monkeypatch, tmp_path, request):
+    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
+    if _live_b2(request):
+        return
     for name in tuple(os.environ):
         if name.startswith("B2_"):
             monkeypatch.delenv(name)
     monkeypatch.chdir(tmp_path)
-    monkeypatch.setenv("PYTHON_DOTENV_DISABLED", "1")
 
 
 @pytest.fixture(autouse=True)
-def deny_external_network(monkeypatch):
-    install_network_guard(monkeypatch)
+def deny_external_network(monkeypatch, request):
+    if not _live_b2(request):
+        install_network_guard(monkeypatch)
 
 
 def install_network_guard(monkeypatch):
