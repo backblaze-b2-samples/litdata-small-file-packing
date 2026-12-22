@@ -9,6 +9,12 @@ STEP_FLAGS = ("is_first", "is_last", "is_terminal")
 _TEXT_FIELDS = ("episode", "shard", "instruction")
 _INT_FIELDS = ("step", "record")
 _VECTORS = ("state", "action")
+ITEM_TYPES = {
+    **dict.fromkeys(_TEXT_FIELDS, str),
+    **dict.fromkeys((*_INT_FIELDS, *STEP_FLAGS, "camera_mask"), int),
+    **{f"{field}_{i}": float for field in _VECTORS for i in range(7)},
+    **{f"image_{i}": bytes for i in range(len(CAMERA_FILES))},
+}
 
 
 def build_item(files: list[Path]) -> dict:
