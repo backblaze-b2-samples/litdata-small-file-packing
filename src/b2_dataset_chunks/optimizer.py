@@ -16,16 +16,18 @@ from .storage import StorageError
 def _group_exists(group: int) -> bool:
     try:
         os.killpg(group, 0)
-    except ProcessLookupError:
+    except (ProcessLookupError, PermissionError):
+        # macOS can deny the probe when only unreaped processes remain.
         return False
     return True
 
 
 def _stop_group(child: subprocess.Popen) -> None:
+    child.poll()
     if not _group_exists(child.pid):
         child.wait()
         return
-    with suppress(ProcessLookupError):
+    with suppress(ProcessLookupError, PermissionError):
         os.killpg(child.pid, signal.SIGTERM)
     deadline = monotonic() + 2
     while monotonic() < deadline:
@@ -34,7 +36,7 @@ def _stop_group(child: subprocess.Popen) -> None:
             break
         sleep(0.03)
     else:
-        with suppress(ProcessLookupError):
+        with suppress(ProcessLookupError, PermissionError):
             os.killpg(child.pid, signal.SIGKILL)
     child.wait()
 

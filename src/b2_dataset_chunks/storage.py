@@ -144,8 +144,8 @@ def decode_json(body: bytes | str):
     return json.loads(body, object_pairs_hook=_unique_fields)
 
 
-def encode_json(data: dict) -> bytes:
-    return json.dumps(data, ensure_ascii=False, allow_nan=False).encode("utf-8")
+def encode_json(data: dict, *, indent: int | None = None) -> bytes:
+    return json.dumps(data, ensure_ascii=False, allow_nan=False, indent=indent).encode("utf-8")
 
 
 def transfer_many[T](

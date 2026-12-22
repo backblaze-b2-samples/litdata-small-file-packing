@@ -3,6 +3,7 @@ from collections import defaultdict
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
 from itertools import batched
+from shlex import quote
 from typing import Literal
 
 from .storage import (
@@ -212,7 +213,10 @@ class Catalog:
                 continue
             if record is not None:
                 return scope, record
-        raise InputError(f"No ready version found under prefix {prefix!r}.")
+        raise InputError(
+            f"No ready version found under prefix {prefix!r}. "
+            f"Run b2-dataset-chunks list {dataset} --prefix {quote(self.root)} to see available versions."
+        )
 
     def plan_delete(
         self, dataset: str, *, version: str | None = None, run: str | None = None,

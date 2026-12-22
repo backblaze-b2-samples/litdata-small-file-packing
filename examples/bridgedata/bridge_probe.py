@@ -127,9 +127,9 @@ def run_probe(report_path: Path, *, prefix: str, tier: int | None = None) -> dic
 
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--report", required=True, type=Path)
-    parser.add_argument("--tier", type=int, choices=GPU_TIERS)
-    parser.add_argument("--prefix", default=os.getenv("B2_SAMPLE_ROOT", ""))
+    parser.add_argument("--report", required=True, type=Path, help="Write the JSON probe report to this file.")
+    parser.add_argument("--tier", type=int, choices=GPU_TIERS, help="Measure the preparation workload for this GPU tier.")
+    parser.add_argument("--prefix", default=os.getenv("B2_SAMPLE_ROOT", ""), help="B2 root prefix. Overrides B2_SAMPLE_ROOT.")
     args = parser.parse_args(argv)
     try:
         run_probe(args.report, prefix=args.prefix, tier=args.tier)

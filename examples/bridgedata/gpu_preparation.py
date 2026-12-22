@@ -98,14 +98,15 @@ def project_gpu_tiers(catalog: tuple[BridgeShard, ...], probe: dict) -> tuple[li
 
 def _stop(child: subprocess.Popen) -> None:
     # The packing CLI handles SIGTERM and reaps its optimizer in the separate session.
-    with suppress(ProcessLookupError):
+    child.poll()
+    with suppress(ProcessLookupError, PermissionError):
         os.killpg(child.pid, signal.SIGTERM)
     try:
         child.communicate(timeout=5)
     except subprocess.TimeoutExpired:
         pass
     finally:
-        with suppress(ProcessLookupError):
+        with suppress(ProcessLookupError, PermissionError):
             os.killpg(child.pid, signal.SIGKILL)
         child.wait()
 

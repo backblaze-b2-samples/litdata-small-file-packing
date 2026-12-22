@@ -40,7 +40,7 @@ def discover_files(folder: Path, *, include_sensitive: bool = False) -> tuple[li
     try:
         mode = folder.lstat().st_mode
     except (FileNotFoundError, NotADirectoryError) as error:
-        raise InputError(f"Could not open input folder {str(folder)!r} ({error.strerror}).") from None
+        raise InputError(f"Could not open input folder {str(folder)!r} ({error.strerror}). Check the path.") from None
     if stat.S_ISLNK(mode):
         raise InputError("Input folder is a symlink.")
     if not stat.S_ISDIR(mode):

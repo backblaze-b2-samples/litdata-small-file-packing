@@ -1,11 +1,10 @@
 import json
 import math
-import runpy
 import sys
 from collections import Counter
 from pathlib import Path
 
-from streaming_transport import install_transport, store_objects
+from streaming_transport import install_transport, run_spawn_reader, store_objects
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "examples" / "generic"
 
@@ -37,12 +36,17 @@ def test_support_examples_upload_pack_and_train(s3, tmp_path, monkeypatch, capfd
     assert "Staging 0 of 48" in packed.err and "Staging 48 of 48" in packed.err
 
     data = tmp_path / "objects"
-    store_objects(data, {key: versions[0].body for key, versions in s3.objects.items()})
+    objects = {key: versions[0].body for key, versions in s3.objects.items()}
+    store_objects(data, objects)
     install_transport(monkeypatch, data, tmp_path / "requests")
-    monkeypatch.setattr(sys, "argv", [str(trainer), "support", result["version"]])
-    runpy.run_path(str(trainer), run_name="__main__")
-
-    epochs = capfd.readouterr().out.splitlines()
+    output = tmp_path / "export"
+    assert main(["inspect", "support", "--export-dir", str(output), "--json"]) == 0
+    inspected = capfd.readouterr()
+    assert json.loads(inspected.out)["exported"] == []
+    assert "Nothing to export" in inspected.err and not output.exists()
+    run, _ = run_spawn_reader(tmp_path, objects, trainer.read_text(), "support", result["version"])
+    assert run.returncode == 0, run.stderr
+    epochs = run.stdout.splitlines()
     losses = []
     for index, line in enumerate(epochs, start=1):
         prefix = f"Epoch {index} loss "
@@ -50,3 +54,25 @@ def test_support_examples_upload_pack_and_train(s3, tmp_path, monkeypatch, capfd
         losses.append(float(line.removeprefix(prefix)))
     assert len(losses) >= 3 and all(map(math.isfinite, losses))
     assert losses[-1] < losses[0]
+
+
+def test_generic_training_configures_persistent_workers(monkeypatch):
+    import pytest
+
+    from examples.generic import train
+
+    class Ready(Exception):
+        pass
+
+    dataset = object()
+
+    def check_loader(source, **options):
+        assert source is dataset
+        assert options["num_workers"] == 2 and options["persistent_workers"] is True
+        raise Ready
+
+    monkeypatch.setattr(sys, "argv", ["train.py", "support"])
+    monkeypatch.setattr(train, "open_dataset", lambda *args: dataset)
+    monkeypatch.setattr(train, "StreamingDataLoader", check_loader)
+    with pytest.raises(Ready):
+        train.main()

@@ -14,7 +14,6 @@ from .conftest import rlds_jpeg
 
 @pytest.fixture
 def packed_steps(s3, write_step, tmp_path, monkeypatch, capfd):
-
     folder = tmp_path / "steps"
     folder.mkdir()
     expected = []
@@ -52,7 +51,7 @@ def test_pack_and_export_prepared_step_folders(packed_steps, tmp_path):
 
 @pytest.mark.parametrize("change", [{"instruction": "changed instruction"}, {"image_0": rlds_jpeg(160)}],
                          ids=["instruction", "jpeg"])
-def test_training_refuses_changed_first_pass_payload(packed_steps, tmp_path, monkeypatch, capsys, change):
+def test_training_refuses_changed_first_pass_payload(packed_steps, tmp_path, monkeypatch, capfd, change):
     from examples.bridgedata import train
 
     dataset = open_dataset("fixture", shuffle=False)
@@ -65,7 +64,7 @@ def test_training_refuses_changed_first_pass_payload(packed_steps, tmp_path, mon
     monkeypatch.setattr(type(dataset), "__next__", altered)
     monkeypatch.setattr(train, "open_dataset", lambda *_args, **_kwargs: dataset)
     assert train.main(["fixture", "--device", "cpu", "--report-dir", str(tmp_path)]) == 1
-    assert "failed packed checksum verification" in capsys.readouterr().err
+    assert "failed packed checksum verification" in capfd.readouterr().err
     assert not list(tmp_path.glob("training-*/checkpoint.pt"))
 
 
@@ -83,8 +82,7 @@ def test_inspect_exports_to_a_directory_created_with_mktemp(s3, tmp_path, monkey
     scratch.mkdir()
     alias = tmp_path / "linked-scratch"
     alias.symlink_to(scratch, target_is_directory=True)
-    monkeypatch.setenv("TMPDIR", str(alias))
-    output = Path(subprocess.check_output(["mktemp", "-d"], text=True).strip())
+    output = Path(subprocess.check_output(["mktemp", "-d", str(alias / "export.XXXXXX")], text=True).strip())
     assert output.parent == alias
     assert main(["inspect", "support-files", "--index", "0", "--export-dir", str(output)]) == 0
     assert (output / "message.txt").read_bytes() == original

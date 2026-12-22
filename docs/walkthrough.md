@@ -48,7 +48,7 @@ bash examples/fetch.sh
 
 ## 3. Upload the raw files
 
-**Reusable**. Upload the prepared folder as individual B2 objects so the benchmark has a per-file baseline. See [`upload`](../src/b2_dataset_chunks/cli.py#L91).
+**Reusable**. Upload the prepared folder as individual B2 objects so the benchmark has a per-file baseline. See [`upload`](../src/b2_dataset_chunks/cli.py#L92).
 
 ```bash
 .venv/bin/b2-dataset-chunks upload bridge .work/bridgedata/steps --prefix "$B2_SAMPLE_ROOT"
@@ -66,7 +66,7 @@ bash examples/fetch.sh
 
 ## 4. Pack a version
 
-**Reusable**. Use the completed raw upload. Group each step folder into one item and use the BridgeData item function to flatten its metadata and keep the camera bytes. See [`pack_dataset`](../src/b2_dataset_chunks/packing.py#L216) and [`build_item`](../examples/bridgedata/item.py#L20).
+**Reusable**. Use the completed raw upload. Group each step folder into one item and use the BridgeData item function to flatten its metadata and keep the camera bytes. See [`pack_dataset`](../src/b2_dataset_chunks/packing.py#L232) and [`build_item`](../examples/bridgedata/item.py#L20).
 
 ```bash
 .venv/bin/b2-dataset-chunks pack bridge --group-by folder --item-fn examples/bridgedata/item.py:build_item --prefix "$B2_SAMPLE_ROOT"
@@ -84,7 +84,7 @@ bash examples/fetch.sh
 
 ## 5. Inspect an item and export camera files
 
-**Reusable**. Inspect item zero to see what the trainer will receive. Export its byte fields so you can open a camera frame. See [`inspect_item`](../src/b2_dataset_chunks/inspection.py#L32).
+**Reusable**. Inspect item zero to see what the trainer will receive. Export its byte fields so you can open a camera frame. See [`inspect_item`](../src/b2_dataset_chunks/inspection.py#L20).
 
 ```bash
 .venv/bin/b2-dataset-chunks inspect bridge --index 0 --export-dir .work/bridgedata/export --prefix "$B2_SAMPLE_ROOT"
@@ -125,7 +125,7 @@ bash examples/fetch.sh
 
 ## 7. Train from the packed version
 
-**Example only**. Predict robot actions from the primary image, robot state, and instruction. The trainer chooses CUDA, Apple MPS, or CPU in that order and prints why. See [`main`](../examples/bridgedata/train.py#L137) and [`pick_device`](../examples/bridgedata/model.py#L24).
+**Example only**. Predict robot actions from the primary image, robot state, and instruction. The trainer chooses CUDA, Apple MPS, or CPU in that order and prints why. See [`main`](../examples/bridgedata/train.py#L136) and [`pick_device`](../examples/bridgedata/model.py#L24).
 
 ```bash
 .venv/bin/python -m examples.bridgedata.train bridge --report-dir .work/bridgedata/reports --prefix "$B2_SAMPLE_ROOT"
@@ -148,7 +148,7 @@ bash examples/fetch.sh
 
 ## 8. List what is stored
 
-**Reusable**. List completed records for the dataset so you can see which raw upload, version, and runs cleanup will target. See [`list_command`](../src/b2_dataset_chunks/cli.py#L213).
+**Reusable**. List completed records for the dataset so you can see which raw upload, version, and runs cleanup will target. See [`list_command`](../src/b2_dataset_chunks/cli.py#L214).
 
 ```bash
 .venv/bin/b2-dataset-chunks list bridge --prefix "$B2_SAMPLE_ROOT"
@@ -160,7 +160,7 @@ bash examples/fetch.sh
 
 ## 9. Delete the dataset
 
-**Reusable**. Preview permanent deletion of the raw objects, packed version, and run files owned by the sample for this dataset. Review the prefix before confirming at the prompt. See [`delete`](../src/b2_dataset_chunks/cli.py#L228).
+**Reusable**. Preview permanent deletion of the raw objects, packed version, and run files owned by the sample for this dataset. Review the prefix before confirming at the prompt. See [`delete`](../src/b2_dataset_chunks/cli.py#L229).
 
 ```bash
 .venv/bin/b2-dataset-chunks delete bridge --prefix "$B2_SAMPLE_ROOT"

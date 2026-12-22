@@ -227,16 +227,13 @@ def list_command(args: argparse.Namespace, catalog: Catalog, reporter: Reporter)
 
 
 def delete(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:
-    if args.version is not None:
-        prefix = catalog.version_scope(args.dataset, args.version).prefix
-    elif args.run is not None:
-        prefix = catalog.run_scope(args.dataset, args.run).prefix
-    else:
-        prefix = catalog.dataset_prefix(args.dataset)
-    reporter.note(f"Checking object versions under prefix {prefix!r}.")
+    reporter.note("Checking object versions.")
     removal = catalog.plan_delete(args.dataset, version=args.version, run=args.run)
-    count, size = removal.count, removal.bytes
-    reporter.note(f"Permanently delete {count:,} object versions and delete markers, {size:,} bytes under prefix {prefix!r}.")
+    prefix, count, size = removal.prefix, removal.count, removal.bytes
+    summary = f"{count:,} object versions and delete markers, {size:,} bytes under prefix {prefix!r}."
+    empty = f"Nothing to delete under prefix {prefix!r}."
+    if count or args.json:
+        reporter.note(f"Permanently delete {summary}" if count else empty)
     for item in removal.kept:
         reporter.note(f"Keep {item.target!r} ({item.reason}, {item.count:,} entries, {item.bytes:,} bytes).")
     for dependency in removal.dependencies:
@@ -246,7 +243,7 @@ def delete(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Re
             raise StorageError("Deletion requires a terminal for confirmation or --yes.")
         emit("Proceed with permanent deletion? [y/N] ", stderr=True, end="")
         if sys.stdin.readline().strip().casefold() not in {"y", "yes"}:
-            raise StorageError("Deletion declined.")
+            raise StorageError("Deletion declined. Nothing was deleted.")
     if count:
         reporter.progress("Deleting", 0, count, 0, size)
         catalog.execute_delete(
@@ -257,7 +254,7 @@ def delete(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Re
             "prefix": prefix, "count": count, "bytes": size,
             "kept": [asdict(item) for item in removal.kept], "dependencies": removal.dependencies,
         },
-        f"Deleted {count:,} object versions and delete markers, {size:,} bytes under prefix {prefix!r}.",
+        f"Deleted {summary}" if count else empty,
     )
 
 
@@ -271,45 +268,45 @@ def add_command(commands, name, help_text, handler) -> argparse.ArgumentParser:
 
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(prog=COMMAND, allow_abbrev=False)
-    parser.add_argument("--version", action="version", version=f"{COMMAND} {version(COMMAND)}")
+    parser.add_argument("--version", action="version", version=f"{COMMAND} {version(COMMAND)}", help="Show the installed version.")
     commands = parser.add_subparsers(dest="command", required=True)
 
     upload_parser = add_command(commands, "upload", "Upload original files from a folder.", upload)
-    upload_parser.add_argument("dataset")
-    upload_parser.add_argument("folder", type=Path)
+    upload_parser.add_argument("dataset", help="Dataset name for the raw upload.")
+    upload_parser.add_argument("folder", type=Path, help="Local folder of files to upload.")
     upload_parser.add_argument("--include-sensitive-files", action="store_true", help="Allow .git and local environment files.")
 
     pack_parser = add_command(commands, "pack", "Pack verified source files into LitData chunks.", pack)
-    pack_parser.add_argument("dataset")
+    pack_parser.add_argument("dataset", help="Dataset name for the new packed version.")
     source = pack_parser.add_mutually_exclusive_group()
     source.add_argument("--folder", type=Path, help="Read a local folder directly.")
     source.add_argument("--from-prefix", help="Read objects under an existing B2 prefix.")
-    pack_parser.add_argument("--chunk-size", type=_chunk_size, default="16MB")
-    pack_parser.add_argument("--workers", type=_workers, default=4)
-    pack_parser.add_argument("--group-by", choices=["file", "stem", "folder"], default="file")
+    pack_parser.add_argument("--chunk-size", type=_chunk_size, default="16MB", help="Target chunk size (default: 16MB).")
+    pack_parser.add_argument("--workers", type=_workers, default=4, help="Each worker writes its own chunks (default: 4).")
+    pack_parser.add_argument("--group-by", choices=["file", "stem", "folder"], default="file", help="Group input files by file, stem, or folder.")
     pack_parser.add_argument("--item-fn", metavar="FILE:FUNCTION", help="Run a trusted local Python item function.")
     pack_parser.add_argument("--include-sensitive-files", action="store_true", help="Allow .git and local environment files with --folder.")
 
     inspect_parser = add_command(commands, "inspect", "Read one packed item and optionally export its files.", inspect)
-    inspect_parser.add_argument("dataset")
-    inspect_parser.add_argument("version", nargs="?")
-    inspect_parser.add_argument("--index", type=int, default=0)
-    inspect_parser.add_argument("--export-dir", type=Path)
+    inspect_parser.add_argument("dataset", help="Packed dataset name.")
+    inspect_parser.add_argument("version", nargs="?", help="Packed version (default: newest ready version).")
+    inspect_parser.add_argument("--index", type=int, default=0, help="Zero-based item index (default: 0).")
+    inspect_parser.add_argument("--export-dir", type=Path, help="Write the item's byte fields to this local directory.")
 
     benchmark_parser = add_command(commands, "benchmark", "Compare verified cold packed and per-object reads.", benchmark_command)
-    benchmark_parser.add_argument("dataset")
-    benchmark_parser.add_argument("version", nargs="?")
-    benchmark_parser.add_argument("--workers", type=_workers, default=2)
-    benchmark_parser.add_argument("--report-dir", type=Path, default=Path("reports"))
+    benchmark_parser.add_argument("dataset", help="Packed dataset name.")
+    benchmark_parser.add_argument("version", nargs="?", help="Packed version (default: newest ready version).")
+    benchmark_parser.add_argument("--workers", type=_workers, default=2, help="Packed-read workers (default: 2).")
+    benchmark_parser.add_argument("--report-dir", type=Path, default=Path("reports"), help="Local report directory (default: reports).")
 
     list_parser = add_command(commands, "list", "List raw uploads, ready versions, and completed runs.", list_command)
-    list_parser.add_argument("dataset", nargs="?")
+    list_parser.add_argument("dataset", nargs="?", help="Limit the listing to one dataset.")
 
     delete_parser = add_command(commands, "delete", "Preview and permanently delete owned object versions.", delete)
-    delete_parser.add_argument("dataset")
+    delete_parser.add_argument("dataset", help="Dataset whose owned objects can be removed.")
     target = delete_parser.add_mutually_exclusive_group()
-    target.add_argument("--version")
-    target.add_argument("--run")
+    target.add_argument("--version", help="Limit deletion to one packed version.")
+    target.add_argument("--run", help="Limit deletion to one run ID.")
     delete_parser.add_argument("--yes", action="store_true", help="Accept the deletion preview without prompting.")
     return parser
 

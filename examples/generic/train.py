@@ -24,13 +24,13 @@ def word_counts(texts: list[str]) -> torch.Tensor:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("dataset")
-    parser.add_argument("version", nargs="?")
+    parser.add_argument("dataset", help="Packed support dataset name.")
+    parser.add_argument("version", nargs="?", help="Packed version (default: newest ready version).")
     args = parser.parse_args()
 
     torch.manual_seed(0)
     dataset = open_dataset(args.dataset, args.version)
-    loader = StreamingDataLoader(dataset, batch_size=6, num_workers=0)
+    loader = StreamingDataLoader(dataset, batch_size=6, num_workers=2, persistent_workers=True)
     model = nn.Linear(FEATURES, 3)
     optimizer = torch.optim.Adam(model.parameters(), lr=0.05)
     criterion = nn.CrossEntropyLoss()

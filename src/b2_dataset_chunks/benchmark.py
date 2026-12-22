@@ -218,7 +218,7 @@ def benchmark(
         "mode": "raw_digest_match" if portable else "independent",
         "summary": (
             "Verified matching raw-file digests over every item." if portable else
-            "Some original bytes could not be reconstructed from the packed fields. "
+            "The item function changed or left out original bytes, so the packed and raw reads were verified independently. "
             "The packed read matches every manifest packed_checksum, and the raw read matches every raw file hash."
         ),
     }
@@ -234,7 +234,10 @@ def benchmark(
 
     def write_reports(receipt: dict) -> None:
         run = receipt["run"]
-        export_files(report_dir, {f"{run}/benchmark.json": encode_json(receipt), f"{run}/benchmark.md": markdown})
+        export_files(report_dir, {
+            f"{run}/benchmark.json": encode_json(receipt, indent=2) + b"\n",
+            f"{run}/benchmark.md": markdown,
+        })
 
     receipt = publish_run(catalog, dataset, record, {"benchmark.md": markdown}, before_publish=write_reports)
     return {**receipt, "report_dir": str((report_dir / receipt["run"]).absolute())}

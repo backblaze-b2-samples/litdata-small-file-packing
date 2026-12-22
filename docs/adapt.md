@@ -46,24 +46,33 @@ training_project="$(mktemp -d)"
   cd "$training_project"
   uv init --bare --python 3.12
   uv add git+https://github.com/backblaze-b2-samples/litdata-small-file-packing
-  uv run python - <<'PY'
+  cat > train.py <<'PY'
 import torch
 from litdata import StreamingDataLoader
 
 from b2_dataset_chunks import open_dataset
 
-dataset = open_dataset("support-pairs", shuffle=True)
-loader = StreamingDataLoader(dataset, batch_size=4, num_workers=0)
-batch = next(iter(loader))
-lengths = torch.tensor([[len(text)] for text in batch["text"]], dtype=torch.float32)
-model = torch.nn.Linear(1, 3)
-optimizer = torch.optim.SGD(model.parameters(), lr=0.001)
-loss = torch.nn.functional.cross_entropy(model(lengths), batch["label"])
-loss.backward()
-optimizer.step()
+
+def main():
+    dataset = open_dataset("support-pairs", shuffle=True)
+    loader = StreamingDataLoader(dataset, batch_size=4, num_workers=2, persistent_workers=True)
+    batch = next(iter(loader))
+    lengths = torch.tensor([[len(text)] for text in batch["text"]], dtype=torch.float32)
+    model = torch.nn.Linear(1, 3)
+    optimizer = torch.optim.SGD(model.parameters(), lr=0.001)
+    loss = torch.nn.functional.cross_entropy(model(lengths), batch["label"])
+    loss.backward()
+    optimizer.step()
+
+
+if __name__ == "__main__":
+    main()
 PY
+  uv run python train.py
 )
 ```
+
+The script and main guard let workers start through multiprocessing on macOS. With `persistent_workers=True`, workers start once and stay alive across epochs. Convert `bytes` fields to tensors using an item `transform` or the loader's `collate_fn`.
 
 For another model, keep `open_dataset` and the LitData loader, and adapt the fields, batching, and training loop. [`open_dataset`](../src/b2_dataset_chunks/__init__.py)
 

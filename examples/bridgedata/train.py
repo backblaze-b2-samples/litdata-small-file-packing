@@ -9,8 +9,7 @@ from pathlib import Path
 from pickle import UnpicklingError
 from tempfile import NamedTemporaryFile, mkdtemp
 
-import b2_dataset_chunks
-from b2_dataset_chunks import open_dataset, read_run_file, save_run
+from b2_dataset_chunks import check_item, open_dataset, read_run_file, save_run
 
 from . import training
 from ._cli import emit
@@ -56,17 +55,17 @@ def _device(value: str) -> str:
 
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("dataset")
-    parser.add_argument("version", nargs="?")
+    parser.add_argument("dataset", help="Packed BridgeData dataset name.")
+    parser.add_argument("version", nargs="?", help="Packed version (default: newest ready version).")
     parser.add_argument("--prefix", help="B2 root prefix. Overrides B2_SAMPLE_ROOT.")
-    parser.add_argument("--report-dir", type=Path, default=Path("reports"))
-    parser.add_argument("--batch-size", type=_positive, default=64)
-    parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--device", type=_device)
+    parser.add_argument("--report-dir", type=Path, default=Path("reports"), help="Local report and checkpoint directory (default: reports).")
+    parser.add_argument("--batch-size", type=_positive, default=64, help="Training batch size (default: 64).")
+    parser.add_argument("--seed", type=int, default=0, help="Random seed (default: 0).")
+    parser.add_argument("--device", type=_device, help="Training device: cpu, mps, cuda, or cuda:N.")
     parser.add_argument("--json", action="store_true", help="Write the successful result as JSON.")
     duration = parser.add_mutually_exclusive_group()
-    duration.add_argument("--max-steps", type=_positive, default=200)
-    duration.add_argument("--full-epoch", action="store_true")
+    duration.add_argument("--max-steps", type=_positive, default=200, help="Maximum optimizer steps (default: 200).")
+    duration.add_argument("--full-epoch", action="store_true", help="Train for one full epoch.")
     return parser
 
 
@@ -111,7 +110,7 @@ def _train(args: argparse.Namespace, dataset) -> dict:
     directory = Path(mkdtemp(prefix="training-", dir=args.report_dir)).absolute()
     result = training.train(
         dataset, dataset_id=args.dataset, version=dataset.packed_version, workdir=directory,
-        verify_item=partial(b2_dataset_chunks.check_item, dataset),
+        verify_item=partial(check_item, dataset),
         batch_size=args.batch_size, seed=args.seed, device=args.device, max_steps=args.max_steps,
         full_epoch=args.full_epoch, on_progress=partial(emit, progress=True),
     )

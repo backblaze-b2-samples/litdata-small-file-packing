@@ -6,6 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
+from shlex import quote
 from shutil import disk_usage
 from tempfile import TemporaryDirectory
 
@@ -73,10 +74,10 @@ def _raw_files(catalog: Catalog, scope: Scope) -> list[SourceFile]:
     return sorted((SourceFile(**entry) for entry in files), key=lambda entry: entry.path)
 
 
-def _external_files(storage: B2Storage, prefix: str) -> tuple[list[SourceFile], int]:
+def _external_files(catalog: Catalog, prefix: str) -> tuple[list[SourceFile], int, bool]:
     files = []
     skipped = 0
-    for entry in storage.list_objects(prefix):
+    for entry in catalog.storage.list_objects(prefix):
         key, size, etag = entry["Key"], entry["Size"], entry.get("ETag")
         if not key.startswith(prefix):
             raise StorageError(f"B2 returned an object outside source prefix {prefix!r}.")
@@ -86,7 +87,14 @@ def _external_files(storage: B2Storage, prefix: str) -> tuple[list[SourceFile], 
         if type(size) is not int or size < 0 or not isinstance(etag, str) or not etag:
             raise StorageError(f"B2 returned an invalid size or missing ETag under prefix {prefix!r}.")
         files.append(SourceFile(key[len(prefix):], size, etag=etag))
-    return sorted(files, key=lambda entry: entry.path), skipped
+    managed = False
+    if prefix.endswith("/raw/") and any(file.path == OWNER for file in files):
+        dataset = prefix.removesuffix("/raw/").rsplit("/", 1)[-1]
+        owner = catalog.read_owner(Scope(prefix, dataset, "raw", "raw"))
+        managed = owner is not None and isinstance(owner.get("inventory"), list)
+        if managed:
+            files = [file for file in files if file.path not in {OWNER, UPLOAD}]
+    return sorted(files, key=lambda entry: entry.path), skipped, managed
 
 
 def _local_files(folder: Path, include_sensitive: bool, note: Callable[[str], None]) -> list[SourceFile]:
@@ -177,7 +185,7 @@ def _verify_items(directory: Path, index: dict, manifest: dict, raw_bytes: int, 
 
 def _publish(
     catalog: Catalog, scope: Scope, directory: Path, index_body: bytes, index: dict,
-    manifest: dict, raw_bytes: int, report: Progress,
+    manifest: dict, raw_bytes: int, report: Progress, note: Callable[[str], None],
 ) -> dict:
     storage = catalog.storage
     prefix = scope.prefix
@@ -202,14 +210,22 @@ def _publish(
         return chunk["chunk_bytes"]
 
     catalog.write_owner(scope, [*(chunk["filename"] for chunk in chunks), MANIFEST, VERSION, INDEX])
-    report("Uploading chunks", 0, len(chunks), 0, chunk_bytes)
-    transfer_many(
-        chunks, upload_chunk,
-        lambda n, size: report("Uploading chunks", n, len(chunks), size, chunk_bytes),
-    )
-    storage.put_bytes(prefix + MANIFEST, manifest_body, content_type="application/json", scope=prefix)
-    storage.put_json(prefix + VERSION, receipt, scope=prefix)
-    storage.put_bytes(prefix + INDEX, index_body, content_type="application/json", scope=prefix)
+    try:
+        report("Uploading chunks", 0, len(chunks), 0, chunk_bytes)
+        transfer_many(
+            chunks, upload_chunk,
+            lambda n, size: report("Uploading chunks", n, len(chunks), size, chunk_bytes),
+        )
+        storage.put_bytes(prefix + MANIFEST, manifest_body, content_type="application/json", scope=prefix)
+        storage.put_json(prefix + VERSION, receipt, scope=prefix)
+        storage.put_bytes(prefix + INDEX, index_body, content_type="application/json", scope=prefix)
+    except (Exception, KeyboardInterrupt):
+        note(
+            f"Unfinished version {scope.name} is hidden. The next pack uses a new version. "
+            f"To remove it, run b2-dataset-chunks delete {scope.dataset} --version {scope.name} "
+            f"--prefix {quote(catalog.root)}"
+        )
+        raise
     return receipt
 
 
@@ -221,7 +237,6 @@ def pack_dataset(
     function = resolve_item_function(item_fn) if item_fn is not None else None
     dataset_prefix = catalog.dataset_prefix(dataset)
     storage = catalog.storage
-    skipped = 0
     if folder is not None:
         kind, prefix = "folder", None
         files = _local_files(folder, include_sensitive, note)
@@ -231,7 +246,9 @@ def pack_dataset(
             raise InputError(
                 f"The B2 source overlaps the target dataset. To use its raw upload, run pack {dataset} without --from-prefix."
             )
-        files, skipped = _external_files(storage, prefix)
+        files, skipped, managed = _external_files(catalog, prefix)
+        if managed:
+            note(f"Skipped sample raw upload records under prefix {prefix!r}.")
         note(f"Skipped {skipped:,} folder placeholder{'s' if skipped != 1 else ''} under prefix {prefix!r}.")
     else:
         raw = catalog.raw_scope(dataset)
@@ -260,10 +277,10 @@ def pack_dataset(
             }
             directory = work / "packed"
             _verify_items(directory, index, manifest, raw_bytes, report)
-            if kind == "prefix" and prefix is not None and _external_files(storage, prefix) != (files, skipped):
+            if kind == "prefix" and prefix is not None and _external_files(catalog, prefix) != (files, skipped, managed):
                 raise StorageError(f"B2 source changed under prefix {prefix!r} during packing.")
             note(f"Publishing {len(index['chunks']):,} chunks under prefix {scope.prefix!r}.")
-            return _publish(catalog, scope, directory, index_body, index, manifest, raw_bytes, report)
+            return _publish(catalog, scope, directory, index_body, index, manifest, raw_bytes, report, note)
         except OSError as error:
             if error.errno in {errno.ENOSPC, errno.EDQUOT}:
                 raise StorageError("Staging ran out of disk space. Use a TMPDIR with more available space.") from None

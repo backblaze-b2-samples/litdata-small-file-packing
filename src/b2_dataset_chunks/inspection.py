@@ -40,8 +40,11 @@ def inspect_item(
             files = {name: value for name, value in item.items() if isinstance(value, bytes)}
             if any("/" in name for name in files):
                 raise InputError("Byte field names must be filenames for export.")
-        export_files(destination, files)
-        exported = list(files)
+        if files:
+            export_files(destination, files)
+            exported = list(files)
+        else:
+            note("Nothing to export. This item has no byte fields.")
     return {
         "prefix": reader.packed_prefix, "version": reader.packed_version,
         "items": count, "index": position, "fields": {name: _describe(value) for name, value in item.items()},

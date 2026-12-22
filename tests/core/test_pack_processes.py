@@ -229,3 +229,24 @@ raise SystemExit(cli.main(sys.argv[7:]))
         env={**os.environ, "TMPDIR": str(temp)},
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
     )
+
+
+@pytest.mark.parametrize("denied_signal", [0, signal.SIGTERM, signal.SIGKILL])
+def test_optimizer_reaps_child_when_process_group_disappears(monkeypatch, denied_signal):
+    from unittest.mock import Mock
+
+    from b2_dataset_chunks import optimizer
+
+    child = Mock(pid=123)
+    times = iter([0, 3])
+
+    def killpg(group, signum):
+        assert group == child.pid
+        if signum == denied_signal:
+            raise PermissionError("process group has exited")
+
+    monkeypatch.setattr(optimizer.os, "killpg", killpg)
+    monkeypatch.setattr(optimizer, "monotonic", lambda: next(times))
+    optimizer._stop_group(child)
+    assert child.method_calls[0][0] == "poll"
+    child.wait.assert_called_once()

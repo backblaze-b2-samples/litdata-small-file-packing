@@ -178,7 +178,7 @@ def test_upload_reports_missing_user_path(s3, input_folder, capsys):
     missing = input_folder / "missing"
     assert upload(missing) == 2
     result = capsys.readouterr()
-    assert "No such file or directory" in result.err
+    assert "No such file or directory" in result.err and "Check the path" in result.err
     assert str(missing) in result.err
     assert not result.out
 

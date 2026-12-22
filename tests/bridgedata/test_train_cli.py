@@ -30,7 +30,6 @@ def test_train_reports_how_to_pack_an_incompatible_dataset(tmp_path, capsys, mon
 def test_train_keeps_metrics_local_and_verifies_the_readback(
     tmp_path, monkeypatch, capsys, training_items, cpu_training, s3, mode,
 ):
-    import b2_dataset_chunks
     from b2_dataset_chunks.cli import main as cli
     from examples.bridgedata import train
 
@@ -62,7 +61,7 @@ def test_train_keeps_metrics_local_and_verifies_the_readback(
         checked.append(item["index"])
 
     monkeypatch.setattr(train, "open_dataset", open_dataset)
-    monkeypatch.setattr(b2_dataset_chunks, "check_item", check_item, raising=False)
+    monkeypatch.setattr(train, "check_item", check_item)
     flags = () if mode == "text" else ("--json",)
     assert _run(tmp_path, "--max-steps", "1", "--device", "cpu", *flags) == int(mode == "corrupt")
     out = capsys.readouterr()

@@ -14,7 +14,13 @@ def open_dataset(
     """Open a verified packed version for LitData readers and data loaders.
 
     The returned dataset exposes the resolved version as `packed_version`
-    and its B2 object prefix as `packed_prefix`.
+    and its B2 object prefix as `packed_prefix`. It owns a temporary chunk
+    cache, which is removed when the dataset is released. Opening a new dataset
+    downloads the chunks it needs again.
+
+    Common LitData options include `shuffle`, `seed`, `transform`,
+    `max_cache_size`, and `max_pre_download`. Use `cache_dir` to choose the
+    parent directory for the temporary cache.
     """
     from .catalog import Catalog
     from .litdata_io import open_verified_dataset

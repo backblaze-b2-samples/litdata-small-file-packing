@@ -25,7 +25,7 @@ The [walkthrough](docs/walkthrough.md) repeats this comparison, exports camera i
 
 ## Why Backblaze B2
 
-A folder of tiny objects can require a separate request for every file on each uncached pass. Packing lets LitData fetch groups of items together and cache chunks on the training host. Keep the packed version in B2 so other training processes can read it on demand.
+A folder of tiny objects can require a separate request for every file on each uncached pass. Packing lets LitData fetch groups of items together and reuse cached chunks while the dataset is open. Keep the packed version in B2 so other training processes can read it on demand.
 
 ## Quick start
 
@@ -64,6 +64,7 @@ For files already suitable for efficient sequential reads, measure before adding
 ## Limits
 
 - Packing stages inputs and verifies the packed copy locally. Allow disk space for both and use one writer per dataset.
+- Each open dataset owns a temporary chunk cache. The cache is removed when the dataset is released, so a new training run downloads the chunks it needs again.
 - Training code defines the model and how it batches the item fields. The BridgeData trainer expects BridgeData items.
 - The comparison needs a recorded raw source in B2. If you want to compare your local files, upload them before packing.
 

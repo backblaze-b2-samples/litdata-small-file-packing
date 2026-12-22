@@ -309,3 +309,53 @@ def test_four_real_workers_keep_manifest_order(s3, folder, tmp_path, capfd):
     index = json.loads(s3.objects[result["prefix"] + "index.json"][0].body)
     assert {chunk["filename"].split("-")[1] for chunk in index["chunks"]} == {"0", "1", "2", "3"}
     assert_published_bytes(s3, result["prefix"], expected, tmp_path)
+
+
+@pytest.mark.parametrize("managed", [True, False])
+def test_from_prefix_excludes_only_sample_upload_records(s3, folder, tmp_path, capfd, managed):
+    for name in ("owner.json", "upload.json"):
+        (folder / "nested").mkdir(exist_ok=True)
+        (folder / "nested" / name).write_text(name)
+    expected = {path.relative_to(folder).as_posix(): path.read_bytes() for path in folder.rglob("*") if path.is_file()}
+    if managed:
+        assert invoke("upload", "source", str(folder)) == 0
+        source = ROOT + "source/raw/"
+    else:
+        source = "external/source/raw/"
+        expected.update({"owner.json": b"user owner", "upload.json": b"user upload"})
+        for name, data in expected.items():
+            put(s3, source + name, data)
+    capfd.readouterr()
+    original = {key: history.copy() for key, history in s3.objects.items()}
+    assert invoke("pack", "demo", "--from-prefix", source, "--workers", "1", "--json") == 0
+    result = capfd.readouterr()
+    assert ("Skipped sample raw upload records" in result.err) is managed
+    assert_published_bytes(s3, json.loads(result.out)["prefix"], expected, tmp_path)
+    assert {key: s3.objects[key] for key in original} == original
+
+
+@pytest.mark.parametrize(("phase", "code"), [("owner.json", 1), ("index.json", 1), ("chunk-", 130)])
+def test_failed_pack_reports_cleanup_only_after_upload_starts(s3, folder, monkeypatch, capfd, phase, code):
+    from b2_dataset_chunks.storage import StorageError
+
+    original = s3.put_object
+
+    def fail(**kwargs):
+        if kwargs["Key"].rsplit("/", 1)[-1].startswith(phase):
+            if code == 130:
+                raise KeyboardInterrupt
+            raise StorageError("Fixture upload failed.")
+        return original(**kwargs)
+
+    monkeypatch.setattr(s3, "put_object", fail)
+    assert invoke("pack", "demo", "--folder", str(folder), "--workers", "1", "--json") == code
+    result = capfd.readouterr()
+    assert not result.out
+    if phase == "owner.json":
+        assert "unfinished" not in result.err.lower() and not s3.objects
+    else:
+        assert "Unfinished version v1 is hidden" in result.err
+        assert "The next pack uses a new version" in result.err
+        assert "b2-dataset-chunks delete demo --version v1 --prefix " + ROOT in result.err
+        assert ROOT + "demo/v1/owner.json" in s3.objects
+        assert ROOT + "demo/v1/index.json" not in s3.objects

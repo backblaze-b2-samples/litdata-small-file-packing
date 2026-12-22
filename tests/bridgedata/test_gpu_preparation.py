@@ -1,5 +1,6 @@
 import json
 import runpy
+import signal
 import sys
 from pathlib import Path
 from time import monotonic
@@ -241,3 +242,21 @@ def test_fetched_shards_can_use_a_private_cache(archive, configure_catalog, plac
     assert prepare.main(["--shards", "1", "--cache-dir", str(private), "--output-dir", str(output)]) == 0
     assert len(list(output.iterdir())) == 4
     assert not list(default.iterdir())
+
+
+@pytest.mark.parametrize("denied_signal", [signal.SIGTERM, signal.SIGKILL])
+def test_gpu_cleanup_reaps_child_when_process_group_disappears(monkeypatch, denied_signal):
+    from unittest.mock import Mock
+
+    from examples.bridgedata import gpu_preparation
+
+    child = Mock(pid=123)
+
+    def killpg(group, signum):
+        assert group == child.pid
+        if signum == denied_signal:
+            raise PermissionError("process group has exited")
+
+    monkeypatch.setattr(gpu_preparation.os, "killpg", killpg)
+    gpu_preparation._stop(child)
+    child.wait.assert_called_once()

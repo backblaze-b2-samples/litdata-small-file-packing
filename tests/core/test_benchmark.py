@@ -105,11 +105,16 @@ def test_benchmark_reports_cold_reads_and_distinguishes_transformed_bytes(
     assert checks["mode"] == expected_mode
     assert (result["packed"]["sha256"] == result["raw"]["sha256"]) is not custom
     report = Path(result["report_dir"])
-    record = json.loads((report / "benchmark.json").read_bytes())
+    json_report = (report / "benchmark.json").read_text()
+    record = json.loads(json_report)
     assert record == json.loads(s3.objects[result["prefix"] + "run.json"][0].body)
     markdown = (report / "benchmark.md").read_text()
     assert "estimated" in markdown and "Packed first" in markdown
     assert ("packed_checksum" if custom else "matching raw-file digests") in markdown
+    if custom:
+        assert "item function changed or left out original bytes" in markdown
+        assert "verified independently" in markdown
+    assert json_report.startswith('{\n  "')
     assert s3.objects[result["prefix"] + "benchmark.md"][0].body == markdown.encode()
     assert all("fixture-bucket" not in text for text in (capture.out, capture.err, markdown))
 

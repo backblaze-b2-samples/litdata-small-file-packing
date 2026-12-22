@@ -86,7 +86,7 @@ def install_spawn_transport(directory: Path, log: Path):
     install_transport(patch, directory, log)
 
 
-def run_spawn_reader(tmp_path: Path, objects: dict, script_body: str):
+def run_spawn_reader(tmp_path: Path, objects: dict, script_body: str, *args: str):
     data, log = tmp_path / "store", tmp_path / "requests.log"
     store_objects(data, objects)
     startup = tmp_path / "startup"
@@ -101,7 +101,7 @@ def run_spawn_reader(tmp_path: Path, objects: dict, script_body: str):
     script.write_text(script_body)
     # Keep PyTorch's Unix socket path within its platform limit.
     run = subprocess.run(
-        [sys.executable, str(script)], env={**os.environ, "PYTHONPATH": str(startup), "TMPDIR": "."},
+        [sys.executable, str(script), *args], env={**os.environ, "PYTHONPATH": str(startup), "TMPDIR": "."},
         cwd=tmp_path, capture_output=True, text=True, check=False, timeout=60,
     )
     return run, log

@@ -293,7 +293,7 @@ def test_delete_terminal_confirmation(s3, folder, monkeypatch, capsys, answer, s
     assert "Permanently delete" in result.err and "[y/N]" in result.err
     assert bool(s3.delete_calls) is (status == 0)
     if status:
-        assert result.out == "" and "declined" in result.err.lower()
+        assert result.out == "" and "declined" in result.err.lower() and "Nothing was deleted" in result.err
     else:
         assert json.loads(result.out)["count"] == 3
 
@@ -351,3 +351,29 @@ def test_delete_failure_keeps_stdout_empty(s3, folder, monkeypatch, capsys):
     assert "docs/setup-b2.md#if-it-does-not-work" in result.err
     assert BUCKET not in result.err
     assert ROOT + "demo/raw/owner.json" in s3.objects
+
+
+@pytest.mark.parametrize("args", [("inspect", "unknown"), ("benchmark", "unknown"), ("inspect", "demo", "v9")])
+def test_unknown_packed_version_suggests_listing(s3, capsys, args):
+    assert invoke(*args, "--json") == 2
+    result = capsys.readouterr()
+    assert not result.out and f"b2-dataset-chunks list {args[1]}" in result.err
+
+
+def test_delete_with_no_matches_reports_it(s3, capsys):
+    assert invoke("delete", "missing", "--json") == 0
+    result = capsys.readouterr()
+    assert json.loads(result.out)["count"] == 0
+    assert "Nothing to delete" in result.err
+
+
+def test_all_cli_arguments_have_help(capsys):
+    from b2_dataset_chunks.cli import build_parser
+
+    parser = build_parser()
+    commands = next(action.choices for action in parser._actions if isinstance(action.choices, dict))
+    missing = [(name, action.dest) for name, command in {"root": parser, **commands}.items()
+               for action in command._actions if action.dest != "command" and not action.help]
+    assert missing == []
+    assert invoke("pack", "--help") == 0
+    assert "Each worker writes its own chunks" in " ".join(capsys.readouterr().out.split())
