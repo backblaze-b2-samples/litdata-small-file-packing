@@ -1,82 +1,42 @@
-# Run the sample on a GPU host
+# Run BridgeData on a GPU host
 
-## Requirements
-
-Use these provisioning floors for initial setup and the one-shard probe.
-Use measurements from the host run to size the selected workload.
-
-| Resource | Provisioning floor | Basis |
-| --- | --- | --- |
-| GPU | 1 CUDA-capable NVIDIA GPU supported by the installed PyTorch wheel | The behavior cloning model trains on one device. |
-| VRAM | 8 GiB | Allows room for the CUDA runtime, batches of camera images, and model activations. |
-| Driver | NVIDIA driver compatible with the CUDA runtime in the Linux `torch==2.15.0` wheel | The lock pins PyTorch. Setup checks `torch.cuda.is_available()` and prints the wheel's `torch.version.cuda` and device name. |
-| RAM | 16 GiB | Allows room for Python, pack and loader workers, decoded images, and in-memory episode and step metadata. |
-| Disk | 40 GiB free | Allow for the installed dependencies, verified shard cache, raw and packed staging copies, and cold benchmark cache. Confirm free space for the chosen whole-shard tier before running it. |
-| OS and tools | Linux x86-64, Bash, GNU coreutils, curl, Node.js 20+, pnpm 10+, and Python 3.12 | GPU setup uses the same Python lock and frozen pnpm workspace as local setup. |
-
-## Copy the sample to the host
-
-Start from a clean checkout on the host, or copy the tracked files from a
-committed local checkout. Keep local configuration and reports out of the copy.
-
-Follow the [B2 setup guide](../../docs/setup-b2.md) for the required bucket and
-key capabilities. Supply the four required B2 variables in the host process
-environment. Use a dedicated prefix per run. For example, if the application
-key allows the run prefix below, set both variables to that prefix.
-
-```bash
-export SAMPLE_ROOT_PREFIX=litdata/litdata-small-file-packing/run-example/gpu/
-export ALLOWED_KEY_PREFIX="$SAMPLE_ROOT_PREFIX"
-```
-
-The guard also accepts a slash-terminated ancestor as the allowlist.
-Verification narrows the CLI's allowlist to the exact GPU prefix.
+Use a Linux x86-64 host with Bash, GNU coreutils, curl, and a CUDA-capable GPU with a driver compatible with the locked PyTorch wheel. The setup checks CUDA from the installed Python project. For the initial one-shard probe, allow 8 GiB of VRAM, 16 GiB of RAM, and 40 GiB of local disk. Check the disk available for the selected workload, including downloads, decoded files, packing, and cold read caches.
 
 ## Set up and verify
 
-Run both commands from the repository root.
+Run from a clean checkout of the repository. Follow the [B2 setup guide](../../docs/setup-b2.md) and supply the required B2 variables in the host process. Use a key scoped to a dedicated root of this form, replacing `run-example` with your run name.
 
 ```bash
-pnpm gpu:setup
-pnpm gpu:verify
+export B2_SAMPLE_ROOT=litdata/litdata-small-file-packing/run-example/gpu/
+bash infra/gpu-vm/setup.sh setup
+bash infra/gpu-vm/setup.sh verify
 ```
 
-Setup waits for cloud-init when present, installs uv 0.11.26, and delegates
-dependency installation to the repository setup command. Dependency and
-chunk caches use a writable local filesystem. Set `LITDATA_CACHE_DIR` to direct
-chunk caches, dataset staging, and the TorchInductor cache to a specific disk.
-The verified release shards use the shared `examples/bridgedata-v2/` cache,
-so also account for free space on that filesystem. To repeat a completed
-setup, remove `.local/gpu-setup.done` and rerun setup.
+Both commands require the exact slash-terminated GPU root before running Python. Setup waits for host initialization when available, installs the locked Python project with uv, and checks CUDA. Verification records the driver and GPU visible to the host.
 
-Verification fetches the first pinned BridgeData V2 RLDS shard fresh. The
-download timer includes size and SHA-256 verification, both TFRecord CRC32C
-checks, decoding, and staging each step. The probe then measures raw object
-uploads and packed output writes to B2.
+By default, setup selects a writable local disk for the caches. Set `LITDATA_CACHE_DIR` to a writable path on a local disk to control the location of the TorchInductor cache, verified shards, and temporary dataset and benchmark files. Set `REPORT_DIR` to change the report destination from `.local/gpu-reports/`.
 
-The step tiers are 25,000, 50,000, 100,000, and 200,000. Each tier takes the
-smallest leading set of pinned shards that reaches its target, keeping every
-episode and step. A tier is unavailable when the catalog falls short. The
-projection uses pinned download bytes and scales the probe's raw upload and
-packed output bytes by the selected step count. For each stage, it takes the
-larger of the projected time from step throughput and byte throughput.
+## Probe and select a workload
 
-The CLI prepares the largest available tier with a projected total of at
-most 3,600 seconds. Preparation fetches the selected shards fresh and has a
-3,600-second deadline. Verification records the projections and stops when
-no tier qualifies. After successful preparation, the benchmark compares
-packed reads with per-object JPEG and JSON reads for every step. Training
-runs a full epoch on CUDA and reloads the selected checkpoint from B2.
+Verification downloads one pinned shard into a fresh cache, decodes it to step folders, uploads those files, and packs them with the example item function. The [preparation probe](../../examples/bridgedata/bridge_probe.py) records the four phases separately, including pinned shard identities and bytes, object counts, steps, and measured times.
+
+The [projection](../../examples/bridgedata/gpu_preparation.py) considers tiers of 25,000, 50,000, 100,000, and 200,000 steps. Each tier uses the shortest leading set of whole shards that meets its target. Projections take the larger of the byte-based and step-based estimates for each phase. The three default pins make all four tiers unavailable. An extended pinned catalog is required for GPU workload verification.
+
+Verification takes the largest available tier projected to fit within 3,600 seconds. It starts with fresh shards and applies one deadline across fetch, decode, upload, and pack. On deadline expiry it interrupts the command so it can stop its workers before verification returns. When no tier qualifies, verification keeps the projection evidence and stops.
+
+To measure the same preparation phases on macOS, activate the locked local Python project and supply a separate scoped B2 root. The probe does not require CUDA.
+
+```bash
+.venv/bin/python -m examples.bridgedata.bridge_probe \
+  --prefix "$B2_SAMPLE_ROOT" --report .work/bridge-probe.json
+```
 
 ## Reports and cleanup
 
-Open `.local/gpu-reports/summary.md` for the step results. The report directory
-contains the probe measurements and tier projections, measured preparation
-with verified shard identities and per-stage byte, object, step, and time
-counts, the read comparison, and training progress. All measurements
-come from the host run. Set `REPORT_DIR` to choose a different directory.
+Open `summary.md` in the report directory for the host checks and logs. The verification command also writes the probe, projection, and workload preparation JSON files. After preparation, the benchmark verifies the packed and raw reads over the full workload. Training runs one fit epoch on CUDA and independently reloads the checkpoint named in the completed B2 receipt. Model metrics and the loss table are in the local training report folder.
 
-The probe and any larger workload create datasets inside the GPU prefix. After
-collecting the reports, use the web app configured for that prefix to delete
-the `bridge-probe-*` datasets. The app removes the raw step objects, packed versions,
-reports, and checkpoints owned by each dataset.
+The probe and workload receipts record their dataset names as `dataset_id`, including partial preparation. To clean up, use the applicable receipt's dataset name and the same GPU root.
+
+```bash
+.venv/bin/b2-dataset-chunks delete DATASET --prefix "$B2_SAMPLE_ROOT" --yes
+```

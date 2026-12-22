@@ -109,14 +109,15 @@ def download_shard(shard: BridgeShard, *, cache_dir: Path | None = None, total_s
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--shards", type=int, default=catalog.DEFAULT_SHARD_COUNT, help="Number of catalog shards")
+    parser.add_argument("--cache-dir", type=Path, default=catalog.CACHE_DIR, help="Directory for verified shards")
     args = parser.parse_args(argv)
     try:
         shards = catalog.select_shards(args.shards)
         size = sum(shard.size_bytes for shard in shards)
-        emit(f"Fetching {len(shards)} BridgeData shards ({size:,} bytes) into {catalog.CACHE_DIR}", progress=True)
+        emit(f"Fetching {len(shards)} BridgeData shards ({size:,} bytes) into {args.cache_dir}", progress=True)
         for i, shard in enumerate(shards, start=1):
             emit(f"[{i}/{len(shards)}] Verifying or downloading {shard.name}", progress=True)
-            download_shard(shard)
+            download_shard(shard, cache_dir=args.cache_dir)
     except ValueError as error:
         emit(str(error), progress=True)
         return 2
@@ -126,7 +127,7 @@ def main(argv: list[str] | None = None) -> int:
     except KeyboardInterrupt:
         emit("Fetch interrupted", progress=True)
         return 130
-    emit(f"Verified {len(shards)} shards ({size:,} bytes) in {catalog.CACHE_DIR}")
+    emit(f"Verified {len(shards)} shards ({size:,} bytes) in {args.cache_dir}")
     return 0
 
 

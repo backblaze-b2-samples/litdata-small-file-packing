@@ -30,7 +30,7 @@ def _write_step(folder: Path, shard: BridgeShard, record: int, step: rlds.RldsSt
     (folder / "step.json").write_bytes(canonical_step_json(metadata))
 
 
-def prepare_shards(shards: tuple[BridgeShard, ...], output_dir: Path) -> int:
+def prepare_shards(shards: tuple[BridgeShard, ...], output_dir: Path, *, cache_dir: Path | None = None) -> int:
     """Publish a complete directory after verifying and decoding every selected shard."""
     if output_dir.is_symlink() or (
         output_dir.exists() and (not output_dir.is_dir() or next(output_dir.iterdir(), None) is not None)
@@ -44,7 +44,7 @@ def prepare_shards(shards: tuple[BridgeShard, ...], output_dir: Path) -> int:
         staging = Path(temporary)
         for number, shard in enumerate(shards, start=1):
             emit(f"[{number}/{len(shards)}] Verifying and decoding {shard.name}", progress=True)
-            path = catalog.shard_path(catalog.CACHE_DIR, shard)
+            path = catalog.shard_path(cache_dir if cache_dir is not None else catalog.CACHE_DIR, shard)
             try:
                 catalog.verify_shard(path, shard)
             except FileNotFoundError:
@@ -66,10 +66,11 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", required=True, type=Path, help="Empty or new step directory")
     parser.add_argument("--shards", type=int, default=catalog.DEFAULT_SHARD_COUNT, help="Number of catalog shards")
+    parser.add_argument("--cache-dir", type=Path, default=catalog.CACHE_DIR, help="Directory for verified shards")
     args = parser.parse_args(argv)
     try:
         shards = catalog.select_shards(args.shards)
-        steps = prepare_shards(shards, args.output_dir)
+        steps = prepare_shards(shards, args.output_dir, cache_dir=args.cache_dir)
     except (BridgeDataError, rlds.RldsFormatError, OSError) as error:
         emit(f"Prepare failed: {error}", progress=True)
         return 1
