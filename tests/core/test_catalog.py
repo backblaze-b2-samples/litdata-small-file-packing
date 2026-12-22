@@ -1,0 +1,235 @@
+import json
+
+import pytest
+
+ROOT = "sample/fixture/"
+BUCKET = "fixture-bucket"
+
+
+@pytest.fixture
+def catalog(s3):
+    from b2_dataset_chunks.catalog import Catalog
+    from b2_dataset_chunks.storage import B2Storage, load_config
+
+    return Catalog(B2Storage(load_config()))
+
+
+def put(s3, key, body=b"data"):
+    return s3.put_object(Bucket=BUCKET, Key=key, Body=body)["VersionId"]
+
+
+def publish_version(catalog, dataset, version, *, source=None, ready=True):
+    scope = catalog.version_scope(dataset, version)
+    store = catalog.storage
+    catalog.write_owner(scope, ["manifest.json", "version.json", "index.json", "chunk-0.bin"])
+    store.put_json(scope.prefix + "manifest.json", {"source": source})
+    store.put_json(scope.prefix + "version.json", {"item_count": 1})
+    if ready:
+        store.put_json(scope.prefix + "chunk-0.bin", {})
+        store.put_json(scope.prefix + "index.json", {"chunks": []})
+    return scope
+
+
+def test_ready_version_resolution_and_next_allocation(catalog, s3):
+    from b2_dataset_chunks.storage import InputError
+
+    s3.page_size = 2
+    v1 = publish_version(catalog, "sample", "v1")
+    v9 = publish_version(catalog, "sample", "v9")
+    v10 = publish_version(catalog, "sample", "v10")
+    publish_version(catalog, "sample", "v11", ready=False)
+    s3.delete_object(Bucket=BUCKET, Key=ROOT + "sample/v12/foreign")
+    put(s3, ROOT + "sample-2/v99/owner.json")
+    assert catalog.next_version("sample") == "v13"
+    assert catalog.resolve_version("sample") == v10
+    assert catalog.resolve_version("sample", "v9") == v9
+    with pytest.raises(InputError, match="ready"):
+        catalog.resolve_version("sample", "v11")
+    assert [item["prefix"] for item in catalog.list_completed("sample")] == [
+        v1.prefix, v9.prefix, v10.prefix,
+    ]
+
+
+def test_list_requires_matching_owner_and_completion(catalog, s3):
+    raw = catalog.raw_scope("sample")
+    ready = catalog.run_scope("sample", "benchmark-20261221T123456Z")
+    partial = catalog.run_scope("sample", "benchmark-20261221T123457Z")
+    catalog.write_owner(raw, ["upload.json", "file"])
+    catalog.write_owner(ready, ["run.json", "report.md"])
+    catalog.write_owner(partial, ["run.json"])
+    catalog.storage.put_json(ready.prefix + "run.json", {"kind": "benchmark"})
+    put(s3, ready.prefix + "report.md", b"run report")
+    put(s3, ROOT + "other/raw/upload.json", b"{}")
+    put(s3, ROOT + "other/runs/benchmark-20261221T123456Z/run.json", b"{}")
+    assert [row["prefix"] for row in catalog.list_completed()] == [ready.prefix]
+    put(s3, raw.prefix + "file")
+    catalog.storage.put_json(raw.prefix + "upload.json", {"files": []})
+    assert [row["kind"] for row in catalog.list_completed()] == ["raw", "run"]
+
+
+def test_owner_requires_empty_destination_and_declares_inventory(catalog, s3):
+    from b2_dataset_chunks.storage import InputError
+
+    scope = catalog.version_scope("sample", "v1")
+    s3.delete_object(Bucket=BUCKET, Key=scope.prefix + "foreign")
+    names = ["manifest.json", "version.json", "index.json"]
+    with pytest.raises(InputError, match="populated"):
+        catalog.write_owner(scope, names)
+    assert scope.prefix + "owner.json" not in s3.objects
+
+    scope = catalog.version_scope("sample", "v2")
+    catalog.write_owner(scope, names)
+    body = s3.get_object(Bucket=BUCKET, Key=scope.prefix + "owner.json")["Body"]
+    owner = json.load(body)
+    assert owner["prefix"] == scope.prefix
+    assert owner["dataset"] == "sample"
+    assert set(owner["objects"]) == set(names)
+
+
+def test_deletes_exact_versions_and_markers_keeps_foreign_and_siblings(catalog, s3):
+    s3.page_size = 2
+    raw = catalog.raw_scope("demo")
+    catalog.write_owner(raw, ["upload.json", "nested/a # %\né.bin"])
+    key = raw.prefix + "nested/a # %\né.bin"
+    first = put(s3, key, b"one")
+    second = put(s3, key, b"two")
+    tombstone = s3.delete_object(Bucket=BUCKET, Key=key)["VersionId"]
+    foreign = raw.prefix + "other.bin"
+    put(s3, foreign)
+    sibling = ROOT + "demo-2/raw/owner.json"
+    put(s3, sibling)
+    unmarked = ROOT + "demo/v1/chunk.bin"
+    put(s3, unmarked)
+    mismatch = catalog.version_scope("demo", "v2")
+    expected = ["manifest.json", "index.json", "version.json"]
+    catalog.write_owner(mismatch, expected)
+    other = catalog.version_scope("demo-2", "v2")
+    catalog.write_owner(other, expected)
+    marker = catalog.storage.read_json(other.prefix + "owner.json", scope=other.prefix)
+    put(s3, mismatch.prefix + "owner.json", json.dumps(marker).encode())
+
+    deletion = catalog.plan_delete("demo")
+    assert {(item.target, item.reason) for item in deletion.kept} == {
+        (foreign, "unexpected key"),
+        (ROOT + "demo/v1/", "missing owner marker"),
+        (mismatch.prefix, "mismatched owner marker"),
+    }
+    assert {entry.identity for entry in deletion.entries if entry.key == key} == {
+        (key, first), (key, second), (key, tombstone),
+    }
+    assert deletion.count == 4
+    catalog.execute_delete(deletion)
+    assert set(s3.objects) == {
+        foreign, sibling, unmarked, mismatch.prefix + "owner.json", other.prefix + "owner.json",
+    }
+    assert [entry["Key"] for entry in s3.delete_calls[-1]] == [raw.prefix + "owner.json"]
+
+
+def test_malformed_owner_marker_is_kept(catalog, s3):
+    scope = catalog.raw_scope("demo")
+    marker = scope.prefix + "owner.json"
+    put(s3, marker, b'{"objects":["safe"],"objects":["foreign"]}')
+    put(s3, scope.prefix + "foreign")
+    deletion = catalog.plan_delete("demo")
+    assert deletion.count == 0
+    assert [(item.target, item.reason) for item in deletion.kept] == [
+        (scope.prefix, "mismatched owner marker")
+    ]
+    catalog.execute_delete(deletion)
+    assert len(s3.objects) == 2
+    assert not s3.delete_calls
+
+
+@pytest.mark.parametrize("failure", ["per-key", "denied", "unconfirmed", "residual"])
+def test_failed_delete_preserves_owner(catalog, s3, monkeypatch, failure):
+    from b2_dataset_chunks.storage import StorageError
+
+    scope = catalog.raw_scope("demo")
+    catalog.write_owner(scope, ["upload.json", "file"])
+    key = scope.prefix + "file"
+    version_id = put(s3, key)
+
+    def partial(**kwargs):
+        entry = {"Key": key, "VersionId": version_id}
+        if failure in {"per-key", "denied"}:
+            code = "403" if failure == "denied" else "unsafe-provider-code"
+            return {"Deleted": [entry], "Errors": [{**entry, "Code": code, "Message": BUCKET}]}
+        if failure == "unconfirmed":
+            return {"Deleted": [{"Key": key, "VersionId": "a-different-version"}]}
+        return {"Deleted": [entry]}
+
+    monkeypatch.setattr(s3, "delete_objects", partial)
+    messages = {
+        "per-key": "delete errors", "denied": "docs/setup-b2.md#if-it-does-not-work",
+        "unconfirmed": "delete confirmations", "residual": "remain",
+    }
+    with pytest.raises(StorageError, match=messages[failure]) as error:
+        catalog.execute_delete(catalog.plan_delete("demo"))
+    assert BUCKET not in str(error.value)
+    assert "unsafe-provider-code" not in str(error.value)
+    assert scope.prefix + "owner.json" in s3.objects
+    assert key in s3.objects
+
+
+def test_deletion_relists_after_deleting_marker(catalog, s3, monkeypatch):
+    from b2_dataset_chunks.storage import StorageError
+
+    scope = catalog.raw_scope("demo")
+    catalog.write_owner(scope, ["upload.json"])
+    monkeypatch.setattr(s3, "delete_objects", lambda **kwargs: {"Deleted": kwargs["Delete"]["Objects"]})
+    with pytest.raises(StorageError, match="remain"):
+        catalog.execute_delete(catalog.plan_delete("demo"))
+
+
+def test_final_verification_checks_all_planned_versions(catalog, s3, monkeypatch):
+    from b2_dataset_chunks.storage import StorageError
+
+    scope = catalog.raw_scope("demo")
+    catalog.write_owner(scope, ["upload.json", "file"])
+    key = scope.prefix + "file"
+    put(s3, key)
+    original = s3.objects[key]
+    delete = s3.delete_objects
+
+    def restore_unseen_version(**kwargs):
+        result = delete(**kwargs)
+        if any(item["Key"] == scope.owner_key for item in result["Deleted"]):
+            s3.objects[key] = original
+        return result
+
+    monkeypatch.setattr(s3, "delete_objects", restore_unseen_version)
+    with pytest.raises(StorageError, match="remain"):
+        catalog.execute_delete(catalog.plan_delete("demo"))
+
+
+def test_delete_previews_ready_dependents_across_datasets(catalog, s3):
+    raw = catalog.raw_scope("demo")
+    catalog.write_owner(raw, ["upload.json", "nested/file"])
+    put(s3, raw.prefix + "nested/file")
+    source = {"kind": "raw", "prefix": raw.prefix}
+    direct = publish_version(catalog, "demo", "v1", source=source)
+    sibling = publish_version(catalog, "demo-2", "v10", source=source)
+    publish_version(catalog, "demo-2", "v11", source=source, ready=False)
+    publish_version(catalog, "demo-2", "v12", source={"kind": "raw", "prefix": raw.prefix + "other/"})
+    nested = publish_version(catalog, "demo-2", "v13", source={"kind": "prefix", "prefix": raw.prefix + "nested/"})
+    publish_version(catalog, "demo-2", "v14", source={"kind": "prefix", "prefix": direct.prefix})
+    publish_version(catalog, "other", "v1", source={"kind": "raw", "prefix": ROOT + "demo-3/raw/"})
+    target = catalog.plan_delete("demo")
+    assert target.dependencies == (direct.prefix, sibling.prefix, nested.prefix)
+    catalog.execute_delete(target)
+    assert raw.prefix + "nested/file" not in s3.objects
+    assert sibling.prefix + "index.json" in s3.objects
+
+
+def test_delete_incomplete_version_and_exact_run(catalog, s3):
+    incomplete = publish_version(catalog, "demo", "v1", ready=False)
+    complete = publish_version(catalog, "demo", "v10")
+    run = catalog.run_scope("demo", "benchmark-20261221T123456Z")
+    catalog.write_owner(run, ["run.json"])
+    catalog.storage.put_json(run.prefix + "run.json", {})
+    catalog.execute_delete(catalog.plan_delete("demo", version="v1"))
+    assert all(not key.startswith(incomplete.prefix) for key in s3.objects)
+    assert complete.prefix + "index.json" in s3.objects
+    catalog.execute_delete(catalog.plan_delete("demo", run=run.name))
+    assert all(not key.startswith(run.prefix) for key in s3.objects)
+    assert complete.prefix + "index.json" in s3.objects
