@@ -11,11 +11,18 @@ from time import sleep
 from typing import BinaryIO
 
 import boto3
-from boto3.exceptions import S3UploadFailedError
 from boto3.s3.transfer import TransferConfig
 from botocore.config import Config
-from botocore.exceptions import BotoCoreError, ClientError
+from botocore.exceptions import ClientError
 from dotenv import dotenv_values
+
+from .storage_errors import (
+    DENIED_CODES,
+    TEMPORARY_CODES,
+    StorageError,
+    access_denied,
+    storage_operation,
+)
 
 USER_AGENT = "b2ai-litdata-small-file-packing"
 UPLOAD_WORKERS = 32
@@ -25,9 +32,7 @@ _REQUIRED = {
     "B2_BUCKET_NAME": "your-bucket-name",
     "B2_REGION": "your-b2-region",
 }
-_DENIED = {"AccessDenied", "Forbidden", "403"}
 _MISSING = {"NoSuchKey", "NoSuchVersion", "NotFound", "404"}
-_RETRYABLE_DELETE_ERRORS = {"SlowDown", "ServiceUnavailable", "InternalError", "RequestTimeout"}
 _DELETE_ATTEMPTS = 4
 
 
@@ -35,23 +40,31 @@ class InputError(ValueError):
     """Invalid command input or configuration."""
 
 
-class StorageError(RuntimeError):
-    """An operation failed with a message safe to show to the user."""
-
-
 class InvalidRecord(StorageError):
     """A stored JSON record is invalid."""
 
 
+def key_problem(key: str) -> str | None:
+    if re.search(r"[\x00-\x1f\x7f]", key):
+        return "contains a control character"
+    try:
+        if len(key.encode("utf-8")) > 1024:
+            return "exceeds 1,024 UTF-8 bytes including the prefix"
+    except UnicodeError:
+        return "is not valid UTF-8"
+    if re.search(r"[\ufffe\uffff]", key):
+        return "contains a character unsupported by S3 bulk deletion"
+    return None
+
+
 def valid_key_path(path: str) -> bool:
-    # DeleteObjects uses XML, where literal carriage returns are normalized.
-    return all(part not in {"", ".", ".."} for part in path.split("/")) and re.fullmatch(
-        r"[\x09\x0a\x20-\ud7ff\ue000-\ufffd\U00010000-\U0010ffff]+", path
-    ) is not None
+    return all(part not in {"", ".", ".."} for part in path.split("/")) and key_problem(path) is None
 
 
 def normalize_prefix(value: str) -> str:
-    path = value.strip().removesuffix("/")
+    path = value.strip(" ").removesuffix("/")
+    if problem := key_problem(path + "/"):
+        raise InputError(f"The B2 prefix {problem}.")
     if not valid_key_path(path):
         raise InputError("Use a nonempty prefix without empty, '.' or '..' segments.")
     return path + "/"
@@ -114,32 +127,6 @@ def make_s3_client(config: B2Config):
             user_agent_extra=USER_AGENT,
         ),
     )
-
-
-def _access_denied(prefix: str) -> StorageError:
-    return StorageError(f"B2 access denied for prefix {prefix!r}. See docs/setup-b2.md#if-it-does-not-work.")
-
-
-@contextmanager
-def storage_operation(operation: str, prefix: str) -> Iterator[None]:
-    try:
-        yield
-    except (ClientError, BotoCoreError, S3UploadFailedError) as exc:
-        source = (exc.__cause__ or exc.__context__) if isinstance(exc, S3UploadFailedError) else exc
-        denied = isinstance(source, ClientError) and (
-            source.response.get("Error", {}).get("Code") in _DENIED
-            or source.response.get("ResponseMetadata", {}).get("HTTPStatusCode") == 403
-        )
-    else:
-        return
-
-    failure = _access_denied(prefix) if denied else StorageError(
-        f"B2 {operation} failed for prefix {prefix!r}."
-    )
-    try:
-        raise failure from None
-    finally:
-        failure.__context__ = None
 
 
 def _unique_fields(fields: Iterable[tuple[str, object]]) -> dict:
@@ -221,6 +208,8 @@ class B2Storage:
             self.client = make_s3_client(config)
 
     def require_write_key(self, key: str) -> None:
+        if problem := key_problem(key):
+            raise InputError(f"B2 object key {key!r} {problem}.")
         if not key.startswith(self.config.root) or not valid_key_path(key):
             raise InputError("Refusing a write or delete outside the valid root key space.")
 
@@ -231,7 +220,7 @@ class B2Storage:
         self, key: str, data: bytes, *, content_type: str, scope: str | None = None,
     ) -> None:
         self.require_write_key(key)
-        with storage_operation("write", scope or key.rpartition("/")[0] + "/"):
+        with storage_operation("write", scope or key.rpartition("/")[0] + "/", key=key):
             self.client.put_object(Bucket=self.config.bucket, Key=key, Body=data, ContentType=content_type)
 
     def upload_file(
@@ -239,14 +228,14 @@ class B2Storage:
     ) -> None:
         self.require_write_key(key)
         extra = {"Metadata": {"sha256": sha256}} if sha256 is not None else None
-        with storage_operation("upload", scope):
+        with storage_operation("upload", scope, key=key):
             self.client.upload_fileobj(
                 file, self.config.bucket, key, ExtraArgs=extra,
                 Config=TransferConfig(preferred_transfer_client="classic", use_threads=False),
             )
 
     def head(self, key: str, *, scope: str) -> dict | None:
-        with storage_operation("read metadata", scope):
+        with storage_operation("read metadata", scope, key=key):
             try:
                 return self.client.head_object(Bucket=self.config.bucket, Key=key)
             except ClientError as exc:
@@ -258,7 +247,7 @@ class B2Storage:
     def open_read(
         self, key: str, *, scope: str, version_id: str | None = None, etag: str | None = None,
     ) -> Iterator[BinaryIO | None]:
-        with storage_operation("read", scope):
+        with storage_operation("read", scope, key=key):
             arguments = {"VersionId": version_id} if version_id is not None else {}
             if etag is not None:
                 arguments["IfMatch"] = etag
@@ -331,9 +320,9 @@ class B2Storage:
                 )
             errors = result.get("Errors", ())
             codes = {error.get("Code") for error in errors}
-            if codes & _DENIED:
-                raise _access_denied(prefix)
-            if codes - _RETRYABLE_DELETE_ERRORS or (errors and attempt == _DELETE_ATTEMPTS - 1):
+            if codes & DENIED_CODES:
+                raise access_denied(prefix)
+            if codes - TEMPORARY_CODES or (errors and attempt == _DELETE_ATTEMPTS - 1):
                 raise StorageError(f"B2 reported {len(errors):,} delete errors under prefix {prefix!r}.")
             confirmed = {
                 (item.get("Key"), item.get("VersionId") or item.get("DeleteMarkerVersionId"))

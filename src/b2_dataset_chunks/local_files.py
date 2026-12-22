@@ -1,15 +1,24 @@
+import errno
 import hashlib
 import os
 import stat
 import unicodedata
-from collections.abc import Callable, Iterator, Sequence
-from contextlib import contextmanager
+from collections.abc import Callable, Iterator, Mapping, Sequence
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from typing import BinaryIO
 
-from .storage import InputError, StorageError, valid_key_path
+from .storage import InputError, StorageError
 
 _TEMPLATES = {"example", "template", "sample", "dist"}
+
+
+def valid_relative_path(path: str) -> bool:
+    try:
+        path.encode("utf-8")
+    except UnicodeError:
+        return False
+    return "\x00" not in path and all(part not in {"", ".", ".."} for part in path.split("/"))
 
 
 def _sensitive(name: str) -> bool:
@@ -45,7 +54,7 @@ def discover_files(folder: Path, *, include_sensitive: bool = False) -> tuple[li
             path = Path(directory) / name
             relative = path.relative_to(folder)
             key = relative.as_posix()
-            if not valid_key_path(key):
+            if not valid_relative_path(key):
                 raise InputError(f"Input contains an unsupported object path {key!r}.")
             canonical = unicodedata.normalize("NFC", key)
             if canonical in normalized:
@@ -74,31 +83,66 @@ def discover_files(folder: Path, *, include_sensitive: bool = False) -> tuple[li
 @contextmanager
 def open_local_file(folder: Path, relative: str) -> Iterator[BinaryIO]:
     """Open one regular file without following links below the selected folder."""
-    if not valid_key_path(relative):
+    if not valid_relative_path(relative):
         raise InputError("Use a valid relative file path.")
     # Check the directory chain again at open time because it can change after discovery.
     *directories, name = relative.split("/")
-    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
-    directory = os.open(folder, dir_flags)
-    try:
-        path = folder
+    with _open_directories(folder, directories) as directory:
         try:
-            for part in directories:
-                path /= part
-                child = os.open(part, dir_flags, dir_fd=directory)
-                os.close(directory)
-                directory = child
-            path /= name
             descriptor = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=directory)
         except OSError as error:
-            error.filename = path
+            error.filename = folder / relative
             raise
         with os.fdopen(descriptor, "rb") as file:
             if not stat.S_ISREG(os.fstat(file.fileno()).st_mode):
                 raise StorageError(f"Input file changed at {relative!r}.")
             yield file
+
+
+@contextmanager
+def _open_directories(base: Path, parts: Sequence[str], *, create: bool = False) -> Iterator[int]:
+    flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    descriptor = os.open(base, flags)
+    path = base
+    try:
+        for part in parts:
+            path /= part
+            try:
+                if create:
+                    with suppress(FileExistsError):
+                        os.mkdir(part, dir_fd=descriptor)
+                child = os.open(part, flags, dir_fd=descriptor)
+            except OSError as error:
+                error.filename = path
+                raise
+            os.close(descriptor)
+            descriptor = child
+        yield descriptor
     finally:
-        os.close(directory)
+        os.close(descriptor)
+
+
+def export_files(destination: Path, files: Mapping[str, bytes]) -> None:
+    """Write relative paths under the selected directory without following links."""
+    for name in files:
+        if not valid_relative_path(name):
+            raise InputError(f"Unsafe export path {name!r}. Use a relative path without empty, '.' or '..' segments.")
+    root = Path(os.path.abspath(destination))
+    for name, data in files.items():
+        *parents, filename = name.split("/")
+        try:
+            with _open_directories(Path(root.anchor), [*root.parts[1:], *parents], create=True) as directory:
+                try:
+                    fd = os.open(filename, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=directory)
+                except FileExistsError:
+                    raise InputError(f"Refusing to overwrite export path {name!r}.") from None
+                with os.fdopen(fd, "wb") as output:
+                    output.write(data)
+        except OSError as error:
+            if error.errno in {errno.ELOOP, errno.ENOTDIR}:
+                raise InputError(f"Cannot export {name!r} through a symlink or non-directory.") from None
+            error.filename = root / name
+            raise
 
 
 def file_signature(file: BinaryIO) -> tuple[int, int, int, int, int]:

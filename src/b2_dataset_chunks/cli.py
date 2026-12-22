@@ -6,10 +6,11 @@ from dataclasses import asdict, dataclass
 from importlib.metadata import version
 from pathlib import Path
 from tempfile import TemporaryFile
+from time import monotonic
 
 from .catalog import OWNER, UPLOAD, Catalog
 from .local_files import discover_files, file_signature, hash_file, inventory, open_local_file
-from .storage import B2Storage, InputError, StorageError, load_config, transfer_many
+from .storage import B2Storage, InputError, StorageError, key_problem, load_config, transfer_many
 
 COMMAND = "b2-dataset-chunks"
 
@@ -22,10 +23,17 @@ class Reporter:
     def __init__(self):
         self.animated = sys.stderr.isatty()
         self.pending = False
+        self.label = None
+        self.updated = 0.0
 
     def progress(
         self, label: str, count: int, total: int, size: int, total_bytes: int | None = None,
     ) -> None:
+        now = monotonic()
+        interval = 0.25 if self.animated else 1.0
+        if label == self.label and 0 < count < total and now - self.updated < interval:
+            return
+        self.label, self.updated = label, now
         transferred = f"{size:,}" if total_bytes is None else f"{size:,} of {total_bytes:,}"
         message = f"{label} {count:,} of {total:,}, {transferred} bytes"
         emit(message, stderr=True, end="\r" if self.animated and count < total else "\n")
@@ -86,6 +94,14 @@ def upload(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Re
     paths, hidden = discover_files(args.folder, include_sensitive=args.include_sensitive_files)
     if OWNER in paths or UPLOAD in paths:
         raise InputError(f"Root filenames {OWNER!r} and {UPLOAD!r} are reserved for upload records.")
+    for path in paths:
+        if problem := key_problem(prefix + path):
+            raise InputError(
+                f"Cannot upload file {path!r}. Its B2 key {problem}. "
+                "Use pack --folder to keep this name in the manifest and item."
+            )
+    for record in (OWNER, UPLOAD):
+        catalog.storage.require_write_key(prefix + record)
     reporter.note(f"Found {hidden:,} hidden {'file' if hidden == 1 else 'files'}.")
     reporter.progress("Hashing", 0, len(paths), 0)
     files = inventory(
@@ -155,6 +171,23 @@ def _workers(value: str) -> int:
     if not value.isdecimal() or int(value) <= 0:
         raise argparse.ArgumentTypeError("--workers requires a positive integer.")
     return int(value)
+
+
+def inspect(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:
+    from .inspection import inspect_item
+
+    data = inspect_item(
+        catalog, args.dataset, args.version, args.index, args.export_dir, note=reporter.note,
+    )
+    lines = [
+        f"Version {data['version']} under prefix {data['prefix']!r}. Item {data['index']:,} of {data['items']:,} items."
+    ]
+    for name, field in data["fields"].items():
+        preview = f" {field['preview']!r}" if "preview" in field else ""
+        lines.append(f"{name!r} ({field['type']}, {field['size']:,} bytes){preview}")
+    if data["exported"]:
+        lines.append(f"Exported {len(data['exported']):,} files to {str(args.export_dir)!r}.")
+    return Result(data, "\n".join(lines))
 
 
 def list_command(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:
@@ -234,6 +267,12 @@ def build_parser() -> argparse.ArgumentParser:
     pack_parser.add_argument("--workers", type=_workers, default=4)
     pack_parser.add_argument("--include-sensitive-files", action="store_true", help="Allow .git and local environment files with --folder.")
 
+    inspect_parser = add_command(commands, "inspect", "Read one packed item and optionally export its files.", inspect)
+    inspect_parser.add_argument("dataset")
+    inspect_parser.add_argument("version", nargs="?")
+    inspect_parser.add_argument("--index", type=int, default=0)
+    inspect_parser.add_argument("--export-dir", type=Path)
+
     list_parser = add_command(commands, "list", "List raw uploads, ready versions, and completed runs.", list_command)
     list_parser.add_argument("dataset", nargs="?")
 
@@ -266,7 +305,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except OSError as error:
         reason = " ".join((error.strerror or "A local file or stream operation failed.").splitlines())
-        folder = getattr(args, "folder", None)
+        folder = getattr(args, "folder", None) or getattr(args, "export_dir", None)
         if folder is not None and isinstance(error.filename, (str, Path)):
             path = Path(error.filename)
             if path.absolute().is_relative_to(folder.absolute()):

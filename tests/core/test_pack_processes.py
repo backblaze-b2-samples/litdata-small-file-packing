@@ -143,10 +143,10 @@ if sys.argv[3]:
         return put(**kwargs)
     fake.put_object = delay_index
 if sys.argv[4]:
-    from b2_dataset_chunks import litdata_io, packing
+    from b2_dataset_chunks import optimizer, packing
     control = Path(sys.argv[4])
     optimize = packing.run_optimizer
-    start = litdata_io.subprocess.Popen
+    start = optimizer.subprocess.Popen
     def block_one_worker(work, **kwargs):
         # A real optimizer worker blocks reading this input until the test sends SIGINT.
         fifo = work / 'inputs' / '00000000'
@@ -161,7 +161,7 @@ if sys.argv[4]:
         pending.replace(control / 'group')
         return child
     packing.run_optimizer = block_one_worker
-    litdata_io.subprocess.Popen = record_group
+    optimizer.subprocess.Popen = record_group
 raise SystemExit(cli.main(sys.argv[5:]))
 """
     return subprocess.Popen(

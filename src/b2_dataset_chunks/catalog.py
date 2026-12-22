@@ -109,7 +109,11 @@ class Catalog:
     @staticmethod
     def _valid_objects(scope: Scope, names: list) -> bool:
         return (
-            all(isinstance(name, str) and valid_key_path(name) and name != OWNER for name in names)
+            all(
+                isinstance(name, str) and name != OWNER and valid_key_path(name)
+                and valid_key_path(scope.prefix + name)
+                for name in names
+            )
             and len(set(names)) == len(names)
             and _REQUIRED[scope.kind].issubset(names)
         )
@@ -120,6 +124,7 @@ class Catalog:
         names = sorted(objects)
         if self._scope_for_key(scope.owner_key) != scope or not self._valid_objects(scope, names):
             raise InputError("Invalid owner marker scope or object inventory.")
+        self.storage.require_write_key(scope.owner_key)
         if next(self.storage.list_versions(scope.prefix), None) is not None:
             raise InputError(f"B2 prefix {scope.prefix!r} is already populated.")
         marker = {
@@ -191,10 +196,13 @@ class Catalog:
         return f"v{highest + 1}"
 
     def resolve_version(self, dataset: str, version: str | None = None) -> Scope:
+        return self.resolve_version_record(dataset, version)[0]
+
+    def resolve_version_record(self, dataset: str, version: str | None = None) -> tuple[Scope, dict]:
         if version is not None:
             self.version_scope(dataset, version)
         ready = [
-            scope for scope, _, _ in self._completed(dataset, kind="version")
+            (scope, record) for scope, record, _ in self._completed(dataset, kind="version")
             if version is None or scope.name == version
         ]
         if not ready:

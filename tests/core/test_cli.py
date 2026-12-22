@@ -50,7 +50,7 @@ def test_one_root_flow_json_and_preserved_relative_paths(s3, folder, capsys):
     raw = prefix + "demo/raw/"
     nested = folder / ".hidden"
     nested.mkdir()
-    filename = "a #25%\n音.bin"
+    filename = "a #25%\\音😀.bin"
     payload = bytes(range(256)) * 4097
     (nested / filename).write_bytes(payload)
     (folder / "empty").touch()

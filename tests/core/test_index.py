@@ -78,7 +78,8 @@ def test_rejects_unsafe_or_inconsistent_index(index, problem):
 
 
 def test_zero_exit_with_missing_output_is_an_error(tmp_path, monkeypatch):
-    from b2_dataset_chunks import litdata_io
+    from b2_dataset_chunks import optimizer
+    from b2_dataset_chunks.litdata_io import InvalidIndex
 
     class Exited:
         pid = 42
@@ -86,10 +87,10 @@ def test_zero_exit_with_missing_output_is_an_error(tmp_path, monkeypatch):
         def wait(self, **kwargs):
             return 0
 
-    monkeypatch.setattr(litdata_io.subprocess, "Popen", lambda *a, **k: Exited())
-    monkeypatch.setattr(litdata_io, "_stop_group", lambda child: None)
-    with pytest.raises(litdata_io.InvalidIndex, match="incomplete"):
-        litdata_io.run_optimizer(tmp_path, items=1, chunk_bytes=200, workers=1)
+    monkeypatch.setattr(optimizer.subprocess, "Popen", lambda *a, **k: Exited())
+    monkeypatch.setattr(optimizer, "_stop_group", lambda child: None)
+    with pytest.raises(InvalidIndex, match="incomplete"):
+        optimizer.run_optimizer(tmp_path, items=1, chunk_bytes=200, workers=1)
 
 
 @pytest.mark.parametrize("problem", ["missing", "truncated", "symlink"])

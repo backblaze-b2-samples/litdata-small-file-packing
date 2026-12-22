@@ -1,18 +1,29 @@
+import hashlib
 import math
-import os
 import re
-import signal
 import stat
-import subprocess
-import sys
-from contextlib import suppress
-from functools import partial
+from contextlib import contextmanager
 from pathlib import Path
-from time import monotonic, sleep
+from shutil import rmtree
+from tempfile import mkdtemp
+from urllib.parse import quote, unquote, urlsplit
+from weakref import finalize
 
-from .catalog import INDEX
+from boto3.exceptions import RetriesExceededError
+from botocore.config import Config
+from botocore.exceptions import ConnectTimeoutError, ReadTimeoutError
+from litdata import StreamingDataset
+
+# Catch the pinned loader's wait exception before it exposes a cache path.
+from litdata.exceptions import ChunkWaitTimeoutError
+
+# Bind the local index and keep LitData's own chunk downloader and S3 transfers.
+from litdata.streaming import downloader
+from litdata.streaming.resolver import Dir
+
+from .catalog import INDEX, Catalog, Scope
 from .local_files import open_local_file
-from .storage import InputError, StorageError, decode_json
+from .storage import USER_AGENT, InputError, StorageError, decode_json, storage_operation
 
 MAX_INDEX_BYTES = 32 * 1024 * 1024
 MAX_CHUNK_BYTES = 2**32 - 1
@@ -163,78 +174,8 @@ def wrap_item(item: dict) -> dict:
     return {name: wrappers[type(value)](value) if type(value) in wrappers else value for name, value in item.items()}
 
 
-def _group_exists(group: int) -> bool:
-    try:
-        os.killpg(group, 0)
-    except ProcessLookupError:
-        return False
-    return True
-
-
-def _stop_group(child: subprocess.Popen) -> None:
-    if not _group_exists(child.pid):
-        child.wait()
-        return
-    with suppress(ProcessLookupError):
-        os.killpg(child.pid, signal.SIGTERM)
-    deadline = monotonic() + 2
-    while monotonic() < deadline:
-        child.poll()
-        if not _group_exists(child.pid):
-            break
-        sleep(0.03)
-    else:
-        with suppress(ProcessLookupError):
-            os.killpg(child.pid, signal.SIGKILL)
-    child.wait()
-
-
-def run_optimizer(work: Path, *, items: int, chunk_bytes: int, workers: int) -> tuple[bytes, dict]:
-    """Run one ordered optimizer in its own session and verify exit completeness."""
-    env = {
-        **os.environ,
-        "DATA_OPTIMIZER_CACHE_FOLDER": str(work / "optimizer-chunks"),
-        "DATA_OPTIMIZER_DATA_CACHE_FOLDER": str(work / "optimizer-data"),
-    }
-    child = subprocess.Popen(
-        [sys.executable, "-m", "b2_dataset_chunks.litdata_io", str(work),
-         str(items), str(chunk_bytes), str(min(workers, items))],
-        env=env, stdout=2, start_new_session=True,
-    )
-    try:
-        code = child.wait()
-    finally:
-        _stop_group(child)
-    if code:
-        raise StorageError("LitData packing failed. Check the input files and available disk space.")
-    return read_index(work / "packed", items=items)
-
-
-def _child() -> int:
-    from litdata import optimize
-
-    from .packing import build_item
-
-    directory, items, size, workers = sys.argv[1:]
-    work = Path(directory)
-    optimize(
-        fn=partial(build_item, work=str(work)),
-        inputs=list(range(int(items))),
-        output_dir=str(work / "packed"),
-        chunk_bytes=int(size),
-        num_workers=int(workers),
-        keep_data_ordered=True,
-        reorder_files=False,
-        start_method="spawn",
-        verbose=False,
-    )
-    return 0
-
-
 def local_items(directory: Path, index: dict):
     """Open the private, validated output and read every position in index order."""
-    from litdata import StreamingDataset
-
     names = _flat_fields(index["config"])
     dataset = StreamingDataset(str(directory), cache_dir=str(directory), shuffle=False)
     for position in range(len(dataset)):
@@ -243,6 +184,160 @@ def local_items(directory: Path, index: dict):
             raise InvalidIndex(f"LitData item {position:,} does not match the verified field layout.")
         yield item
 
+class _StreamConfig(Config):
+    # Unpickling the config imports the downloader here in spawned workers.
+    snapshot: Path
+    prefix: str
 
-if __name__ == "__main__":
-    raise SystemExit(_child())
+
+class _StalledConnection(StorageError):
+    """The packed read could not advance within the connection timeout."""
+
+
+def _stalled(prefix: str) -> _StalledConnection:
+    return _StalledConnection(
+        f"B2 connection stalled under prefix {prefix!r}. Check your network connection and retry the read."
+    )
+
+
+def _check_snapshot(path: Path) -> None:
+    try:
+        if stat.S_ISREG(path.lstat().st_mode):
+            return
+    except FileNotFoundError:
+        pass
+    raise InvalidIndex("The verified LitData index snapshot is missing or has been replaced.")
+
+
+def _decode_object_key(params: dict, **kwargs) -> None:
+    # The pinned S3 downloader takes the key directly from the parsed URI path.
+    if "Key" in params:
+        params["Key"] = unquote(params["Key"])
+
+
+class _B2Downloader(downloader.S3Downloader):
+    @contextmanager
+    def _chunk_request(self, remote: str):
+        config = self._storage_options.get("config")
+        if not isinstance(config, _StreamConfig):
+            yield
+            return
+        key = unquote(urlsplit(remote).path.lstrip("/"))
+        with storage_operation("read chunk", config.prefix, key=key):
+            if "%" in remote:
+                self._client.client.meta.events.register(
+                    "before-parameter-build.s3", _decode_object_key, unique_id="sample-uri-key",
+                )
+            try:
+                yield
+            except (ConnectTimeoutError, ReadTimeoutError, RetriesExceededError):
+                raise _stalled(config.prefix) from None
+
+    def download_file(self, remote_filepath: str, local_filepath: str) -> None:
+        config = self._storage_options.get("config")
+        if isinstance(config, _StreamConfig) and remote_filepath.rsplit("/", 1)[-1] == INDEX:
+            _check_snapshot(config.snapshot)
+            if Path(local_filepath) != config.snapshot:
+                raise InvalidIndex("LitData must use the verified index snapshot.")
+            return
+        with self._chunk_request(remote_filepath):
+            super().download_file(remote_filepath, local_filepath)
+
+    def download_bytes(self, remote_filepath: str, offset: int, length: int, local_chunkpath: str) -> bytes:
+        with self._chunk_request(remote_filepath):
+            return super().download_bytes(remote_filepath, offset, length, local_chunkpath)
+
+
+# The alternative transport does not carry botocore's custom user agent.
+downloader._OBSTORE_AVAILABLE = False
+downloader.register_downloader("s3://", _B2Downloader, overwrite=True)
+
+
+class VerifiedDataset(StreamingDataset):
+    """A LitData reader whose cached index is bound to a verified snapshot."""
+
+    def __init__(self, scope: Scope, receipt: dict, snapshot: Path, **options):
+        self.packed_version = scope.name
+        self.packed_prefix = scope.prefix
+        self.packed_item_count = receipt["item_count"]
+        self._receipt = receipt
+        self._snapshot = snapshot
+        super().__init__(**options)
+
+    def get_len(self, num_workers: int, batch_size: int) -> int:
+        _check_snapshot(self._snapshot)
+        return super().get_len(num_workers, batch_size)
+
+    def __getitem__(self, index):
+        _check_snapshot(self._snapshot)
+        try:
+            return super().__getitem__(index)
+        except ChunkWaitTimeoutError:
+            raise _stalled(self.packed_prefix) from None
+        except RuntimeError as error:
+            # LitData re-raises download failures from its prefetch thread as RuntimeError.
+            if isinstance(error.__cause__, StorageError):
+                raise error.__cause__ from None
+            raise
+
+
+def open_verified_dataset(
+    catalog: Catalog, dataset: str, version: str | None = None, **options,
+) -> VerifiedDataset:
+    locked = options.keys() & {"index_path", "input_dir", "storage_options", "session_options",
+                               "item_loader", "serializers", "encryption", "window_direct_io"}
+    if locked:
+        raise InputError("Cannot override verified reader options: " + ", ".join(sorted(locked)))
+
+    scope, receipt = catalog.resolve_version_record(dataset, version)
+    prefix = scope.prefix
+    count = receipt.get("item_count")
+    if not _bounded_int(count, MAX_ITEMS):
+        raise InvalidIndex(f"Invalid item count in the packed version record under prefix {prefix!r}.")
+    with catalog.storage.open_read(prefix + INDEX, scope=prefix) as stream:
+        if stream is None:
+            raise InvalidIndex(f"Missing LitData index under prefix {prefix!r}.")
+        body = stream.read(MAX_INDEX_BYTES + 1)
+    if len(body) > MAX_INDEX_BYTES or hashlib.sha256(body).hexdigest() != receipt.get("index_sha256"):
+        raise InvalidIndex(f"LitData index size or digest differs from the packed version under prefix {prefix!r}.")
+    index = validate_index(body, items=count)
+    if index["config"]["types"] != receipt.get("fields"):
+        raise InvalidIndex(f"LitData index field layout differs from the packed version under prefix {prefix!r}.")
+
+    parent = options.pop("cache_dir", None)
+    if isinstance(parent, Dir):
+        parent = parent.path
+    if parent is not None:
+        parent = Path(parent).resolve()
+        parent.mkdir(parents=True, exist_ok=True)
+    directory = Path(mkdtemp(prefix="b2-stream-", dir=parent))
+    path = directory / INDEX
+    b2 = catalog.storage.config
+    try:
+        path.write_bytes(body)
+        path.chmod(0o400)
+        transport = _StreamConfig(
+            signature_version="s3v4", connect_timeout=2, read_timeout=3,
+            retries={"mode": "standard", "total_max_attempts": 2},
+            user_agent_extra=USER_AGENT,
+        )
+        transport.snapshot = path
+        transport.prefix = prefix
+        reader = VerifiedDataset(
+            scope, receipt, path,
+            input_dir=Dir(path=str(directory), url=f"s3://{b2.bucket}/{quote(prefix.rstrip('/'), safe='/')}"),
+            cache_dir=str(directory), index_path=str(path),
+            storage_options={
+                "endpoint_url": b2.endpoint_url, "region_name": b2.region,
+                "aws_access_key_id": b2.key_id, "aws_secret_access_key": b2.application_key,
+                "config": transport,
+            },
+            **options,
+        )
+    except BaseException:
+        rmtree(directory, ignore_errors=True)
+        raise
+    finalize(reader, rmtree, directory, ignore_errors=True)
+    return reader
+
+

@@ -17,11 +17,11 @@ from .litdata_io import (
     MAX_ITEMS,
     InvalidIndex,
     local_items,
-    run_optimizer,
     verify_chunks,
     wrap_item,
 )
 from .local_files import discover_files, file_signature, hash_file, open_local_file
+from .optimizer import run_optimizer
 from .storage import (
     B2Storage,
     InputError,

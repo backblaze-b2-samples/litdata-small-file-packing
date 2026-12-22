@@ -7,6 +7,8 @@ from threading import Lock
 
 from botocore.exceptions import ClientError
 
+from b2_dataset_chunks.storage import key_problem
+
 
 @dataclass
 class ObjectVersion:
@@ -30,6 +32,8 @@ class FakeS3:
         self._write_lock = Lock()
 
     def put_object(self, *, Bucket, Key, Body, Metadata=None, **kwargs):
+        if problem := key_problem(Key):
+            raise ClientError({"Error": {"Code": "InvalidArgument", "Message": problem}}, "PutObject")
         body = Body if isinstance(Body, bytes) else Body.read()
         with self._write_lock:
             version = ObjectVersion(str(next(self.ids)), body, Metadata or {})

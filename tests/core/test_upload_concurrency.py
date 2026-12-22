@@ -145,7 +145,7 @@ def test_upload_stops_submitting_after_failure_or_interrupt(s3, input_folder, mo
 
 @pytest.mark.parametrize("source_error", [True, False])
 def test_local_os_error_reports_reason_and_only_the_input_path(s3, input_folder, monkeypatch, capsys, source_error):
-    source = input_folder / "source\nname.txt"
+    source = input_folder / ("source\nname.txt" if source_error else "source.txt")
     source.touch()
     if source_error:
         lstat = Path.lstat

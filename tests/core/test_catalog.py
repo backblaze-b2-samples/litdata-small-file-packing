@@ -89,8 +89,8 @@ def test_owner_requires_empty_destination_and_declares_inventory(catalog, s3):
 def test_deletes_exact_versions_and_markers_keeps_foreign_and_siblings(catalog, s3):
     s3.page_size = 2
     raw = catalog.raw_scope("demo")
-    catalog.write_owner(raw, ["upload.json", "nested/a # %\né.bin"])
-    key = raw.prefix + "nested/a # %\né.bin"
+    catalog.write_owner(raw, ["upload.json", "nested/a # %é.bin"])
+    key = raw.prefix + "nested/a # %é.bin"
     first = put(s3, key, b"one")
     second = put(s3, key, b"two")
     tombstone = s3.delete_object(Bucket=BUCKET, Key=key)["VersionId"]
