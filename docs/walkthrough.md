@@ -131,7 +131,7 @@ Without request rejections, each small file still needs its own request and netw
 
 When the request limit is reached, B2 responds with `503 SlowDown` and the client waits and retries. New accounts start at 500 requests per second and can ask for more, so the advantage depends on the account's limit. [B2 request rate limits](https://www.backblaze.com/docs/en/cloud-storage-rate-limits)
 
-Both comparisons alternate which side goes first over three repetitions. They wait before the first measurement and before any measurement that follows a raw read, so requests from packing or a previous run have time to clear. The report records the wait. On a slow connection, such as a home network, both sides can hit the bandwidth limit and tie. Use a machine with a fast link to B2 to compare them.
+Both comparisons alternate which side goes first over three repetitions. They wait before the first measurement and before any measurement that follows a raw read, so requests from packing or a previous run have time to clear. The report records the wait. On a slow connection, packed reads can tie with or be slower than individual file reads because bandwidth limits throughput even when packing reduces the request count. Use a machine with a fast link to B2 to compare them.
 
 **Expected:**
 
@@ -187,7 +187,7 @@ python -m examples.bridgedata.train bridge --report-dir .work/bridgedata/reports
 
 ## 9. List what is stored
 
-**Reusable**. List the dataset's ready raw upload, version, and runs. If an upload or pack was interrupted, the listing also shows its unfinished objects and the cleanup command. See [`list_command`](../src/b2_dataset_chunks/cli.py#L245).
+**Reusable**. List the dataset's ready raw upload, version, and runs. If an upload or pack was interrupted, the listing also shows its unfinished objects and the cleanup command. See [`list_command`](../src/b2_dataset_chunks/cli.py#L249).
 
 ```bash
 b2-dataset-chunks list bridge
@@ -199,7 +199,7 @@ b2-dataset-chunks list bridge
 
 ## 10. Delete the dataset
 
-**Reusable**. Preview permanent deletion of the raw objects, packed version, and run files owned by the sample for this dataset. Review the prefix before confirming at the prompt. See [`delete`](../src/b2_dataset_chunks/cli.py#L268).
+**Reusable**. Preview permanent deletion of the raw objects, packed version, and run files owned by the sample for this dataset. Review the prefix before confirming at the prompt. See [`delete`](../src/b2_dataset_chunks/cli.py#L272).
 
 ```bash
 b2-dataset-chunks delete bridge

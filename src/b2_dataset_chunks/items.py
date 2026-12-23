@@ -24,6 +24,8 @@ USER_OUTPUT = "item-output"
 _LAYOUT = "item-layout-"
 _FAILURES = "item-error-*"
 DEFAULT_FIELDS = {"path": "text", "data": "file", "index": "int", "checksum": "text"}
+# LitData treats these names as schema markers when merging worker indexes.
+_CUSTOM_RESERVED_FIELDS = RESERVED_FIELDS | {"type", "kind"}
 
 
 def group_paths(paths: list[str], mode: str) -> list[list[str]]:
@@ -90,7 +92,7 @@ def validate_custom_item(item, entry: dict, filename: str, function: str) -> dic
     if not item:
         raise StorageError(f"{label}, field <result>: the dictionary is empty.")
     for name in item:
-        if type(name) is str and name in RESERVED_FIELDS:
+        if type(name) is str and name in _CUSTOM_RESERVED_FIELDS:
             raise StorageError(f"{label}, field {name!r}: the name is reserved.")
     try:
         return item_layout(item)

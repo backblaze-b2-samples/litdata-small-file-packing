@@ -264,6 +264,7 @@ def test_list_shows_interrupted_upload_until_matching_inventory_resumes(s3, fold
     assert invoke("upload", "demo", str(folder), "--json") == 2
     completed = capsys.readouterr()
     assert "complete" in completed.err and not completed.out
+    assert "pack demo" in completed.err and "another dataset name" in completed.err
 
 
 def test_file_changed_after_inventory_is_refused_before_upload(s3, folder, monkeypatch, capsys):

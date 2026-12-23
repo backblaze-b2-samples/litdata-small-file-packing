@@ -119,7 +119,11 @@ def upload(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Re
     storage = catalog.storage
     versions = list(storage.list_versions(prefix))
     if any(entry.key == prefix + UPLOAD for entry in versions):
-        raise InputError(f"An upload was already completed under prefix {prefix!r}.")
+        raise InputError(
+            f"An upload was already completed under prefix {prefix!r}. "
+            f"Run 'b2-dataset-chunks pack {args.dataset}' with the same sample root, "
+            "or use another dataset name for a new upload."
+        )
     if versions:
         owner = catalog.read_owner(scope)
         if owner is None or owner.get("inventory") != files or set(owner["objects"]) != {*paths, UPLOAD}:

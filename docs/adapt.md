@@ -27,7 +27,7 @@ b2-dataset-chunks pack support-pairs --folder examples/generic/files --group-by 
 b2-dataset-chunks inspect support-pairs
 ```
 
-For a different shape, pass a top-level `build_item(files: list[Path]) -> dict` from your own Python file. It receives temporary copies of the group's files by basename. Return a nonempty flat dictionary using the same keys and exact types for each item. Use UTF-8 `str`, `bytes`, signed 64-bit `int`, or finite `float`. The packer reserves `index`, `checksum`, and `packed_checksum`. Use trusted code because it can access your environment.
+For a different shape, pass a top-level `build_item(files: list[Path]) -> dict` from your own Python file. It receives temporary copies of the group's files by basename. Return a nonempty flat dictionary using the same keys and exact types for each item. Use UTF-8 `str`, `bytes`, signed 64-bit `int`, or finite `float`. The packer reserves `index`, `checksum`, `packed_checksum`, `type`, and `kind`. Use trusted code because it can access your environment.
 
 ## 3. Train with your own code
 
@@ -97,6 +97,8 @@ dataset = open_dataset(
 item = next(iter(dataset))
 print(f"First shuffled message has {item['length']} characters")
 ```
+
+If LitData prints `PrepareChunksThread CRASHED` with `cannot schedule new futures after shutdown` as this snippet exits after printing its result, the message is harmless because only background chunk prefetch was interrupted.
 
 Use `check_item` before changing any fields if you need to verify the original item against its manifest.
 

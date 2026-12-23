@@ -51,6 +51,7 @@ def test_only_a_local_top_level_definition_is_eligible(s3, tmp_path, capsys, scr
     ({"bad": float("inf")}, "bad", "finite"), ({"bad": 2**63}, "bad", "64-bit"),
     ({"index": 1}, "index", "reserved"), ({"checksum": 1}, "checksum", "reserved"),
     ({"packed_checksum": 1}, "packed_checksum", "reserved"),
+    ({"type": "text"}, "type", "reserved"), ({"kind": "text"}, "kind", "reserved"),
 ])
 def test_custom_field_contract(item, field, message):
     from b2_dataset_chunks.items import validate_custom_item
