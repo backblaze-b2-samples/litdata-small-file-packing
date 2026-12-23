@@ -2,13 +2,13 @@ import argparse
 import json
 import signal
 import sys
-from collections.abc import Callable
 from dataclasses import asdict, dataclass
 from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 from shlex import quote
 from tempfile import TemporaryFile
+from threading import Lock
 from time import monotonic
 
 from .catalog import OWNER, UPLOAD, Catalog
@@ -59,7 +59,7 @@ class Result:
     text: str
 
 
-def _upload_object(storage: B2Storage, folder: Path, prefix: str, entry: dict) -> None:
+def _upload_object(storage: B2Storage, folder: Path, prefix: str, entry: dict) -> int:
     relative, size, checksum = entry["path"], entry["size"], entry["sha256"]
     # Upload a private snapshot so a local file change cannot alter transferred bytes.
     with TemporaryFile() as snapshot, open_local_file(folder, relative) as file:
@@ -77,17 +77,18 @@ def _upload_object(storage: B2Storage, folder: Path, prefix: str, entry: dict) -
                 raise StorageError(f"Input file changed during upload at {relative!r}.")
         if upload_error is not None:
             raise upload_error
+    return size
 
 
-def _upload_inventory(
-    storage: B2Storage, folder: Path, prefix: str, files: list[dict], existing: set[str],
-    progress: Callable[[int, int], None],
-) -> None:
-    def upload_one(entry: dict) -> int:
-        key = prefix + entry["path"]
-        current = storage.head(key, scope=prefix) if key in existing else None
+def _check_stored_files(storage: B2Storage, prefix: str, files: list[dict], reporter: Reporter) -> list[dict]:
+    missing = []
+    lock = Lock()
+
+    def check(entry: dict) -> int:
+        current = storage.head(prefix + entry["path"], scope=prefix)
         if current is None:
-            _upload_object(storage, folder, prefix, entry)
+            with lock:
+                missing.append(entry)
         elif (
             current["ContentLength"] != entry["size"]
             or current.get("Metadata", {}).get("sha256") != entry["sha256"]
@@ -95,7 +96,13 @@ def _upload_inventory(
             raise StorageError(f"Stored file does not match the upload inventory at {entry['path']!r}.")
         return entry["size"]
 
-    transfer_many(files, upload_one, progress, retry_uploads=True)
+    label = "Checking stored files"
+    reporter.progress(label, 0, len(files), 0)
+    transfer_many(
+        files, check, lambda done, checked: reporter.progress(label, done, len(files), checked),
+        retry_uploads=True,
+    )
+    return missing
 
 
 def upload(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:
@@ -121,7 +128,6 @@ def upload(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Re
     size = sum(entry["size"] for entry in files)
     count = len(files)
     noun = "file" if count == 1 else "files"
-    reporter.note(f"Uploading {count:,} {noun}, {size:,} bytes under prefix {prefix!r}.")
 
     storage = catalog.storage
     versions = list(storage.list_versions(prefix))
@@ -131,20 +137,38 @@ def upload(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Re
             f"Run 'b2-dataset-chunks pack {args.dataset}' with the same sample root, "
             "or use another dataset name for a new upload."
         )
+    pending = files
+    stored_count = stored_bytes = 0
     if versions:
         owner = catalog.read_owner(scope)
         if owner is None or owner.get("inventory") != files or set(owner["objects"]) != {*paths, UPLOAD}:
             raise InputError(f"Cannot resume prefix {prefix!r} because the owner or local inventory differs.")
-        reporter.note(f"Resuming upload under prefix {prefix!r}.")
+        existing = {entry.key for entry in versions if entry.latest and not entry.delete_marker}
+        stored, pending = [], []
+        for entry in files:
+            (stored if prefix + entry["path"] in existing else pending).append(entry)
+        stored_noun = "file" if len(stored) == 1 else "files"
+        pending_bytes = sum(entry["size"] for entry in pending)
+        reporter.note(
+            f"Resuming upload under prefix {prefix!r}. "
+            f"{len(stored):,} {stored_noun} stored, {len(pending):,} to upload ({pending_bytes:,} bytes)."
+        )
+        if stored:
+            missing = _check_stored_files(storage, prefix, stored, reporter)
+            pending.extend(missing)
+            stored_count = count - len(pending)
+            stored_bytes = size - pending_bytes - sum(entry["size"] for entry in missing)
     else:
+        reporter.note(f"Uploading {count:,} {noun}, {size:,} bytes under prefix {prefix!r}.")
         catalog.write_owner(scope, [*paths, UPLOAD], inventory=files)
 
-    existing = {entry.key for entry in versions if entry.latest and not entry.delete_marker}
-    reporter.progress("Uploading", 0, count, 0, size)
-    _upload_inventory(
-        storage, args.folder, prefix, files, existing,
-        lambda done, transferred: reporter.progress("Uploading", done, count, transferred, size),
-    )
+    if pending:
+        reporter.progress("Uploading", stored_count, count, stored_bytes, size)
+        transfer_many(
+            pending, partial(_upload_object, storage, args.folder, prefix),
+            lambda done, sent: reporter.progress("Uploading", stored_count + done, count, stored_bytes + sent, size),
+            retry_uploads=True,
+        )
     storage.put_json(prefix + UPLOAD, {"dataset": args.dataset, "prefix": prefix, "files": files}, scope=prefix)
     return Result(
         {"prefix": prefix, "dataset": args.dataset, "count": count, "bytes": size, "hidden": hidden},
