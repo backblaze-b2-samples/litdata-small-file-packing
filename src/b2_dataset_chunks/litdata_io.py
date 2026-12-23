@@ -1,3 +1,4 @@
+import errno
 import hashlib
 import logging
 import re
@@ -328,8 +329,16 @@ class VerifiedDataset(StreamingDataset):
             raise _stalled(self.packed_prefix) from None
         except RuntimeError as error:
             # LitData re-raises download failures from its prefetch thread as RuntimeError.
-            if isinstance(error.__cause__, StorageError):
-                raise error.__cause__ from None
+            cause = error.__cause__
+            if isinstance(cause, StorageError):
+                raise cause from None
+            while cause is not None:
+                if isinstance(cause, OSError) and cause.errno == errno.ENOSPC:
+                    raise StorageError(
+                        "The disk is full while caching packed chunks. "
+                        "Free up disk space or use a smaller cache limit if configurable."
+                    ) from None
+                cause = cause.__cause__
             raise
 
 

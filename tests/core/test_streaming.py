@@ -1,17 +1,25 @@
+import errno
 import gc
 import hashlib
 import json
 import os
 import subprocess
 import sys
+from functools import partial
 from pathlib import Path
 
 import pytest
 from fake_s3 import FakeS3
-from streaming_transport import install_transport, run_spawn_reader, store_objects
+from streaming_transport import (
+    install_spawn_transport,
+    install_transport,
+    run_spawn_reader,
+    store_objects,
+)
 
 ROOT = "sample/fixture/"
 V1 = ROOT + "demo/v1/"
+DISK_FULL = "The disk is full while caching packed chunks. Free up disk space or use a smaller cache limit if configurable."
 
 
 @pytest.fixture(scope="module")
@@ -75,6 +83,85 @@ def test_production_streaming_timeouts_and_retry_budget(published):
     assert (config.connect_timeout, config.read_timeout, config.retries) == (
         5, 10, {"mode": "standard", "total_max_attempts": 4}
     )
+
+
+@pytest.fixture
+def cache_write_reader(s3, tmp_path, monkeypatch):
+    from litdata.streaming.writer import BinaryWriter
+
+    from b2_dataset_chunks.catalog import Catalog
+    from b2_dataset_chunks.litdata_io import open_verified_version, wrap_item
+    from b2_dataset_chunks.storage import B2Storage, load_config
+
+    objects = tmp_path / "objects"
+    source = objects / V1
+    writer = BinaryWriter(str(source), chunk_bytes=225)
+    writer[0] = wrap_item({"index": 0, "data": b"sample"})
+    writer.done()
+    writer.merge()
+    body = (source / "index.json").read_bytes()
+    s3.put_object(Bucket="fixture-bucket", Key=V1 + "index.json", Body=body)
+    requests = tmp_path / "requests.log"
+    install_transport(monkeypatch, objects, requests)
+    catalog = Catalog(B2Storage(load_config()))
+    receipt = {
+        "item_count": 1,
+        "index_sha256": hashlib.sha256(body).hexdigest(),
+        "fields": json.loads(body)["config"]["types"],
+    }
+    reader = open_verified_version(
+        catalog.storage, catalog.version_scope("demo", "v1"), receipt, cache_dir=tmp_path / "cache",
+    )
+    return reader, objects, requests
+
+
+def _fail_cache_write(self, filename, mode):
+    raise OSError(errno.ENOSPC, "Injected cache write failure", filename)
+
+
+def _fail_worker_cache_writes(worker_id, *, objects, requests):
+    from s3transfer.utils import OSUtils
+
+    install_spawn_transport(objects, requests)
+    OSUtils.open = _fail_cache_write
+
+
+def test_streaming_cache_disk_full(cache_write_reader, monkeypatch):
+    from s3transfer.utils import OSUtils
+    from torch._utils import ExceptionWrapper
+
+    from b2_dataset_chunks.comparison import _loader_error
+    from b2_dataset_chunks.storage import StorageError
+
+    reader, _, _ = cache_write_reader
+    monkeypatch.setattr(OSUtils, "open", _fail_cache_write)
+    iter(reader)
+    with pytest.raises(StorageError) as failure:
+        _ = reader[0]
+    assert str(failure.value) == DISK_FULL
+
+    wrapped = ExceptionWrapper(
+        (type(failure.value), failure.value, failure.value.__traceback__), where="in DataLoader worker process 0",
+    )
+    with pytest.raises(StorageError) as reconstructed:
+        wrapped.reraise()
+    assert str(_loader_error(reconstructed.value, "packed", V1)) == DISK_FULL
+
+
+def test_spawned_streaming_cache_disk_full(cache_write_reader):
+    from litdata import StreamingDataLoader
+
+    from b2_dataset_chunks.comparison import _loader_error
+    from b2_dataset_chunks.storage import StorageError
+
+    reader, objects, requests = cache_write_reader
+    loader = StreamingDataLoader(
+        reader, batch_size=1, num_workers=1, multiprocessing_context="spawn", timeout=30,
+        worker_init_fn=partial(_fail_worker_cache_writes, objects=objects, requests=requests),
+    )
+    with pytest.raises(StorageError, match="in DataLoader worker process 0") as failure:
+        next(iter(loader))
+    assert str(_loader_error(failure.value, "packed", V1)) == DISK_FULL
 
 
 def test_spawned_prefetch_keeps_slots_for_demand_reads(configured, tmp_path, monkeypatch):
