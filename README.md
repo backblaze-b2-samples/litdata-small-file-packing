@@ -85,6 +85,23 @@ When you're done, preview deletion of the B2 objects this sample owns for `suppo
 b2-dataset-chunks delete support-files
 ```
 
+## Reference architecture
+
+Pack once from a local folder, files stored with `upload`, or an existing prefix in the same bucket. Training machines then stream chunks from B2 without copying the whole dataset first.
+
+```mermaid
+flowchart TB
+    F["Local folder"] -->|pack --folder| P["LitData pack<br/>and verify"]
+    R[("Raw upload<br/>in B2")] -->|pack| P
+    E[("Existing<br/>B2 prefix")] -->|pack --from-prefix| P
+    P -->|index published last| V[("Packed chunks<br/>in B2")]
+    V -->|chunks on demand| D["open_dataset<br/>and data loader"]
+    D --> T["Your PyTorch<br/>training code"]
+```
+
+- **Reusable with your own files:** `pack`, `open_dataset`, and LitData's `StreamingDataLoader`. `open_dataset` keeps chunks in a temporary local cache. Set `max_cache_size` to limit its disk use.
+- **Added by the BridgeData V2 example:** it prepares the robot data, defines each item, and compares loading from chunks and individual files over one training epoch.
+
 ## Benchmark your own data
 
 `pack --folder` writes only the packed version to B2. `benchmark` rejects it because there are no raw objects to read. For a per-file baseline, upload your folder and pack the completed raw upload. Replace `my-data` and `./my-files` with your dataset name and folder.
