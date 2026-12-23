@@ -90,7 +90,6 @@ b2-dataset-chunks delete support-files
 Pack once from a local folder, files stored with `upload`, or an existing prefix in the same bucket. Training machines then stream chunks from B2 without copying the whole dataset first.
 
 ```mermaid
-%%{init: {"flowchart": {"rankSpacing": 25}}}%%
 flowchart TB
     F["Local folder"] -->|pack --folder| P["LitData pack<br/>and verify"]
     R[("Raw upload<br/>in B2")] -->|pack| P
