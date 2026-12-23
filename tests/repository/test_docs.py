@@ -208,6 +208,10 @@ def test_walkthrough_diagram_commands_match_steps():
         for line in block.splitlines()[1:-1] if INVOCATION.search(line)
     ]
     setup = walkthrough.split("## 1.")[0]
+    assert (
+        "git clone https://github.com/backblaze-b2-samples/litdata-small-file-packing\n"
+        "cd litdata-small-file-packing"
+    ) in setup
     assert 'export B2_SAMPLE_ROOT="litdata-small-file-packing/"' in setup
     assert "make setup\nsource .venv/bin/activate" in setup
     assert walkthrough.count("source .venv/bin/activate") == 1
@@ -223,18 +227,15 @@ def test_walkthrough_diagram_commands_match_steps():
     assert sorted(numbered_commands) == list(enumerate(commands, start=1))
 
 
-def test_walkthrough_read_volumes_follow_comparison_defaults():
+def test_walkthrough_intro_states_download_size_file_count_and_short_run():
     from examples.bridgedata.catalog import DEFAULT_SHARD_COUNT, select_shards
 
     shards = select_shards(DEFAULT_SHARD_COUNT)
-    raw_objects, raw_bytes = 68_650, 1_240_573_190
-    repeats = build_parser().parse_args(["benchmark", "bridge"]).repeats
+    download_gb = sum(shard.size_bytes for shard in shards) / 1_000_000_000
     intro = _read(DOCS / "walkthrough.md").split("## Before you start")[0]
-    for volume in (
-        sum(shard.size_bytes for shard in shards), sum(shard.steps for shard in shards),
-        raw_objects, raw_bytes, repeats * raw_objects, repeats * raw_bytes,
-    ):
-        assert f"{volume:,}" in intro
+    assert f"{download_gb:.1f} GB" in intro
+    assert "68,650 files" in intro
+    assert "`--shards 3`" in intro
 
 
 def test_readme_word_and_faq_limits():
