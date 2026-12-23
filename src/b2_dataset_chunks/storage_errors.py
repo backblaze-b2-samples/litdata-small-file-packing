@@ -57,7 +57,7 @@ def _transient(error: BaseException) -> bool:
         return status == 429 or (type(status) is int and 500 <= status < 600) or (
             isinstance(code, str) and code in _TRANSIENT_CODES
         )
-    return isinstance(error, (ConnectionError, ReadTimeoutError, ResponseStreamingError)) or (
+    return isinstance(error, (ConnectionError, ConnectionClosedError, ReadTimeoutError, ResponseStreamingError)) or (
         isinstance(error, AttributeError) and _parser_error(error)
     )
 

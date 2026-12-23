@@ -6,6 +6,7 @@ from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from random import uniform
 from threading import Event
 from time import sleep
 from typing import BinaryIO
@@ -21,12 +22,14 @@ from .storage_errors import (
     DENIED_CODES,
     TEMPORARY_CODES,
     StorageError,
+    TransientStorageError,
     access_denied,
     storage_operation,
 )
 
 USER_AGENT = "b2ai-litdata-small-file-packing"
 UPLOAD_WORKERS = 32
+_UPLOAD_ATTEMPTS = 9
 _REQUIRED = {
     "B2_APPLICATION_KEY_ID": "your_key_id",
     "B2_APPLICATION_KEY": "your_application_key",
@@ -153,15 +156,25 @@ def encode_json(data: dict, *, indent: int | None = None) -> bytes:
 
 def transfer_many[T](
     entries: Iterable[T], transfer: Callable[[T], int], progress: Callable[[int, int], None],
+    *, retry_uploads: bool = False,
 ) -> None:
     """Run a bounded window of transfers and report completed entries and bytes."""
     stopped = Event()
+    attempts = _UPLOAD_ATTEMPTS if retry_uploads else 1
 
     def transfer_one(entry: T) -> int | None:
-        if stopped.is_set():
-            return None
         try:
-            return transfer(entry)
+            for attempt in range(attempts):
+                if stopped.is_set():
+                    return None
+                try:
+                    return transfer(entry)
+                except TransientStorageError:
+                    if attempt == attempts - 1:
+                        raise
+                    delay = min(2 ** attempt, 60)
+                    if stopped.wait(uniform(0.75 * delay, delay)):
+                        return None
         except BaseException:
             stopped.set()
             raise

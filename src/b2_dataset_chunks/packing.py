@@ -219,6 +219,7 @@ def _publish(
         transfer_many(
             chunks, upload_chunk,
             lambda n, size: report("Uploading chunks", n, len(chunks), size, chunk_bytes),
+            retry_uploads=True,
         )
         storage.put_bytes(prefix + MANIFEST, manifest_body, content_type="application/json", scope=prefix)
         storage.put_json(prefix + VERSION, receipt, scope=prefix)

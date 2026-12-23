@@ -14,6 +14,7 @@ from time import monotonic
 from .catalog import OWNER, UPLOAD, Catalog
 from .local_files import discover_files, file_signature, hash_file, inventory, open_local_file
 from .storage import B2Storage, InputError, StorageError, key_problem, load_config, transfer_many
+from .storage_errors import TransientStorageError
 
 COMMAND = "b2-dataset-chunks"
 
@@ -66,10 +67,16 @@ def _upload_object(storage: B2Storage, folder: Path, prefix: str, entry: dict) -
         if hash_file(file, snapshot) != (size, checksum) or before != file_signature(file):
             raise StorageError(f"Input file changed before upload at {relative!r}.")
         snapshot.seek(0)
-        storage.upload_file(prefix + relative, snapshot, scope=prefix, sha256=checksum)
+        upload_error = None
+        try:
+            storage.upload_file(prefix + relative, snapshot, scope=prefix, sha256=checksum)
+        except TransientStorageError as error:
+            upload_error = error
         with open_local_file(folder, relative) as current:
             if file_signature(current) != before:
                 raise StorageError(f"Input file changed during upload at {relative!r}.")
+        if upload_error is not None:
+            raise upload_error
 
 
 def _upload_inventory(
@@ -88,7 +95,7 @@ def _upload_inventory(
             raise StorageError(f"Stored file does not match the upload inventory at {entry['path']!r}.")
         return entry["size"]
 
-    transfer_many(files, upload_one, progress)
+    transfer_many(files, upload_one, progress, retry_uploads=True)
 
 
 def upload(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:

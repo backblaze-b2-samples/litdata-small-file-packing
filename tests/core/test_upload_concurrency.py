@@ -85,6 +85,9 @@ def test_upload_and_resume_overlap_and_report_in_completion_order(s3, input_fold
 
 @pytest.mark.parametrize(("problem", "status"), [("failure", 1), ("interrupt", 130)])
 def test_upload_stops_submitting_after_failure_or_interrupt(s3, input_folder, monkeypatch, capsys, problem, status):
+    from b2_dataset_chunks import storage
+    from b2_dataset_chunks.cli import Reporter
+
     for number in range(40):
         (input_folder / f"{number:02d}.txt").touch()
 
@@ -93,7 +96,16 @@ def test_upload_stops_submitting_after_failure_or_interrupt(s3, input_folder, mo
     lock = Lock()
     both_started = Barrier(2, timeout=2)
     finished_stopping = Event()
-    from b2_dataset_chunks.cli import Reporter
+    backing_off = Event()
+    backoff_stopped = Event()
+
+    class CoordinatedEvent(Event):
+        def wait(self, timeout=None):
+            backing_off.set()
+            if super().wait(2):
+                backoff_stopped.set()
+                return True
+            pytest.fail("Stopping the transfer did not wake the retry wait")
 
     shutdown = ThreadPoolExecutor.shutdown
     submit = ThreadPoolExecutor.submit
@@ -118,10 +130,13 @@ def test_upload_stops_submitting_after_failure_or_interrupt(s3, input_folder, mo
             except BrokenBarrierError:
                 pytest.fail("The requests did not overlap before the failure")
         if key.endswith("/00.txt"):
+            assert backing_off.wait(2), "The other worker never began waiting to retry"
             if problem == "interrupt":
                 upload_object(file, bucket, key, **kwargs)
                 return
-            raise ClientError({"Error": {"Code": "InternalError"}}, "PutObject")
+            raise ClientError({"Error": {"Code": "NoSuchBucket"}}, "PutObject")
+        if key.endswith("/01.txt"):
+            raise ClientError({"Error": {"Code": "RequestTimeout"}}, "PutObject")
         assert finished_stopping.wait(5), "An active request was not released during cancellation"
 
     def interrupt_after_progress(self, label, position, total, size, total_bytes=None):
@@ -130,6 +145,7 @@ def test_upload_stops_submitting_after_failure_or_interrupt(s3, input_folder, mo
         progress(self, label, position, total, size, total_bytes)
 
     monkeypatch.setattr(Reporter, "progress", interrupt_after_progress)
+    monkeypatch.setattr(storage, "Event", CoordinatedEvent)
     monkeypatch.setattr(ThreadPoolExecutor, "submit", track_submit)
     monkeypatch.setattr(ThreadPoolExecutor, "shutdown", stop)
     monkeypatch.setattr(s3, "upload_fileobj", send)
@@ -141,6 +157,7 @@ def test_upload_stops_submitting_after_failure_or_interrupt(s3, input_folder, mo
     result = capsys.readouterr()
     assert not result.out
     assert ("Interrupted" if problem == "interrupt" else "failed") in result.err
+    assert backoff_stopped.is_set()
 
 
 @pytest.mark.parametrize("source_error", [True, False])

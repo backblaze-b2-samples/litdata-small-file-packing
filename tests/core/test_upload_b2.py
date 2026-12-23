@@ -3,9 +3,11 @@ import socket
 import sys
 
 import pytest
+from boto3.exceptions import S3UploadFailedError
 from botocore.exceptions import (
     ClientError,
     ConnectionClosedError,
+    ConnectTimeoutError,
     EndpointConnectionError,
     ReadTimeoutError,
 )
@@ -80,21 +82,72 @@ def test_progress_limits_updates_but_always_prints_start_and_completion(monkeypa
     assert stream.getvalue().endswith("\n")
 
 
-@pytest.mark.parametrize(("failure", "cause"), [
-    (ClientError({"Error": {"Code": "SlowDown", "Message": "private-endpoint fixture-bucket"}}, "PutObject"), "SlowDown"),
-    (ConnectionClosedError(endpoint_url="https://private-endpoint", request="fixture-bucket"), "connection closed"),
-    (ReadTimeoutError(endpoint_url="https://private-endpoint"), "timed out"),
-    (EndpointConnectionError(endpoint_url="private-endpoint", error=socket.gaierror("fixture-bucket")), "name resolution failed"),
-    (ClientError({"Error": {"Code": "private-endpoint", "Message": "fixture-bucket"}}, "PutObject"), "request rejected"),
+def put_error(code, status=None):
+    return ClientError({
+        "Error": {"Code": code, "Message": "private-endpoint fixture-bucket"},
+        "ResponseMetadata": {"HTTPStatusCode": status},
+    }, "PutObject")
+
+
+@pytest.mark.parametrize("failure", [
+    put_error("RequestTimeout", 400), put_error("SlowDown"), put_error("ServiceUnavailable"),
+    put_error("InternalError"), put_error("Other", 502), put_error("Other", 429),
+    ConnectTimeoutError(endpoint_url="https://private-endpoint"),
+    ReadTimeoutError(endpoint_url="https://private-endpoint"),
 ])
-def test_upload_reports_safe_cause_and_the_object(s3, tmp_path, monkeypatch, capsys, failure, cause):
+def test_upload_retries_a_transient_error_with_a_fresh_stream(s3, tmp_path, monkeypatch, upload_backoff, failure):
+    from b2_dataset_chunks.cli import main
+
+    folder = tmp_path / "input"
+    folder.mkdir()
+    (folder / "sample.bin").write_bytes(b"dataset payload")
+    send = s3.upload_fileobj
+    attempts = []
+
+    def lose_first_transfer(file, bucket, key, **kwargs):
+        attempts.append(file)
+        if len(attempts) == 1:
+            assert file.read() == b"dataset payload"
+            file.close()
+            if isinstance(failure, ClientError):
+                raise S3UploadFailedError("private-endpoint fixture-bucket") from failure
+            raise failure
+        send(file, bucket, key, **kwargs)
+
+    monkeypatch.setattr(s3, "upload_fileobj", lose_first_transfer)
+    assert main(["upload", "demo", str(folder), "--json"]) == 0
+    assert len(attempts) == 2 and len(upload_backoff) == 1
+    assert s3.objects[ROOT + "demo/raw/sample.bin"][0].body == b"dataset payload"
+
+
+@pytest.mark.parametrize(("failure", "cause", "retryable"), [
+    (put_error("RequestTimeout", 400), "RequestTimeout", True),
+    (ConnectionClosedError(endpoint_url="https://private-endpoint", request="fixture-bucket"), "connection closed", True),
+    (ReadTimeoutError(endpoint_url="https://private-endpoint"), "timed out", True),
+    (EndpointConnectionError(endpoint_url="private-endpoint", error=socket.gaierror("fixture-bucket")), "name resolution failed", True),
+    (put_error("private-endpoint"), "request rejected", False),
+    (put_error("AccessDenied", 403), "AccessDenied", False),
+    (put_error("NoSuchBucket", 404), "NoSuchBucket", False),
+])
+def test_upload_reports_safe_cause_and_the_object(
+    s3, tmp_path, monkeypatch, capsys, upload_backoff, failure, cause, retryable,
+):
     from b2_dataset_chunks.cli import main
 
     folder = tmp_path / "input"
     folder.mkdir()
     (folder / "sample.bin").touch()
 
+    attempts = []
+
     def fail(*args, **kwargs):
+        attempts.append(None)
+        if isinstance(failure, ClientError):
+            # boto3 upload_file uses implicit exception chaining.
+            try:
+                raise failure
+            except ClientError as exc:
+                raise S3UploadFailedError(str(exc)) from None
         raise failure
 
     monkeypatch.setattr(s3, "upload_fileobj", fail)
@@ -103,3 +156,28 @@ def test_upload_reports_safe_cause_and_the_object(s3, tmp_path, monkeypatch, cap
     assert not result.out
     assert cause in result.err and "sample.bin" in result.err
     assert "private-endpoint" not in result.err and BUCKET not in result.err
+    if retryable:
+        assert 2 <= len(attempts) <= 10
+        assert len(upload_backoff) == len(attempts) - 1
+        assert 120 <= sum(upload_backoff) <= 200
+        assert upload_backoff[:3] == sorted(set(upload_backoff[:3]))
+    else:
+        assert len(attempts) == 1 and not upload_backoff
+
+
+def test_upload_detects_a_source_change_before_waiting_to_retry(s3, tmp_path, monkeypatch, capsys, upload_backoff):
+    from b2_dataset_chunks.cli import main
+
+    folder = tmp_path / "input"
+    folder.mkdir()
+    source = folder / "sample.bin"
+    source.write_bytes(b"original")
+
+    def change_source(*args, **kwargs):
+        source.write_bytes(b"changed")
+        raise put_error("RequestTimeout", 400)
+
+    monkeypatch.setattr(s3, "upload_fileobj", change_source)
+    assert main(["upload", "demo", str(folder), "--json"]) == 1
+    assert "Input file changed during upload" in capsys.readouterr().err
+    assert not upload_backoff
