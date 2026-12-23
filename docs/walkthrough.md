@@ -1,23 +1,16 @@
 # BridgeData V2 walkthrough
 
-The default 12 shards download **1,361,733,693 bytes** and contain **23,718 robot steps**. The upload writes **68,650 data objects** totaling **1,240,573,190 bytes**. For a small trial, use the [README quick start](../README.md#quick-start). See [Backblaze B2 pricing](https://www.backblaze.com/cloud-storage/pricing).
-
-| Step | Raw GETs | Raw bytes | Packed bytes read |
-| --- | ---: | ---: | ---: |
-| Pack | 68,650 | 1,240,573,190 | 0 |
-| Compare loading, 3 reads per side | 205,950 | 3,721,719,570 | 3 × packed size (about 3.72 GB) |
-| Compare a training epoch, 3 reads per side | 205,950 | 3,721,719,570 | 4 × packed size (about 4.96 GB) |
-| Train | 0 | 0 | 1 × packed size (about 1.24 GB) |
-
-These totals cover dataset reads before retries. Pack verifies chunks on local disk and prints the exact packed size, including the index. Use that size to calculate the packed totals. The epoch comparison includes one untimed packed pass in a separate cache to prepare model inputs. Training uses a 4 GB cache, which holds this packed dataset across its training and validation passes.
+This walkthrough downloads about 1.4 GB of robot data and uploads it to B2 as 68,650 files, which the comparisons then read several times. For a shorter run, add `--shards 3` to steps 1 and 2. A full run may go slightly over B2's free egress ([pricing](https://www.backblaze.com/cloud-storage/pricing)).
 
 ## Before you start
 
-Run these commands from the clone. Create a scoped key for the root shown below. [B2 setup](setup-b2.md)
+Use Python 3.12 and uv. Create a private bucket and a scoped application key for the root shown below. [B2 setup](setup-b2.md)
 
 To measure on a GPU VM, run steps 1 to 5 where you prepare the data and steps 6 to 8 on the VM. [GPU VM guide](../infra/gpu-vm/README.md)
 
 ```bash
+git clone https://github.com/backblaze-b2-samples/litdata-small-file-packing
+cd litdata-small-file-packing
 export B2_SAMPLE_ROOT="litdata-small-file-packing/"
 make setup
 source .venv/bin/activate
