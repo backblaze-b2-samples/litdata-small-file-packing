@@ -9,6 +9,7 @@ from xml.etree import ElementTree
 
 import boto3
 from botocore.awsrequest import AWSResponse
+from botocore.exceptions import ReadTimeoutError
 
 
 class _Raw(io.BytesIO):
@@ -24,7 +25,7 @@ def store_objects(directory, objects):
         path.write_bytes(data)
 
 
-def install_transport(patch, directory: Path, log: Path):
+def install_transport(patch, directory: Path, log: Path, failures: dict | None = None):
     from b2_dataset_chunks.storage import B2Config
 
     client = boto3.Session.client
@@ -37,6 +38,13 @@ def install_transport(patch, directory: Path, log: Path):
         row = {"key": key, "method": request.method, "pid": os.getpid(), "agent": agent.decode()}
         with log.open("a") as file:
             file.write(json.dumps(row) + "\n")
+        if failures and key in failures:
+            status = failures[key]
+            if status == 408:
+                raise ReadTimeoutError(endpoint_url="https://private.endpoint")
+            code = "AccessDenied" if status == 403 else "NoSuchKey"
+            body = f"<Error><Code>{code}</Code><Message>fixture-secret /private/path</Message></Error>".encode()
+            return AWSResponse(request.url, status, {}, _Raw(body))
         if query.get("list-type") == ["2"]:
             prefix = query.get("prefix", [""])[0]
             encoded = query.get("encoding-type") == ["url"]
@@ -77,16 +85,16 @@ def install_transport(patch, directory: Path, log: Path):
     patch.setattr(B2Config, "endpoint_url", property(lambda self: "http://127.0.0.1:1"))
 
 
-def install_spawn_transport(directory: Path, log: Path):
+def install_spawn_transport(directory: Path, log: Path, failures: dict | None = None):
     import pytest
     from conftest import install_network_guard
 
     patch = pytest.MonkeyPatch()
     install_network_guard(patch)
-    install_transport(patch, directory, log)
+    install_transport(patch, directory, log, failures)
 
 
-def run_spawn_reader(tmp_path: Path, objects: dict, script_body: str, *args: str):
+def run_spawn_reader(tmp_path: Path, objects: dict, script_body: str, *args: str, failures: dict | None = None):
     data, log = tmp_path / "store", tmp_path / "requests.log"
     store_objects(data, objects)
     startup = tmp_path / "startup"
@@ -95,7 +103,7 @@ def run_spawn_reader(tmp_path: Path, objects: dict, script_body: str, *args: str
     (startup / "sitecustomize.py").write_text(
         f"import sys\nfrom pathlib import Path\nsys.path.insert(0, {str(helper)!r})\n"
         "from streaming_transport import install_spawn_transport\n"
-        f"install_spawn_transport(Path({str(data)!r}), Path({str(log)!r}))\n"
+        f"install_spawn_transport(Path({str(data)!r}), Path({str(log)!r}), {failures!r})\n"
     )
     script = tmp_path / "reader.py"
     script.write_text(script_body)

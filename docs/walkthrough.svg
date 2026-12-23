@@ -1,4 +1,4 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="1356" viewBox="0 0 1200 1356" role="img"><title>LitData small file packing walkthrough</title><desc>Nine numbered commands move data between the BridgeData V2 source, your machine, and Backblaze B2. Steps 1, 2 and 7 are specific to BridgeData; steps 3, 4, 5, 6, 8 and 9 are reusable.</desc><defs><marker id="o" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#C2410C"/></marker><marker id="b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#1D5FBF"/></marker></defs><rect width="1200" height="1356" fill="#FFFFFF"/><text x="30" y="46" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" font-weight="700" fill="#1F2937" text-anchor="start">Pack small files into LitData chunks on Backblaze B2</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="1230" height="1386" viewBox="0 0 1230 1386" role="img"><title>LitData small file packing walkthrough</title><desc>Ten numbered commands move data between the BridgeData V2 source, your machine, and Backblaze B2. Steps 1, 2, 7 and 8 are specific to BridgeData. Steps 3, 4, 5, 6, 9 and 10 are reusable. Steps 6 and 7 each read both the raw objects and the packed chunks.</desc><defs><marker id="o" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#C2410C"/></marker><marker id="b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="12" markerHeight="12" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="#1D5FBF"/></marker></defs><rect width="1230" height="1386" fill="#FFFFFF"/><text x="30" y="46" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="26" font-weight="700" fill="#1F2937" text-anchor="start">Pack small files into LitData chunks on Backblaze B2</text>
 <text x="30" y="74" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14.5" font-weight="400" fill="#4B5563" text-anchor="start">A command line sample that uploads many small files to B2, packs them into chunks, and streams them into PyTorch training. Shown with BridgeData V2 robot data.</text>
 <rect x="30" y="100" width="200" height="140" rx="12" fill="#F6F7F9" stroke="#C3C9D2"/>
 <text x="50" y="128" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#1F2937" text-anchor="start">BridgeData V2</text>
@@ -9,14 +9,14 @@
 <text x="850" y="128" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#1F2937" text-anchor="start">Backblaze B2</text>
 <text x="850" y="148" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#4B5563" text-anchor="start">${B2_SAMPLE_ROOT}bridge/</text>
 <rect x="46" y="170" width="168" height="54" rx="6" fill="#FFFFFF" stroke="#8A93A0"/>
-<text x="130.0" y="192.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#1F2937" text-anchor="middle">3 pinned shards</text>
-<text x="130.0" y="212.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">335 MB</text>
+<text x="130.0" y="192.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#1F2937" text-anchor="middle">12 pinned shards</text>
+<text x="130.0" y="212.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">1.36 GB</text>
 <rect x="310" y="170" width="330" height="54" rx="6" fill="#FFFFFF" stroke="#8A93A0"/>
 <text x="475.0" y="192.0" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1F2937" text-anchor="middle">.work/bridgedata/shards/</text>
-<text x="475.0" y="212.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">3 verified TFRecord files</text>
+<text x="475.0" y="212.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">12 verified TFRecord files</text>
 <rect x="310" y="290" width="330" height="60" rx="6" fill="#FFFFFF" stroke="#8A93A0"/>
 <text x="475.0" y="315.0" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1F2937" text-anchor="middle">.work/bridgedata/steps/</text>
-<text x="475.0" y="335.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">6,039 folders, 17,224 small files</text>
+<text x="475.0" y="335.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">23,718 folders, 68,650 small files</text>
 <rect x="310" y="412" width="196" height="64" rx="6" fill="#FFF4ED" stroke="#C2410C"/>
 <text x="408.0" y="439.0" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1F2937" text-anchor="middle">item.py</text>
 <text x="408.0" y="459.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">builds one item per folder</text>
@@ -27,22 +27,23 @@
 <text x="475.0" y="531.0" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1F2937" text-anchor="middle">.work/bridgedata/export/</text>
 <text x="475.0" y="551.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">images from item 0</text>
 <rect x="310" y="646" width="330" height="126" rx="6" fill="#FFFFFF" stroke="#8A93A0"/>
-<text x="475.0" y="684.0" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1F2937" text-anchor="middle">.work/bridgedata/reports/</text>
-<text x="475.0" y="704.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">benchmark.md, run.json</text>
-<text x="475.0" y="724.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">training.md, training.json</text>
-<text x="475.0" y="744.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">checkpoint.pt</text>
+<text x="475.0" y="674.0" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1F2937" text-anchor="middle">.work/bridgedata/reports/</text>
+<text x="475.0" y="694.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">benchmark.md, run.json</text>
+<text x="475.0" y="714.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">comparison.md, comparison.json</text>
+<text x="475.0" y="734.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">training.md, training.json</text>
+<text x="475.0" y="754.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">checkpoint.pt</text>
 <rect x="310" y="820" width="330" height="60" rx="6" fill="#FFFFFF" stroke="#8A93A0"/>
 <text x="475.0" y="845.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="600" fill="#1F2937" text-anchor="middle">Terminal</text>
 <text x="475.0" y="865.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">stored data, delete confirmation</text>
 <rect x="860" y="290" width="280" height="60" rx="6" fill="#FFFFFF" stroke="#8A93A0"/>
 <text x="1000.0" y="315.0" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1F2937" text-anchor="middle">bridge/raw/</text>
-<text x="1000.0" y="335.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">17,224 objects, 304 MB</text>
+<text x="1000.0" y="335.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">68,650 objects, 1.24 GB</text>
 <rect x="860" y="494" width="280" height="74" rx="6" fill="#FFFFFF" stroke="#8A93A0"/>
 <text x="1000.0" y="526.0" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1F2937" text-anchor="middle">bridge/v1/</text>
-<text x="1000.0" y="546.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">6,039 items in 21 chunks</text>
+<text x="1000.0" y="546.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">23,718 items in chunks</text>
 <rect x="860" y="722" width="280" height="60" rx="6" fill="#FFFFFF" stroke="#8A93A0"/>
 <text x="1000.0" y="747.0" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="13" font-weight="600" fill="#1F2937" text-anchor="middle">bridge/runs/</text>
-<text x="1000.0" y="767.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">benchmark run, training run</text>
+<text x="1000.0" y="767.0" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13" font-weight="400" fill="#4B5563" text-anchor="middle">benchmark, comparison, training</text>
 <path d="M214 197H304" fill="none" stroke="#C2410C" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#o)"/>
 <path d="M475 224V284" fill="none" stroke="#C2410C" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#o)"/>
 <path d="M506 444H540" fill="none" stroke="#C2410C" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#o)"/>
@@ -52,10 +53,12 @@
 <path d="M860 534H646" fill="none" stroke="#1D5FBF" stroke-width="2.2" marker-end="url(#b)"/>
 <path d="M860 554H745V664H646" fill="none" stroke="#C2410C" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#o)"/>
 <path d="M1140 320H1156V694H646" fill="none" stroke="#1D5FBF" stroke-width="2.2" marker-end="url(#b)"/>
+<path d="M1000 694V714H646" fill="none" stroke="#C2410C" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#o)"/>
 <path d="M1000 568V694" fill="none" stroke="#1D5FBF" stroke-width="2.2"/>
 <circle cx="1000" cy="694" r="4" fill="#1D5FBF"/>
 <path d="M640 736H854" fill="none" stroke="#1D5FBF" stroke-width="2.2" marker-end="url(#b)"/>
 <path d="M640 760H854" fill="none" stroke="#C2410C" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#o)"/>
+<path d="M640 748H854" fill="none" stroke="#C2410C" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#o)"/>
 <path d="M830 838H646" fill="none" stroke="#1D5FBF" stroke-width="2.2" marker-end="url(#b)"/>
 <path d="M640 862H824" fill="none" stroke="#1D5FBF" stroke-width="2.2" marker-end="url(#b)"/>
 <circle cx="260" cy="197" r="12" fill="#C2410C"/>
@@ -71,24 +74,28 @@
 <circle cx="700" cy="534" r="12" fill="#1D5FBF"/>
 <text x="700" y="539" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">5</text>
 <circle cx="745" cy="610" r="12" fill="#C2410C"/>
-<text x="745" y="615" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">7</text>
+<text x="745" y="615" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">8</text>
 <circle cx="1156" cy="440" r="12" fill="#1D5FBF"/>
 <text x="1156" y="445" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">6</text>
 <circle cx="1000" cy="630" r="12" fill="#1D5FBF"/>
 <text x="1000" y="635" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">6</text>
 <circle cx="800" cy="694" r="12" fill="#1D5FBF"/>
 <text x="800" y="699" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">6</text>
+<circle cx="758" cy="714" r="12" fill="#C2410C"/>
+<text x="758" y="719" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">7</text>
 <circle cx="720" cy="736" r="12" fill="#1D5FBF"/>
 <text x="720" y="741" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">6</text>
+<circle cx="810" cy="748" r="12" fill="#C2410C"/>
+<text x="810" y="753" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">7</text>
 <circle cx="775" cy="760" r="12" fill="#C2410C"/>
-<text x="775" y="765" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">7</text>
+<text x="775" y="765" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">8</text>
 <circle cx="720" cy="838" r="12" fill="#1D5FBF"/>
-<text x="720" y="843" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">8</text>
+<text x="720" y="843" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">9</text>
 <circle cx="770" cy="862" r="12" fill="#1D5FBF"/>
-<text x="770" y="867" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">9</text>
+<text x="770" y="867" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">10</text>
 <path d="M30 935H72" fill="none" stroke="#C2410C" stroke-width="2.2" stroke-dasharray="7 5" marker-end="url(#o)"/>
 <text x="88" y="940" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#1F2937" text-anchor="start">Specific to BridgeData V2</text>
-<text x="30" y="964" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4B5563" text-anchor="start">For your own data: replace steps 1 and 2 with whatever puts your files in a local folder, item.py with your own item function, and step 7 with your training code.</text>
+<text x="30" y="964" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4B5563" text-anchor="start">For your own data: replace steps 1 and 2 with whatever puts your files in a local folder, item.py with your own item function, and steps 7 and 8 with your training code.</text>
 <circle cx="42" cy="989" r="12" fill="#C2410C"/>
 <text x="42" y="994" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">1</text>
 <text x="64" y="994" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">python -m examples.bridgedata.fetch</text>
@@ -97,25 +104,28 @@
 <text x="64" y="1024" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">python -m examples.bridgedata.prepare --output-dir .work/bridgedata/steps</text>
 <circle cx="42" cy="1049" r="12" fill="#C2410C"/>
 <text x="42" y="1054" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">7</text>
-<text x="64" y="1054" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">python -m examples.bridgedata.train bridge --report-dir .work/bridgedata/reports</text>
-<path d="M30 1103H72" fill="none" stroke="#1D5FBF" stroke-width="2.2" marker-end="url(#b)"/>
-<text x="88" y="1108" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#1F2937" text-anchor="start">Reusable: b2-dataset-chunks</text>
-<text x="30" y="1132" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4B5563" text-anchor="start">For your own data: keep these commands and change the dataset name, the local paths, and how files are grouped into items.</text>
-<circle cx="42" cy="1157" r="12" fill="#1D5FBF"/>
-<text x="42" y="1162" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">3</text>
-<text x="64" y="1162" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">b2-dataset-chunks upload bridge .work/bridgedata/steps</text>
+<text x="64" y="1054" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">python -m examples.bridgedata.compare bridge --report-dir .work/bridgedata/reports</text>
+<circle cx="42" cy="1079" r="12" fill="#C2410C"/>
+<text x="42" y="1084" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">8</text>
+<text x="64" y="1084" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">python -m examples.bridgedata.train bridge --report-dir .work/bridgedata/reports</text>
+<path d="M30 1133H72" fill="none" stroke="#1D5FBF" stroke-width="2.2" marker-end="url(#b)"/>
+<text x="88" y="1138" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="16" font-weight="600" fill="#1F2937" text-anchor="start">Reusable: b2-dataset-chunks</text>
+<text x="30" y="1162" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="13.5" font-weight="400" fill="#4B5563" text-anchor="start">For your own data: keep these commands and change the dataset name, the local paths, and how files are grouped into items.</text>
 <circle cx="42" cy="1187" r="12" fill="#1D5FBF"/>
-<text x="42" y="1192" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">4</text>
-<text x="64" y="1192" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">b2-dataset-chunks pack bridge --group-by folder --item-fn examples/bridgedata/item.py:build_item</text>
+<text x="42" y="1192" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">3</text>
+<text x="64" y="1192" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">b2-dataset-chunks upload bridge .work/bridgedata/steps</text>
 <circle cx="42" cy="1217" r="12" fill="#1D5FBF"/>
-<text x="42" y="1222" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">5</text>
-<text x="64" y="1222" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">b2-dataset-chunks inspect bridge --index 0 --export-dir .work/bridgedata/export</text>
+<text x="42" y="1222" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">4</text>
+<text x="64" y="1222" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">b2-dataset-chunks pack bridge --group-by folder --item-fn examples/bridgedata/item.py:build_item</text>
 <circle cx="42" cy="1247" r="12" fill="#1D5FBF"/>
-<text x="42" y="1252" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">6</text>
-<text x="64" y="1252" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">b2-dataset-chunks benchmark bridge --workers 2 --report-dir .work/bridgedata/reports</text>
+<text x="42" y="1252" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">5</text>
+<text x="64" y="1252" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">b2-dataset-chunks inspect bridge --index 0 --export-dir .work/bridgedata/export</text>
 <circle cx="42" cy="1277" r="12" fill="#1D5FBF"/>
-<text x="42" y="1282" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">8</text>
-<text x="64" y="1282" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">b2-dataset-chunks list bridge</text>
+<text x="42" y="1282" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">6</text>
+<text x="64" y="1282" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">b2-dataset-chunks benchmark bridge --report-dir .work/bridgedata/reports</text>
 <circle cx="42" cy="1307" r="12" fill="#1D5FBF"/>
 <text x="42" y="1312" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">9</text>
-<text x="64" y="1312" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">b2-dataset-chunks delete bridge</text></svg>
+<text x="64" y="1312" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">b2-dataset-chunks list bridge</text>
+<circle cx="42" cy="1337" r="12" fill="#1D5FBF"/>
+<text x="42" y="1342" font-family="system-ui, -apple-system, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="14" font-weight="700" fill="#FFFFFF" text-anchor="middle">10</text>
+<text x="64" y="1342" font-family="Menlo, Consolas, 'DejaVu Sans Mono', monospace" font-size="12.5" font-weight="400" fill="#1F2937" text-anchor="start">b2-dataset-chunks delete bridge</text></svg>

@@ -79,10 +79,11 @@ def test_stalled_b2_range_is_retried_within_chunk_wait_limit(s3, tmp_path, monke
             reader = open_dataset("demo")
             start = monotonic()
             if continues_stalling:
-                with pytest.raises(RuntimeError, match="connection stalled") as error:
+                with pytest.raises(RuntimeError, match="packed read stalled") as error:
                     next(iter(reader))
                 message = str(error.value)
                 assert PACKED in message and "retry" in message.lower()
+                assert "cache limit" in message and "connection" in message
                 assert "127.0.0.1" not in message and "fixture-bucket" not in message
             else:
                 assert next(iter(reader))["data"] == payload

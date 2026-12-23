@@ -1,5 +1,6 @@
 import os
 import re
+import subprocess
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
@@ -29,7 +30,8 @@ def test_removed_paths_and_scripts_are_absent():
         for path in (REPO / "scripts").rglob("*")
         if path.is_file() and path.suffix in {".py", ".sh", ".js", ".mjs", ".cjs", ".ts", ".json"}
     }
-    assert scripts == {"scripts/audit_deps.py", "scripts/tests/test-gpu-prefix.sh"}
+    assert scripts == {"scripts/audit_deps.py"}
+    assert {path.name for path in (REPO / "infra/gpu-vm").iterdir() if path.is_file()} == {"README.md", "setup.sh"}
     assert (REPO / "docs/exec-plans/completed/initial-scaffold.md").is_file()
 
 
@@ -99,12 +101,52 @@ def test_make_verify_runs_offline_checks_after_setup():
     assert "\tuv lock --check --offline\n" in makefile
     assert "\tuv run --offline --locked --no-sync ruff check\n" in makefile
     assert "\tuv run --offline --locked --no-sync pytest" in makefile
-    for command in (
-        "bash scripts/tests/test-gpu-prefix.sh",
-        "bash -n infra/gpu-vm/setup.sh",
-        "bash -n examples/bridgedata/fetch.sh",
-    ):
-        assert re.search(rf"(?m)^\t{re.escape(command)}$", makefile)
+    assert re.findall(r"(?m)^\t(bash .+)$", makefile) == [
+        "bash -n infra/gpu-vm/setup.sh", "bash -n examples/bridgedata/fetch.sh",
+    ]
+
+
+def test_gpu_setup_needs_no_storage_root_and_checks_cuda(tmp_path):
+    tools = tmp_path / "bin"
+    python = tmp_path / ".venv/bin/python"
+    tools.mkdir()
+    python.parent.mkdir(parents=True)
+    commands = {
+        tools / "cloud-init": 'test "$*" = "status --wait"',
+        tools / "curl": "exit 99",
+        tools / "uv": r"""
+if [[ "$*" == --version ]]; then
+  printf 'uv 0.11.26\n'
+else
+  test "$*" = "sync --locked --all-extras" &&
+    test -d "$TMPDIR" && test -d "$UV_CACHE_DIR" && touch locked-sync
+fi
+""",
+        tools / "df": r"""
+if [[ "$*" == --output=target* ]]; then
+  printf 'Mounted on\n%s\n' "$PWD"
+else
+  printf 'Avail Mounted on\n1000 %s\n' "$PWD"
+fi
+""",
+        python: """
+[[ "$1" == -c && "$2" == *torch.cuda.is_available* ]] &&
+  test -f locked-sync && touch cuda-checked
+""",
+    }
+    for path, body in commands.items():
+        path.write_text(f"#!/bin/bash\n{body}\n", encoding="utf-8")
+        path.chmod(0o700)
+    (tmp_path / "uv.lock").touch()
+    env = {"PATH": f"{tools}:/usr/bin:/bin", "HOME": str(tmp_path)}
+    command = ["bash", str(REPO / "infra/gpu-vm/setup.sh")]
+    result = subprocess.run(command, cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10)
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "cuda-checked").is_file()
+
+    rejected = subprocess.run([*command, "verify"], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=10)
+    assert rejected.returncode == 2
+    assert rejected.stderr == "Usage: bash infra/gpu-vm/setup.sh [setup]\n"
 
 
 def test_placeholder_configuration_lists_only_supported_settings():

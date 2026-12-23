@@ -4,6 +4,7 @@ import signal
 import sys
 from collections.abc import Callable
 from dataclasses import asdict, dataclass
+from functools import partial
 from importlib.metadata import version
 from pathlib import Path
 from shlex import quote
@@ -177,6 +178,28 @@ def _workers(value: str) -> int:
     return int(value)
 
 
+def _cache_size(value: str) -> int:
+    from .comparison import _parse_cache_limit
+
+    try:
+        return _parse_cache_limit(value)
+    except InputError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+
+
+def _comparison_option(name: str, value: str) -> int | float:
+    from .comparison import _validate_option
+
+    try:
+        parsed = float(value) if name == "cooldown" else int(value)
+    except ValueError:
+        raise argparse.ArgumentTypeError("Enter a valid number.") from None
+    try:
+        return _validate_option(name, parsed)
+    except InputError as error:
+        raise argparse.ArgumentTypeError(str(error)) from None
+
+
 def inspect(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:
     from .inspection import inspect_item
 
@@ -199,15 +222,16 @@ def benchmark_command(args: argparse.Namespace, catalog: Catalog, reporter: Repo
     from .benchmark import benchmark
 
     data = benchmark(
-        catalog, args.dataset, args.version, workers=args.workers, report_dir=args.report_dir,
-        note=reporter.note, report=reporter.progress,
+        catalog, args.dataset, args.version, packed_workers=args.packed_workers, raw_workers=args.raw_workers,
+        raw_threads=args.raw_threads, repeats=args.repeats, cooldown=args.cooldown, report_dir=args.report_dir,
+        note=reporter.note, report=reporter.progress, cache_limit=args.cache_limit,
     )
-    lines = [f"Benchmarked {data['version']} under prefix {data['packed_prefix']!r}. Packed first."]
+    lines = [f"Benchmarked {data['version']} under prefix {data['packed_prefix']!r} with {args.repeats:,} read(s) per source."]
     for name in ("packed", "raw"):
         side, requests = data[name], data[name]["requests"]
         lines.append(
-            f"{name.title()} read {side['bytes']:,} bytes in {side['seconds']:.3f} s, "
-            f"{requests['count']:,} {requests['label']} requests."
+            f"{name.title()} read {side['bytes']:,} bytes in a median of {side['seconds']:.3f} s "
+            f"with a median of {requests['count']:,} {requests['label']} requests."
         )
     lines.append(data["verification"]["summary"])
     lines.append(f"Saved run under prefix {data['prefix']!r} and reports to {data['report_dir']!r}.")
@@ -283,6 +307,8 @@ def add_command(commands, name, help_text, handler) -> argparse.ArgumentParser:
 
 
 def build_parser() -> argparse.ArgumentParser:
+    from .comparison import _DEFAULTS
+
     parser = argparse.ArgumentParser(prog=COMMAND, allow_abbrev=False)
     parser.add_argument("--version", action="version", version=f"{COMMAND} {version(COMMAND)}", help="Show the installed version.")
     commands = parser.add_subparsers(dest="command", required=True)
@@ -317,8 +343,22 @@ def build_parser() -> argparse.ArgumentParser:
     )
     benchmark_parser.add_argument("dataset", help="Packed dataset name.")
     benchmark_parser.add_argument("version", nargs="?", help="Packed version (default: newest ready version).")
-    benchmark_parser.add_argument("--workers", type=_workers, default=2, help="Packed-read workers (default: 2).")
+    for name, help_text in {
+        "packed_workers": "Packed reader processes (0 reads in the main process).",
+        "raw_workers": "Raw reader processes (0 reads in the main process).",
+        "raw_threads": "Concurrent raw downloads per reader.",
+        "repeats": "Reads per source, alternating which source goes first.",
+        "cooldown": "Wait from 0 to 3600 seconds before the first read and after raw reads.",
+    }.items():
+        benchmark_parser.add_argument(
+            "--" + name.replace("_", "-"), type=partial(_comparison_option, name), default=_DEFAULTS[name],
+            help=f"{help_text} Default: %(default)s.",
+        )
     benchmark_parser.add_argument("--report-dir", type=Path, default=Path("reports"), help="Local report directory (default: reports).")
+    benchmark_parser.add_argument(
+        "--cache-limit", type=_cache_size,
+        help="Packed cache size, such as 512MB. Default: 512MB or three largest chunks per packed worker, whichever is larger.",
+    )
 
     list_parser = add_command(commands, "list", "List ready and unfinished uploads, versions, and runs.", list_command)
     list_parser.add_argument("dataset", nargs="?", help="Limit the listing to one dataset.")

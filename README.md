@@ -2,31 +2,33 @@
 
 Pack any folder of files into LitData chunks on [Backblaze B2 Cloud Storage](https://www.backblaze.com/sign-up/ai-cloud-storage?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-litdata-small-file-packing), then stream the items into your Python training code. The CLI accepts arbitrary file types and keeps each file's relative path and bytes by default. BridgeData V2 is the realistic example. It groups robot camera images and step metadata for PyTorch training.
 
+Use this when the dataset does not fit on the training machine's disk or you want to avoid copying it to every training machine.
+
 **Your own folder: one command.** Run `b2-dataset-chunks pack my-data --folder ./my-files` after setup.
 
 | Part | What to reuse |
 | --- | --- |
 | [CLI and Python library](src/b2_dataset_chunks/) | Pack, inspect, stream, compare reads, and clean up your datasets. |
 | [Small text example](examples/generic/files/) | Try the CLI with short support messages and label files. |
-| [BridgeData V2 example](examples/bridgedata/) | Fetch and decode the shards, build robot-step items, and train the example model. |
+| [BridgeData V2 example](examples/bridgedata/) | Compare packed and raw training epochs, then train ResNet-18 from chunks. |
 
 ## Which guide do I need?
 
 - [Use your own data](docs/adapt.md) to pack a folder, customize items, and load them in your training code.
-- [Complete BridgeData V2 walkthrough](docs/walkthrough.md) to run the packed versus raw read comparison and train the example model.
+- [Complete BridgeData V2 walkthrough](docs/walkthrough.md) to measure loading with `benchmark`, measure one training epoch with `compare`, and train the example model.
 
 ## Example output
 
 Packing the quick-start folder prints the packed version, destination prefix, item and chunk counts, and byte totals. Inspecting item zero prints fields such as `path` and `data`. The export writes the original file at its relative path so you can open it locally.
 
-The three default BridgeData shards show what changes for a reader. Both request counts were measured on the client, including retries. [How they were measured](docs/evidence.md)
+The first three catalog shards show what changes for a reader. Both request counts were measured on the client, including retries. [How they were measured](docs/evidence.md)
 
 | BridgeData V2, 6,039 robot steps | Raw files | Packed |
 | --- | ---: | ---: |
 | Objects to read | 17,224 | 21 chunks and an index |
 | HTTP data-read requests | 17,224 | 62 |
 
-The [walkthrough](docs/walkthrough.md) repeats this comparison, exports camera images you can open, and trains the example model.
+The [walkthrough](docs/walkthrough.md) uses 12 shards and covers both comparisons.
 
 ## Why Backblaze B2
 
@@ -102,7 +104,7 @@ For files already suitable for efficient sequential reads, measure before adding
 ## Limits
 
 - Packing stages inputs and verifies the packed copy locally. Allow disk space for both and use one writer per dataset.
-- Each open dataset owns a temporary chunk cache. The cache is removed when the dataset is released, so a new training run downloads the chunks it needs again.
+- Each open dataset owns a temporary chunk cache. The comparisons default to a 512 MB packed cache or the minimum for their worker count, whichever is larger. If the dataset exceeds the limit, chunks are downloaded again each epoch. The BridgeData trainer uses a 4 GB cache.
 - Training code defines the model and how it batches the item fields. The BridgeData trainer expects BridgeData items.
 
 ## FAQ
@@ -114,7 +116,7 @@ Yes. Pass `--from-prefix` and grant the key list and read access to that source.
 Yes. Pass a trusted Python item function and select a grouping mode. The function defines the fields a training script receives.
 
 **Do I need a GPU?**  
-The CLI and small text example run on CPU. BridgeData training picks CUDA when available, then Apple MPS, then CPU.
+The CLI, loading benchmark, and small text example run on CPU. BridgeData comparison and training choose CUDA, then Apple MPS, then CPU. For a fast connection to B2 and CUDA training, see the [GPU VM guide](infra/gpu-vm/README.md).
 
 **What should I check after AccessDenied?**  
 Match the configured bucket and root to the application key, including the trailing slash. [Troubleshooting](docs/setup-b2.md#if-it-does-not-work)

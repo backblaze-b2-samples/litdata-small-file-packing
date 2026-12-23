@@ -1,16 +1,19 @@
 import hashlib
+import logging
 import re
 import stat
+from collections.abc import Callable
 from contextlib import contextmanager
 from pathlib import Path
 from shutil import rmtree
 from tempfile import mkdtemp
+from threading import get_ident
 from urllib.parse import quote, unquote, urlsplit
 from weakref import finalize
 
 from boto3.exceptions import RetriesExceededError
 from botocore.config import Config
-from botocore.exceptions import ConnectTimeoutError, ReadTimeoutError
+from botocore.exceptions import ClientError, ConnectTimeoutError, ReadTimeoutError
 from litdata import StreamingDataset
 
 # Catch the pinned loader's wait exception before it exposes a cache path.
@@ -18,6 +21,7 @@ from litdata.exceptions import ChunkWaitTimeoutError
 
 # Bind the local index and keep LitData's own chunk downloader and S3 transfers.
 from litdata.streaming import downloader
+from litdata.streaming.reader import PrepareChunksThread
 from litdata.streaming.resolver import Dir
 
 from .catalog import INDEX, Catalog, Scope
@@ -45,15 +49,18 @@ class InvalidIndex(StorageError):
     """A missing, malformed, or unsupported LitData index."""
 
 
-def parse_chunk_size(value: str | int) -> int:
+def _size_in_bytes(value: str | int) -> int:
     # The pinned library exposes the size parser through optimize(), without a public validator.
     from litdata.utilities.format import _convert_bytes_to_int
 
+    if isinstance(value, str):
+        return int(value) if value.isdecimal() else _convert_bytes_to_int(value)
+    return value
+
+
+def parse_chunk_size(value: str | int) -> int:
     try:
-        if isinstance(value, str):
-            size = int(value) if value.isdecimal() else _convert_bytes_to_int(value)
-        else:
-            size = value
+        size = _size_in_bytes(value)
         if _bounded_int(size, MAX_CHUNK_BYTES):
             return size
     except (ValueError, OverflowError):
@@ -178,6 +185,54 @@ class _StreamConfig(Config):
     prefix: str
     request_log: Path | None
     bucket: str
+    quiet_prefetch_errors: bool = False
+
+
+_report_prefetch_crash = PrepareChunksThread._report_crash
+_cap_prefetch_for_cache_budget = PrepareChunksThread._cap_pre_download_for_cache_budget
+
+
+def _reserve_demand_slots(thread: PrepareChunksThread) -> None:
+    _cap_prefetch_for_cache_budget(thread)
+    config = (thread._config._storage_options or {}).get("config")
+    if isinstance(config, _StreamConfig) and thread._delete_chunks_when_processed:
+        workers = max(1, thread._worker_env.world_size)
+        # Leave a disk slot per worker for chunks needed by a waiting read.
+        cap = max(2, thread._max_chunk_slots() // workers - 1)
+        thread._max_pre_download = min(thread._max_pre_download, cap)
+
+
+PrepareChunksThread._cap_pre_download_for_cache_budget = _reserve_demand_slots
+
+
+def _report_stream_crash(thread: PrepareChunksThread, error: BaseException) -> None:
+    config = (thread._config._storage_options or {}).get("config")
+    if not isinstance(config, _StreamConfig) or not config.quiet_prefetch_errors:
+        _report_prefetch_crash(thread, error)
+
+
+# LitData already forwards prefetch errors to the reader. Its additional stderr traceback can expose local paths.
+PrepareChunksThread._report_crash = _report_stream_crash
+
+
+@contextmanager
+def _ignore_small_cache_warning(enabled: bool):
+    if not enabled:
+        yield
+        return
+    logger = logging.getLogger("litdata.streaming.dataset")
+    caller = get_ident()
+
+    def keep(record):
+        return record.thread != caller or not record.getMessage().startswith(
+            "The provided `max_cache_size` is less than 25GB."
+        )
+
+    logger.addFilter(keep)
+    try:
+        yield
+    finally:
+        logger.removeFilter(keep)
 
 
 class _StalledConnection(StorageError):
@@ -186,7 +241,7 @@ class _StalledConnection(StorageError):
 
 def _stalled(prefix: str) -> _StalledConnection:
     return _StalledConnection(
-        f"B2 connection stalled under prefix {prefix!r}. Check your network connection and retry the read."
+        f"The packed read stalled under prefix {prefix!r}. Increase the cache limit or check your connection, then retry."
     )
 
 
@@ -222,6 +277,10 @@ class _B2Downloader(downloader.S3Downloader):
                 )
             try:
                 yield
+            except ClientError as error:
+                if error.response.get("ResponseMetadata", {}).get("HTTPStatusCode") == 404:
+                    raise StorageError(f"A packed chunk is missing under prefix {config.prefix!r}. Repack the dataset.") from None
+                raise
             except (ConnectTimeoutError, ReadTimeoutError, RetriesExceededError):
                 raise _stalled(config.prefix) from None
 
@@ -278,7 +337,7 @@ def open_verified_dataset(
     catalog: Catalog, dataset: str, version: str | None = None, **options,
 ) -> VerifiedDataset:
     locked = options.keys() & {"index_path", "input_dir", "storage_options", "session_options",
-                               "item_loader", "serializers", "encryption", "window_direct_io"}
+                               "item_loader", "serializers", "encryption", "window_direct_io", "_cache_budget"}
     if locked:
         raise InputError("Cannot override verified reader options: " + ", ".join(sorted(locked)))
 
@@ -286,7 +345,9 @@ def open_verified_dataset(
     return open_verified_version(catalog.storage, scope, receipt, **options)
 
 
-def open_verified_version(storage: B2Storage, scope: Scope, receipt: dict, **options) -> VerifiedDataset:
+def open_verified_version(
+    storage: B2Storage, scope: Scope, receipt: dict, *, _cache_budget: Callable[[int], int] | None = None, **options,
+) -> VerifiedDataset:
     prefix = scope.prefix
     count = receipt.get("item_count")
     if not _bounded_int(count, MAX_ITEMS):
@@ -301,6 +362,9 @@ def open_verified_version(storage: B2Storage, scope: Scope, receipt: dict, **opt
     if index["config"]["types"] != receipt.get("fields"):
         raise InvalidIndex(f"LitData index field layout differs from the packed version under prefix {prefix!r}.")
 
+    chunks = {chunk["filename"]: chunk["chunk_bytes"] for chunk in index["chunks"]}
+    if _cache_budget is not None:
+        options["max_cache_size"] = _cache_budget(max(chunks.values()))
     parent = options.pop("cache_dir", None)
     if isinstance(parent, Dir):
         parent = parent.path
@@ -323,23 +387,25 @@ def open_verified_version(storage: B2Storage, scope: Scope, receipt: dict, **opt
         transport.prefix = prefix
         transport.request_log = b2.request_log
         transport.bucket = b2.bucket
-        reader = VerifiedDataset(
-            scope, receipt, path,
-            input_dir=Dir(path=str(directory), url=f"s3://{b2.bucket}/{quote(prefix.rstrip('/'), safe='/')}"),
-            cache_dir=str(directory), index_path=str(path),
-            storage_options={
-                "endpoint_url": b2.endpoint_url, "region_name": b2.region,
-                "aws_access_key_id": b2.key_id, "aws_secret_access_key": b2.application_key,
-                "config": transport,
-            },
-            **options,
-        )
+        transport.quiet_prefetch_errors = _cache_budget is not None
+        with _ignore_small_cache_warning(transport.quiet_prefetch_errors):
+            reader = VerifiedDataset(
+                scope, receipt, path,
+                input_dir=Dir(path=str(directory), url=f"s3://{b2.bucket}/{quote(prefix.rstrip('/'), safe='/')}"),
+                cache_dir=str(directory), index_path=str(path),
+                storage_options={
+                    "endpoint_url": b2.endpoint_url, "region_name": b2.region,
+                    "aws_access_key_id": b2.key_id, "aws_secret_access_key": b2.application_key,
+                    "config": transport,
+                },
+                **options,
+            )
     except BaseException:
         rmtree(directory, ignore_errors=True)
         raise
     finalize(reader, rmtree, directory, ignore_errors=True)
     bind_manifest(reader, storage)
-    reader.packed_chunks = {chunk["filename"]: chunk["chunk_bytes"] for chunk in index["chunks"]}
+    reader.packed_chunks = chunks
     reader.packed_index_bytes = len(body)
     return reader
 

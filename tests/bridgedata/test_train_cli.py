@@ -11,7 +11,7 @@ def _run(tmp_path, *args):
     return train.main(["example", "--prefix", "sample/test/", "--report-dir", str(tmp_path), *args])
 
 
-@pytest.mark.parametrize("flags", [("--epochs", "0"), ("--max-steps", "0"), ("--batch-size", "0"), ("--device", "bogus")])
+@pytest.mark.parametrize("flags", [("--epochs", "0"), ("--max-steps", "0"), ("--batch-size", "0"), ("--workers", "-1"), ("--device", "bogus")])
 def test_train_rejects_invalid_arguments(tmp_path, capsys, flags):
     assert _run(tmp_path, *flags) == 2
     assert "error:" in capsys.readouterr().err.lower()
@@ -23,6 +23,47 @@ def test_training_duration_defaults_to_four_epochs_without_a_step_cap():
     args = _parser().parse_args(["example"])
     assert args.epochs == 4
     assert args.max_steps is None
+
+
+def test_training_workers_default_to_eight_and_accept_zero():
+    from examples.bridgedata.train import _parser
+
+    assert _parser().parse_args(["example"]).workers == 8
+    assert _parser().parse_args(["example", "--workers", "0"]).workers == 0
+
+
+@pytest.mark.parametrize("failure", [RuntimeError, AttributeError])
+def test_train_does_not_print_nested_runtime_details(tmp_path, capsys, monkeypatch, failure):
+    from examples.bridgedata import train
+
+    def fail(*_args, **_kwargs):
+        raise failure("fixture-secret fixture-bucket https://fixture-endpoint /fixture/path Traceback")
+
+    monkeypatch.setattr(train, "open_dataset", fail)
+    assert _run(tmp_path) == 1
+    message = capsys.readouterr().err
+    assert "Check" in message
+    assert all(value not in message for value in ("fixture-", "https://", "/fixture/", "Traceback"))
+
+
+def test_train_prefetch_reports_a_safe_error_even_without_workers(tmp_path, capsys, monkeypatch):
+    from types import SimpleNamespace
+
+    from litdata.streaming.reader import PrepareChunksThread
+
+    from examples.bridgedata import train
+
+    def fail(*_args, **_kwargs):
+        failure = RuntimeError("fixture-endpoint /fixture/path")
+        thread = SimpleNamespace(_rank=0, _worker_env=SimpleNamespace(rank=0))
+        PrepareChunksThread._report_crash(thread, failure)
+        raise failure
+
+    monkeypatch.setattr(train, "open_dataset", fail)
+    assert _run(tmp_path, "--workers", "0") == 1
+    message = capsys.readouterr().err
+    assert "packed chunk could not be prefetched" in message
+    assert "fixture-endpoint" not in message and "/fixture/path" not in message
 
 
 def test_train_reports_how_to_pack_an_incompatible_dataset(tmp_path, capsys, monkeypatch):
@@ -49,7 +90,7 @@ def test_train_keeps_metrics_local_and_verifies_the_readback(
 
     def open_dataset(dataset, version, **options):
         assert (dataset, version, options["prefix"]) == ("example", None, "sample/test/")
-        assert options["shuffle"] is False
+        assert options["shuffle"] is False and options["max_cache_size"] == "4GB"
         return Dataset(training_items)
 
     if mode == "corrupt":
@@ -73,7 +114,7 @@ def test_train_keeps_metrics_local_and_verifies_the_readback(
     monkeypatch.setattr(train, "open_dataset", open_dataset)
     monkeypatch.setattr(train, "check_item", check_item)
     flags = () if mode == "text" else ("--json",)
-    assert _run(tmp_path, "--epochs", "2", "--max-steps", "1", "--device", "cpu", *flags) == int(mode == "corrupt")
+    assert _run(tmp_path, "--epochs", "2", "--max-steps", "1", "--device", "cpu", "--workers", "0", *flags) == int(mode == "corrupt")
     out = capsys.readouterr()
     assert "Using CPU because it was requested." in out.err
     assert "Reading metadata" in out.err
@@ -89,6 +130,13 @@ def test_train_keeps_metrics_local_and_verifies_the_readback(
         receipt = json.loads(s3.objects[run_key][0].body)
         (report_dir,) = tmp_path.glob("training-*")
         checkpoint = (report_dir / "checkpoint.pt").read_bytes()
+        from b2_dataset_chunks import read_run_file
+
+        assert 44_000_000 <= len(checkpoint) <= 47_000_000
+        assert receipt["files"]["checkpoint.pt"]["size"] == len(checkpoint)
+        assert read_run_file("example", receipt["run"], "checkpoint.pt", prefix="sample/test/") == checkpoint
+        assert receipt["architecture"] == "resnet18"
+        assert receipt["image_size"] == [128, 128] and receipt["precision"] == "fp32"
         assert receipt["checkpoint_sha256"] == sha256(checkpoint).hexdigest()
         assert receipt["version"] == "v3" and "held_out_mse" not in receipt
         if mode == "json":
@@ -101,7 +149,7 @@ def test_train_keeps_metrics_local_and_verifies_the_readback(
         local = json.loads((report_dir / "training.json").read_text())
         assert local["held_out_mse"] >= 0 and len(local["losses"]) == 1
         assert local["parameters"] == receipt["parameters"] == {
-            "batch_size": 64, "epochs": 2, "max_steps": 1, "lr": 0.003, "seed": 0,
+            "batch_size": 64, "epochs": 2, "max_steps": 1, "lr": 0.001, "seed": 0, "workers": 0,
         }
         assert "## Held-out evaluation" in (report_dir / "training.md").read_text()
         assert checked == list(range(len(training_items)))

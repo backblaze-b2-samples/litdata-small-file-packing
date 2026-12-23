@@ -21,7 +21,7 @@ def test_core_has_no_example_dependencies_or_terms():
 
 
 def test_example_uses_public_core_names():
-    public = {"open_dataset", "check_item", "save_run", "read_run_file"}
+    public = {"open_dataset", "check_item", "compare_sources", "save_run", "read_run_file"}
     for path in (REPO / "examples/bridgedata").rglob("*.py"):
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.Import):

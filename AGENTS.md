@@ -28,7 +28,7 @@ Under [`src/b2_dataset_chunks/`](src/b2_dataset_chunks/), each module owns one p
 
 | Module | Responsibility |
 | --- | --- |
-| `__init__.py` | Expose `open_dataset`, `check_item`, `save_run`, and `read_run_file` for training callers. |
+| `__init__.py` | Expose `open_dataset`, `check_item`, `compare_sources`, `save_run`, and `read_run_file`. |
 | `cli.py` | Parse commands, report progress, and turn outcomes into results and exit codes. |
 | `storage.py` | Load B2 settings, construct the SDK client, and apply scoped object operations. |
 | `storage_errors.py` | Map SDK failures to short messages that identify the affected prefix. |
@@ -40,11 +40,13 @@ Under [`src/b2_dataset_chunks/`](src/b2_dataset_chunks/), each module owns one p
 | `integrity.py` | Bind source inventories and packed fields to checksums. |
 | `litdata_io.py` | Validate indexes, configure streaming, and preserve the verified index across workers. |
 | `inspection.py` | Read one item and describe or export its fields. |
-| `benchmark.py` | Compare cold packed and raw reads against the same manifest. |
+| `benchmark.py` | Verify and report cold loading measurements against the same manifest. |
+| `comparison.py` | Run repeated cold comparisons, record wait times, and measure requests and cache use. |
+| `raw_reader.py` | Download each item's original files through worker-local clients and thread pools. |
 | `request_log.py` | Record HTTP send attempts across loader workers and check count coverage. |
 | `runs.py` | Publish and read run receipts and their declared artifacts. |
 
-[`examples/bridgedata/`](examples/bridgedata/) owns shard fetch, decoding, item mapping, and model training. [`examples/generic/files/`](examples/generic/files/) provides small text inputs. [`tests/`](tests/) covers the core and examples. [`infra/gpu-vm/`](infra/gpu-vm/) verifies the BridgeData workflow on a CUDA host.
+[`examples/bridgedata/`](examples/bridgedata/) owns shard fetch, decoding, item mapping, epoch comparison, and model training. [`examples/generic/files/`](examples/generic/files/) provides small text inputs. [`tests/`](tests/) covers the core and examples. [`infra/gpu-vm/`](infra/gpu-vm/) sets up the BridgeData environment on a CUDA host.
 
 ## B2 integration
 
@@ -60,4 +62,4 @@ Under [`src/b2_dataset_chunks/`](src/b2_dataset_chunks/), each module owns one p
 
 ## Secret handling
 
-Never include credentials, bucket or account IDs, signed URLs, or local configuration values in output, logs, reports, or commits. Keep `.env` and private local artifacts ignored.
+The B2 region is the only B2 configuration value that reports may include. Keep credentials, bucket or account identifiers, endpoints, signed URLs, and other private local configuration out of output, logs, reports, and commits. Keep `.env` and private local artifacts ignored.

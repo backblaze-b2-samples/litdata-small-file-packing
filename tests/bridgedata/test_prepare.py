@@ -12,7 +12,7 @@ import pytest
 from .conftest import encode_rlds_example, pinned_step_shard, rlds_features, rlds_jpeg, rlds_record
 
 
-def test_prepare_defaults_to_three_shards_and_writes_every_step_in_order(
+def test_prepare_writes_every_selected_step_in_order(
     tmp_path, configure_catalog, placeholder, capsys,
 ):
     from examples.bridgedata import prepare
@@ -31,7 +31,7 @@ def test_prepare_defaults_to_three_shards_and_writes_every_step_in_order(
     for path, pin in zip(sources[:3], pins[:3], strict=True):
         path.rename(cache / f"{pin.sha256}.tfrecord")
 
-    assert prepare.main(["--output-dir", str(output)]) == 0
+    assert prepare.main(["--shards", "3", "--output-dir", str(output)]) == 0
     folders = sorted(output.iterdir())
     assert len(folders) == 12
     width = len(folders[0].name)

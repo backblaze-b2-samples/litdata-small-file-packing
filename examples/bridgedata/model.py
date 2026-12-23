@@ -8,7 +8,8 @@ import torch
 from torch import nn
 
 BEHAVIOR_CLONING = "behavior_cloning"
-IMAGE_SIZE = (64, 64)
+ARCHITECTURE = "resnet18"
+IMAGE_SIZE = (128, 128)
 VECTOR_SIZE = 7
 UNKNOWN_TOKEN_ID = 0
 EMPTY_TOKEN_ID = 1
@@ -47,30 +48,34 @@ def encode_instruction(instruction: str, vocabulary: dict[str, int]) -> list[int
 
 
 class BehaviorCloningNet(nn.Module):
-    """Predict seven standardized actions from camera 0, state, and instruction."""
+    """Predict seven standardized actions from camera views, state, and instruction."""
 
     def __init__(self, instruction_vocab_size: int = 0):
         super().__init__()
-        self.encoder = nn.Sequential(
-            nn.Conv2d(3, 12, 5, stride=4, padding=2), nn.ReLU(),
-            nn.Conv2d(12, 16, 3, stride=2, padding=1), nn.ReLU(),
-            nn.AdaptiveAvgPool2d(2), nn.Flatten(),
-        )
+        from torchvision.models import resnet18
+
+        self.encoder = resnet18(weights=None)
+        image_features = self.encoder.fc.in_features
+        self.encoder.fc = nn.Identity()
         text_dim = INSTRUCTION_EMBEDDING_DIM if instruction_vocab_size else 0
         self.head = nn.Sequential(
-            nn.Linear(16 * 2 * 2 + VECTOR_SIZE + text_dim, 64), nn.ReLU(), nn.Linear(64, VECTOR_SIZE),
+            nn.Linear(image_features + VECTOR_SIZE + text_dim, 256), nn.ReLU(), nn.Linear(256, VECTOR_SIZE),
         )
         self.instruction_embedding = (
             nn.Embedding(instruction_vocab_size, text_dim, padding_idx=UNKNOWN_TOKEN_ID) if text_dim else None
         )
 
     def forward(
-        self, images: torch.Tensor, state: torch.Tensor, instruction_ids: torch.Tensor | None = None,
+        self, images: torch.Tensor, owners: torch.Tensor, state: torch.Tensor,
+        instruction_ids: torch.Tensor | None = None,
     ) -> torch.Tensor:
-        features = [self.encoder(images), state]
+        encoded = self.encoder(images)
+        views = encoded.new_zeros(len(state), encoded.shape[1]).index_add_(0, owners, encoded)
+        counts = encoded.new_zeros(len(state)).index_add_(0, owners, encoded.new_ones(len(owners)))
+        features = [views / counts.clamp_min(1).unsqueeze(1), state]
         if self.instruction_embedding is not None:
             if instruction_ids is None:
-                instruction_ids = torch.full((len(images), 1), EMPTY_TOKEN_ID, dtype=torch.long, device=images.device)
+                instruction_ids = torch.full((len(state), 1), EMPTY_TOKEN_ID, dtype=torch.long, device=state.device)
             present = instruction_ids != PADDING_TOKEN_ID
             embedded = self.instruction_embedding(instruction_ids.clamp_min(0))
             counts = present.sum(dim=1, keepdim=True)
@@ -137,6 +142,8 @@ def load_checkpoint(path: str | Path) -> tuple[BehaviorCloningNet, dict]:
     config = payload.get("config") if isinstance(payload, dict) else None
     if not isinstance(config, dict) or config.get("task") != BEHAVIOR_CLONING:
         raise ValueError("Expected a behavior cloning checkpoint")
+    if config.get("architecture") != ARCHITECTURE:
+        raise ValueError("Incompatible behavior cloning checkpoint. Train again to create a ResNet-18 checkpoint.")
     vocabulary_size = _vocabulary_size(config)
     _validate_metadata(config)
     model = BehaviorCloningNet(vocabulary_size)
