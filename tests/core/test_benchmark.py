@@ -2,9 +2,11 @@ import hashlib
 import json
 import re
 import weakref
+from contextlib import nullcontext
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
+from types import SimpleNamespace
 from urllib.parse import unquote, urlsplit
 
 import pytest
@@ -362,6 +364,22 @@ def test_independent_http_counts_match_benchmark_with_503_retry(s3, bundles, tmp
     assert data["raw"]["requests"]["extra_attempts"] == 2
 
 
+def test_benchmark_checks_report_permissions_before_reading(s3, tmp_path, monkeypatch, capsys):
+    from b2_dataset_chunks.cli import main
+
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    reports.chmod(0o500)
+
+    def unexpected(operation):
+        pytest.fail("Benchmark read from B2 before checking the report directory")
+
+    monkeypatch.setattr(s3, "get_paginator", unexpected)
+    assert main(["benchmark", "sample", *INLINE, "--report-dir", str(reports)]) == 1
+    assert "Permission denied" in capsys.readouterr().err
+    assert not list(reports.iterdir())
+
+
 def test_failed_second_local_report_leaves_no_completed_run(s3, bundles, tmp_path, monkeypatch, capsys):
     from datetime import UTC, datetime
 
@@ -442,6 +460,27 @@ def test_read_run_file_rejects_modified_artifacts(s3, monkeypatch, oversized):
     with pytest.raises(StorageError, match="size" if oversized else "SHA-256"):
         read_run_file("sample", run["run"], "report.md")
 
+
+def test_read_run_file_rejects_invalid_receipt_digest_before_opening_artifact(s3, monkeypatch):
+    from b2_dataset_chunks import read_run_file, save_run
+    from b2_dataset_chunks.storage import StorageError
+
+    run = save_run("sample", {"kind": "training"}, {"report.md": b"original"})
+    run["files"]["report.md"]["sha256"] = "invalid"
+    seed(s3, {run["prefix"] + "run.json": json.dumps(run).encode()})
+    get_object = s3.get_object
+    opened = []
+
+    def record_get(**kwargs):
+        opened.append(kwargs["Key"])
+        return get_object(**kwargs)
+
+    monkeypatch.setattr(s3, "get_object", record_get)
+    with pytest.raises(StorageError, match="has no valid size and SHA-256 in the receipt"):
+        read_run_file("sample", run["run"], "report.md")
+    assert run["prefix"] + "report.md" not in opened
+
+
 @pytest.mark.parametrize("shuffle", [False, True])
 def test_compare_sources_uses_native_streaming_and_releases_each_cache(s3, bundles, tmp_path, monkeypatch, shuffle):
     import litdata
@@ -473,6 +512,8 @@ def test_compare_sources_uses_native_streaming_and_releases_each_cache(s3, bundl
     def open_packed(*args, **kwargs):
         nonlocal clock
         assert all(not directory.exists() for directory in caches)
+        cache = kwargs["cache_dir"]
+        assert not cache.exists() or not any(cache.iterdir())
         reader = original_open(*args, **kwargs)
         caches.append(reader._snapshot.parent)
         clock += 1 + 2 * len(caches)
@@ -596,6 +637,36 @@ def test_measure_includes_worker_startup_and_excludes_shutdown(monkeypatch):
     assert now == 122
 
 
+@pytest.mark.parametrize("interrupted", [True, False])
+def test_packed_shutdown_error_does_not_hide_interrupt(s3, monkeypatch, capsys, interrupted):
+    from b2_dataset_chunks import benchmark, comparison
+    from b2_dataset_chunks.cli import main
+
+    class Loader:
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            if interrupted:
+                raise KeyboardInterrupt
+            raise StopIteration
+
+        def _shutdown_workers(self):
+            raise RuntimeError("worker shutdown failed")
+
+    def read(*args, **kwargs):
+        return comparison._measure(lambda: nullcontext(Loader()), None, "packed", [], lambda *args: None)
+
+    monkeypatch.setattr(benchmark, "benchmark", read)
+    if interrupted:
+        assert main(["benchmark", "sample", *INLINE]) == 130
+        capture = capsys.readouterr()
+        assert not capture.out and capture.err == "Interrupted.\n"
+    else:
+        with pytest.raises(RuntimeError, match="worker shutdown failed"):
+            main(["benchmark", "sample", *INLINE])
+
+
 @pytest.mark.parametrize(("side", "function"), [("packed", "_hash_default"), ("raw", "_hash_raw")])
 def test_benchmark_rejects_a_sample_without_computed_hashes(s3, bundles, tmp_path, monkeypatch, capsys, side, function):
     from b2_dataset_chunks import benchmark
@@ -650,13 +721,95 @@ if __name__ == '__main__':
     ([((0,), ())], "did not yield every item exactly once"),
 ])
 def test_measure_checks_raw_indices_independently_of_samples(batches, reason):
-    from contextlib import nullcontext
-
     from b2_dataset_chunks.comparison import _measure
     from b2_dataset_chunks.storage import StorageError
 
     with pytest.raises(StorageError, match=reason):
         _measure(lambda: nullcontext(batches), lambda indices, batch: None, "raw", [1, 1], lambda *args: None)
+
+
+@pytest.mark.parametrize(
+    ("failure", "diagnostic"),
+    [
+        ("startup", "packed reader stopped"),
+        ("worker", "packed reader stopped"),
+        ("short", r"did not yield every item exactly once\. Check the loader workers and verify the dataset\."),
+    ],
+)
+def test_measure_rejects_incomplete_packed_epochs(failure, diagnostic):
+    from b2_dataset_chunks.comparison import _measure
+    from b2_dataset_chunks.storage import StorageError
+
+    class Loader:
+        def __iter__(self):
+            if failure == "startup":
+                raise RuntimeError("DataLoader worker exited: /private/path")
+            return batches()
+
+    def batches():
+        yield (0,), "first"
+        if failure == "worker":
+            raise RuntimeError("DataLoader worker exited: /private/path")
+
+    consumed = []
+    with pytest.raises(StorageError, match=diagnostic) as error:
+        _measure(
+            lambda: nullcontext(Loader()), lambda indices, batch: consumed.append(batch),
+            "packed", [1, 1], lambda *args: None, prefix=PACKED,
+        )
+    assert "/private/path" not in str(error.value)
+    assert consumed == ([] if failure == "startup" else ["first"])
+
+
+@pytest.mark.parametrize("coverage", ["missing", "partial", "complete"])
+def test_packed_request_counts_require_log_coverage_and_include_extra_attempts(tmp_path, coverage):
+    from b2_dataset_chunks.comparison import _request_counts
+    from b2_dataset_chunks.request_log import request_id
+
+    log = tmp_path / "requests.log"
+    chunk = "chunk-0.bin"
+    sources = SimpleNamespace(scope=SimpleNamespace(prefix=PACKED))
+    if coverage != "missing":
+        attempts = [request_id("GET", PACKED + "index.json"), *[request_id("GET", PACKED + chunk)] * 3]
+        if coverage == "complete":
+            attempts.append(request_id("HEAD", PACKED + chunk))
+        log.write_text("\n".join(attempts) + "\n", encoding="ascii")
+    result = _request_counts(sources, "packed", log, {"chunks": {chunk: 8 * 1024 * 1024 + 1}})
+    expected = (5, "measured", 1) if coverage == "complete" else (4, "estimated", None)
+    assert (result["count"], result["label"], result["extra_attempts"]) == expected
+
+
+@pytest.mark.parametrize("estimated", [False, True])
+def test_summary_reports_fractional_medians_and_marks_mixed_request_counts(estimated):
+    from b2_dataset_chunks.comparison import _summary
+
+    summary = _summary([
+        {"seconds_total": 6, "requests": {"count": 12, "label": "measured", "method": "HTTP attempts", "extra_attempts": 3}},
+        {"seconds_total": 3, "requests": {
+            "count": 9, "label": "estimated" if estimated else "measured",
+            "method": "Logical requests" if estimated else "HTTP attempts", "extra_attempts": None if estimated else 0,
+        }},
+    ])
+    assert (summary["median_seconds"], summary["range_seconds"]) == (4.5, [3, 6])
+    assert summary["requests"] == {
+        "count": 10.5, "label": "estimated" if estimated else "measured",
+        "method": "Includes runs with estimated request counts." if estimated else "HTTP attempts",
+        "extra_attempts": None if estimated else 1.5,
+    }
+
+
+@pytest.mark.parametrize("problem", ["missing", "digest", "layout"])
+def test_read_manifest_distinguishes_unverified_content_from_invalid_layout(s3, problem):
+    from b2_dataset_chunks.catalog import MANIFEST
+    from b2_dataset_chunks.integrity import read_manifest
+    from b2_dataset_chunks.storage import B2Storage, StorageError, load_config
+
+    body = b'{"items":[{}],"fields":{"data":"text"}}'
+    receipt = {"item_count": 1, "fields": {"data": "file"}, "manifest_sha256": hashlib.sha256(body).hexdigest()}
+    if problem != "missing":
+        seed(s3, {PACKED + MANIFEST: body if problem == "layout" else b"changed"})
+    with pytest.raises(StorageError, match="Invalid packed manifest" if problem == "layout" else "wrong digest"):
+        read_manifest(B2Storage(load_config()), PACKED, receipt)
 
 
 @pytest.mark.parametrize("stage", ["factory", "consumer"])

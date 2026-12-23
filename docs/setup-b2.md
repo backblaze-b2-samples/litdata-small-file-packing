@@ -90,6 +90,7 @@ With `--from-prefix`, the same application key also needs `listFiles` and `readF
 | --- | --- |
 | B2 access denied for a prefix | Compare the reported prefix with the key's bucket, capabilities, and file name prefix. For a source outside the root, check that the key covers that source too. |
 | A key or signature error | Check that the key ID and secret are from the same key and that the region matches the bucket endpoint. If needed, create a scoped replacement key. |
+| `NoSuchBucket` | Check that the bucket name is correct and that the S3 endpoint matches the bucket's region. |
 | Missing B2 configuration variables | Set the listed variables in the shell or the local `.env` in the current directory. Export the original root or pass it with `--prefix`. |
 | The B2 CLI acts with an unexpected key | Remove the sample key exports from the setup shell before authorizing the CLI. |
 | A timeout or connection failure | Check network access to the bucket's S3 endpoint, then retry the command. |

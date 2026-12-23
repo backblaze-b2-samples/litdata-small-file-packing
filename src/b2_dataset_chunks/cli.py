@@ -119,7 +119,11 @@ def upload(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Re
     storage = catalog.storage
     versions = list(storage.list_versions(prefix))
     if any(entry.key == prefix + UPLOAD for entry in versions):
-        raise InputError(f"An upload was already completed under prefix {prefix!r}.")
+        raise InputError(
+            f"An upload was already completed under prefix {prefix!r}. "
+            f"Run 'b2-dataset-chunks pack {args.dataset}' with the same sample root, "
+            "or use another dataset name for a new upload."
+        )
     if versions:
         owner = catalog.read_owner(scope)
         if owner is None or owner.get("inventory") != files or set(owner["objects"]) != {*paths, UPLOAD}:
@@ -252,8 +256,11 @@ def list_command(args: argparse.Namespace, catalog: Catalog, reporter: Reporter)
         noun = "record" if totals["count"] == 1 else "records"
         rows.append(f"{totals['count']:,} {status} {noun}, {totals['objects']:,} objects, {totals['bytes']:,} bytes.")
         for item in records:
-            rows.append(f"{item['kind']} {item['prefix']!r} ({status}, {item['count']:,} objects, {item['bytes']:,} bytes)")
-            if status == "unfinished":
+            rows.append(f"{item['kind']} {item['prefix']!r} ({item['status']}, {item['count']:,} objects, {item['bytes']:,} bytes)")
+            if item["status"] == "damaged":
+                target = "the dataset and its packed versions" if item["kind"] == "raw" else f"this damaged {item['kind']}"
+                rows.append(f"  Remove {target} with {item['delete_command']}")
+            elif status == "unfinished":
                 target = "the dataset" if item["kind"] == "raw" else f"this {item['kind']}"
                 rows.append(f"  If no command is still writing it, remove {target} with {item['delete_command']}")
     return Result({
@@ -379,7 +386,9 @@ def main(argv: list[str] | None = None) -> int:
     def interrupt(signum, frame):
         raise KeyboardInterrupt(signum)
 
-    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    if handlers[signal.SIGHUP] == signal.SIG_IGN:
+        del handlers[signal.SIGHUP]
     try:
         for sig in handlers:
             signal.signal(sig, interrupt)
@@ -410,7 +419,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except KeyboardInterrupt as error:
         reporter.note("Interrupted.")
-        return 143 if error.args == (signal.SIGTERM,) else 130
+        if error.args in ((signal.SIGTERM,), (signal.SIGHUP,)):
+            return 128 + error.args[0]
+        return 130
     finally:
         for sig, handler in handlers.items():
             signal.signal(sig, handler)

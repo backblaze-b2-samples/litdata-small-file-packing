@@ -1,6 +1,9 @@
 import json
+from io import BytesIO
 
 import pytest
+from botocore.exceptions import ClientError, ReadTimeoutError
+from botocore.response import StreamingBody
 
 ROOT = "sample/fixture/"
 BUCKET = "fixture-bucket"
@@ -50,6 +53,44 @@ def test_ready_version_resolution_and_next_allocation(catalog, s3):
     ]
 
 
+@pytest.mark.parametrize("failure", ["truncated", "503"])
+def test_latest_version_propagates_storage_read_failure(catalog, s3, monkeypatch, failure):
+    from b2_dataset_chunks.storage import InvalidRecord, StorageError
+
+    publish_version(catalog, "sample", "v1")
+    latest = publish_version(catalog, "sample", "v2")
+    key = latest.prefix + "version.json"
+    get_object = s3.get_object
+
+    def fail_latest_read(**kwargs):
+        if kwargs["Key"] != key:
+            return get_object(**kwargs)
+        if failure == "503":
+            raise ClientError({"Error": {"Code": "ServiceUnavailable"}}, "GetObject")
+        response = get_object(**kwargs)
+        response["Body"] = StreamingBody(BytesIO(response["Body"].read()[:1]), response["ContentLength"])
+        return response
+
+    monkeypatch.setattr(s3, "get_object", fail_latest_read)
+    with pytest.raises(StorageError, match=r"version\.json") as caught:
+        catalog.storage.read_json(key, scope=latest.prefix)
+    assert not isinstance(caught.value, InvalidRecord)
+    with pytest.raises(type(caught.value), match=r"version\.json"):
+        catalog.resolve_version_record("sample")
+
+
+def test_latest_version_skips_invalid_record_but_explicit_version_reports_it(catalog, s3):
+    from b2_dataset_chunks.storage import InvalidRecord
+
+    older = publish_version(catalog, "sample", "v1")
+    latest = publish_version(catalog, "sample", "v2")
+    put(s3, latest.prefix + "version.json", b"{")
+
+    assert catalog.resolve_version_record("sample")[0] == older
+    with pytest.raises(InvalidRecord):
+        catalog.resolve_version_record("sample", "v2")
+
+
 def test_list_requires_matching_owner_and_completion(catalog, s3):
     raw = catalog.raw_scope("sample")
     ready = catalog.run_scope("sample", "benchmark-20261221T123456Z")
@@ -65,6 +106,24 @@ def test_list_requires_matching_owner_and_completion(catalog, s3):
     put(s3, raw.prefix + "file")
     catalog.storage.put_json(raw.prefix + "upload.json", {"files": []})
     assert [row["kind"] for row in catalog.list_completed()] == ["raw", "run"]
+
+
+def test_list_flags_a_damaged_receipt_and_keeps_healthy_rows(catalog, s3, capsys):
+    from b2_dataset_chunks.cli import main
+
+    healthy = publish_version(catalog, "demo", "v1")
+    damaged = publish_version(catalog, "demo", "v2")
+    put(s3, damaged.prefix + "version.json", b"{invalid")
+
+    assert main(["list", "demo", "--json"]) == 0
+    listing = json.loads(capsys.readouterr().out)
+    assert [row["prefix"] for row in listing["items"]] == [healthy.prefix]
+    [row] = listing["unfinished"]
+    assert (row["prefix"], row["status"]) == (damaged.prefix, "damaged")
+    assert row["delete_command"] == f"b2-dataset-chunks delete demo --version v2 --prefix {ROOT}"
+
+    assert main(["list", "demo"]) == 0
+    assert f"version {damaged.prefix!r} (damaged," in capsys.readouterr().out
 
 
 def test_owner_requires_empty_destination_and_declares_inventory(catalog, s3):
@@ -219,6 +278,99 @@ def test_delete_previews_ready_dependents_across_datasets(catalog, s3):
     catalog.execute_delete(target)
     assert raw.prefix + "nested/file" not in s3.objects
     assert sibling.prefix + "index.json" in s3.objects
+
+
+@pytest.mark.parametrize(("record", "body"), [
+    ("version.json", b"{invalid"),
+    ("manifest.json", b"{invalid"),
+    ("version.json", b'{"source":{"kind":"raw"}}'),
+    ("version.json", None),
+    ("manifest.json", None),
+])
+def test_delete_blocks_unknown_raw_dependencies_until_damaged_version_is_removed(
+    catalog, s3, monkeypatch, record, body,
+):
+    from b2_dataset_chunks.storage import InvalidRecord
+
+    raw = catalog.raw_scope("demo")
+    catalog.write_owner(raw, ["upload.json", "file"])
+    raw_file = raw.prefix + "file"
+    put(s3, raw_file)
+    damaged = publish_version(catalog, "other", "v1", source={"kind": "raw", "prefix": raw.prefix})
+    if body is None:
+        get_object = s3.get_object
+
+        def miss_record(**kwargs):
+            if kwargs["Key"] == damaged.prefix + record:
+                raise ClientError({"Error": {"Code": "NoSuchKey"}}, "GetObject")
+            return get_object(**kwargs)
+
+        monkeypatch.setattr(s3, "get_object", miss_record)
+    else:
+        put(s3, damaged.prefix + record, body)
+
+    with pytest.raises(InvalidRecord, match="Cannot determine the raw source") as error:
+        catalog.plan_delete("demo")
+    assert damaged.prefix in str(error.value)
+    assert f"b2-dataset-chunks delete other --version v1 --prefix {ROOT}" in str(error.value)
+    assert raw_file in s3.objects and not s3.delete_calls
+
+    catalog.execute_delete(catalog.plan_delete("other", version="v1"))
+    assert raw_file in s3.objects
+    assert not any(key.startswith(damaged.prefix) for key in s3.objects)
+    catalog.execute_delete(catalog.plan_delete("demo"))
+    assert raw_file not in s3.objects
+
+
+@pytest.mark.parametrize("dataset", ["demo", "other"])
+@pytest.mark.parametrize("failure", ["timeout", "denied"])
+def test_delete_preserves_dependency_read_errors(catalog, s3, monkeypatch, dataset, failure):
+    from b2_dataset_chunks.storage import StorageError
+
+    raw = catalog.raw_scope("demo")
+    catalog.write_owner(raw, ["upload.json", "file"])
+    raw_file = raw.prefix + "file"
+    put(s3, raw_file)
+    version = publish_version(catalog, dataset, "v1", source={"kind": "raw", "prefix": raw.prefix})
+    key = version.prefix + "version.json"
+    get_object = s3.get_object
+
+    def fail_read(**kwargs):
+        if kwargs["Key"] == key:
+            if failure == "timeout":
+                raise ReadTimeoutError(endpoint_url="https://example.test")
+            raise ClientError({"Error": {"Code": "AccessDenied"}}, "GetObject")
+        return get_object(**kwargs)
+
+    monkeypatch.setattr(s3, "get_object", fail_read)
+    with pytest.raises(StorageError) as original:
+        catalog.storage.read_json(key, scope=version.prefix)
+    with pytest.raises(type(original.value)) as error:
+        catalog.plan_delete("demo")
+    assert str(error.value) == str(original.value)
+    assert raw_file in s3.objects and not s3.delete_calls
+
+
+@pytest.mark.parametrize("kept", [False, True], ids=["planned", "kept"])
+def test_delete_dataset_with_a_damaged_version(catalog, s3, kept):
+    from b2_dataset_chunks.storage import StorageError
+
+    raw = catalog.raw_scope("demo")
+    catalog.write_owner(raw, ["upload.json", "file"])
+    put(s3, raw.prefix + "file")
+    damaged = publish_version(catalog, "demo", "v1", source={"kind": "raw", "prefix": raw.prefix})
+    put(s3, damaged.prefix + "version.json", b"{invalid")
+
+    if kept:
+        owner = catalog.read_owner(damaged)
+        put(s3, damaged.owner_key, b"{}")
+        catalog.storage.put_json(damaged.owner_key, owner)
+        with pytest.raises(StorageError, match="Cannot determine the raw source"):
+            catalog.plan_delete("demo")
+        assert raw.prefix + "file" in s3.objects and not s3.delete_calls
+    else:
+        catalog.execute_delete(catalog.plan_delete("demo"))
+        assert not any(key.startswith(catalog.dataset_prefix("demo")) for key in s3.objects)
 
 
 def test_delete_incomplete_version_and_exact_run(catalog, s3):

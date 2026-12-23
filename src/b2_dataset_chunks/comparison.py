@@ -304,6 +304,7 @@ def _measure(
         except Exception as error:
             raise _loader_error(error, source, prefix) from None
         seconds_wait = perf_counter() - opened
+        completed = False
         try:
             while True:
                 before = perf_counter()
@@ -333,15 +334,22 @@ def _measure(
                     peak.finish()
                 report(label, len(seen), count, processed_bytes, total_bytes)
             if len(seen) != count:
-                raise StorageError(f"The {source} read did not yield every item exactly once. Repack the dataset.")
+                raise StorageError(
+                    f"The {source} read did not yield every item exactly once. Check the loader workers and verify the dataset."
+                )
+            completed = True
         finally:
             # Shut down explicitly even when an exception retains the iterator.
-            shutdown = getattr(iterator, "_shutdown_workers", None)
-            if shutdown is not None:
-                shutdown()
-            close = getattr(iterator, "close", None)
-            if close is not None:
-                close()
+            try:
+                shutdown = getattr(iterator, "_shutdown_workers", None)
+                if shutdown is not None:
+                    shutdown()
+                close = getattr(iterator, "close", None)
+                if close is not None:
+                    close()
+            except Exception:
+                if completed:
+                    raise
     return {
         "source": source, "seconds_total": finished - started, "seconds_open": opened - started,
         "seconds_wait": seconds_wait, "seconds_consume": seconds_consume, "items": count,

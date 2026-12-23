@@ -5,11 +5,17 @@ set -euo pipefail
 umask 077
 
 UV_VERSION=0.11.26
+UV_INSTALLER_SHA256=92fa9085d24c214bb4445cc1da8c15ca9cca8cffb34726240fa08c5302e94ccc
 export PATH="$HOME/.local/bin:$PATH"
 
 wait_for_cloud_init() {
   if command -v cloud-init >/dev/null 2>&1; then
-    cloud-init status --wait
+    local status=0
+    cloud-init status --wait || status=$?
+    if (( status != 0 && status != 2 )); then
+      printf 'cloud-init status --wait failed (exit %s).\n' "$status" >&2
+      return "$status"
+    fi
   fi
 }
 
@@ -24,15 +30,23 @@ check_uv() {
   printf 'uv %s\n' "$version"
 }
 
-install_uv() {
+install_uv() (
   if check_uv 2>/dev/null; then
     return
   fi
-  curl -fsSL --connect-timeout 10 --max-time 60 "https://astral.sh/uv/$UV_VERSION/install.sh" |
-    UV_UNMANAGED_INSTALL="$HOME/.local/bin" sh
+  local installer digest
+  installer="$(mktemp)"
+  trap 'rm -f -- "$installer"' EXIT
+  curl -fsSL --connect-timeout 10 --max-time 60 "https://astral.sh/uv/$UV_VERSION/install.sh" -o "$installer"
+  digest="$(sha256sum < "$installer")"
+  if [[ "${digest%% *}" != "$UV_INSTALLER_SHA256" ]]; then
+    printf 'uv %s installer SHA-256 does not match the pinned digest.\n' "$UV_VERSION" >&2
+    return 1
+  fi
+  UV_UNMANAGED_INSTALL="$HOME/.local/bin" sh "$installer"
   hash -r
   check_uv
-}
+)
 
 configure_caches() {
   local mounts home_mount repo_mount available mount cache

@@ -85,7 +85,7 @@ b2-dataset-chunks upload bridge .work/bridgedata/steps
 
 ## 4. Pack a version
 
-**Reusable**. Use the completed raw upload. Group each step folder into one item and use the BridgeData item function to flatten its metadata and keep the camera bytes. See [`pack_dataset`](../src/b2_dataset_chunks/packing.py#L233) and [`build_item`](../examples/bridgedata/item.py#L20).
+**Reusable**. Use the completed raw upload. Group each step folder into one item and use the BridgeData item function to flatten its metadata and keep the camera bytes. See [`pack_dataset`](../src/b2_dataset_chunks/packing.py#L246) and [`build_item`](../examples/bridgedata/item.py#L20).
 
 ```bash
 b2-dataset-chunks pack bridge --group-by folder --item-fn examples/bridgedata/item.py:build_item
@@ -121,7 +121,7 @@ b2-dataset-chunks inspect bridge --index 0 --export-dir .work/bridgedata/export
 
 ## 6. Compare loading
 
-**Reusable**. Use `benchmark` to find how much sooner data loads from chunks. It works with any dataset that has a raw source in B2. It verifies the same items on both sides, starting each read with an empty cache. See [`benchmark`](../src/b2_dataset_chunks/benchmark.py#L131).
+**Reusable**. Use `benchmark` to find how much sooner data loads from chunks. It works with any dataset that has a raw source in B2. It verifies the same items on both sides, starting each read with an empty cache. See [`benchmark`](../src/b2_dataset_chunks/benchmark.py#L132).
 
 ```bash
 b2-dataset-chunks benchmark bridge --report-dir .work/bridgedata/reports
@@ -131,7 +131,7 @@ Without request rejections, each small file still needs its own request and netw
 
 When the request limit is reached, B2 responds with `503 SlowDown` and the client waits and retries. New accounts start at 500 requests per second and can ask for more, so the advantage depends on the account's limit. [B2 request rate limits](https://www.backblaze.com/docs/en/cloud-storage-rate-limits)
 
-Both comparisons alternate which side goes first over three repetitions. They wait before the first measurement and before any measurement that follows a raw read, so requests from packing or a previous run have time to clear. The report records the wait. On a slow connection, such as a home network, both sides can hit the bandwidth limit and tie. Use a machine with a fast link to B2 to compare them.
+Both comparisons alternate which side goes first over three repetitions. They wait before the first measurement and before any measurement that follows a raw read, so requests from packing or a previous run have time to clear. The report records the wait. On a slow connection, packed reads can tie with or be slower than individual file reads because bandwidth limits throughput even when packing reduces the request count. Use a machine with a fast link to B2 to compare them.
 
 **Expected:**
 
@@ -187,7 +187,7 @@ python -m examples.bridgedata.train bridge --report-dir .work/bridgedata/reports
 
 ## 9. List what is stored
 
-**Reusable**. List the dataset's ready raw upload, version, and runs. If an upload or pack was interrupted, the listing also shows its unfinished objects and the cleanup command. See [`list_command`](../src/b2_dataset_chunks/cli.py#L245).
+**Reusable**. List the dataset's ready raw upload, version, and runs. If an upload or pack was interrupted, the listing also shows its unfinished objects and the cleanup command. See [`list_command`](../src/b2_dataset_chunks/cli.py#L249).
 
 ```bash
 b2-dataset-chunks list bridge
@@ -199,7 +199,7 @@ b2-dataset-chunks list bridge
 
 ## 10. Delete the dataset
 
-**Reusable**. Preview permanent deletion of the raw objects, packed version, and run files owned by the sample for this dataset. Review the prefix before confirming at the prompt. See [`delete`](../src/b2_dataset_chunks/cli.py#L265).
+**Reusable**. Preview permanent deletion of the raw objects, packed version, and run files owned by the sample for this dataset. Review the prefix before confirming at the prompt. See [`delete`](../src/b2_dataset_chunks/cli.py#L272).
 
 ```bash
 b2-dataset-chunks delete bridge

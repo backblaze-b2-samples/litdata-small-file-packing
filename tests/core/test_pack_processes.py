@@ -22,7 +22,7 @@ def folder(tmp_path):
     return directory
 
 
-@pytest.mark.parametrize(("received", "exit_code"), [(signal.SIGINT, 130), (signal.SIGTERM, 143)])
+@pytest.mark.parametrize(("received", "exit_code"), [(signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGHUP, 129)])
 def test_pack_signal_stops_the_process_group_and_preserves_input(configured, folder, tmp_path, received, exit_code):
     data = tmp_path / "data"
     folder.rename(data)
@@ -57,6 +57,7 @@ def test_pack_signal_stops_the_process_group_and_preserves_input(configured, fol
         while _group_exists(group) and time.monotonic() < deadline:
             time.sleep(0.03)
         assert not _group_exists(group), "Packing left a process in the optimizer's session"
+        assert not list(tmp_path.glob("b2-pack-*"))
         assert (data / "file").read_bytes() == b"dataset input"
         assert (data / "second").read_bytes() == b"preserve"
     finally:
@@ -64,7 +65,7 @@ def test_pack_signal_stops_the_process_group_and_preserves_input(configured, fol
         _kill(process)
 
 
-@pytest.mark.parametrize(("received", "exit_code"), [(signal.SIGINT, 130), (signal.SIGTERM, 143)])
+@pytest.mark.parametrize(("received", "exit_code"), [(signal.SIGINT, 130), (signal.SIGTERM, 143), (signal.SIGHUP, 129)])
 def test_startup_interrupt_stops_optimizer_even_with_sigint_inherited_ignored(
     configured, folder, tmp_path, received, exit_code,
 ):
@@ -75,14 +76,34 @@ def test_startup_interrupt_stops_optimizer_even_with_sigint_inherited_ignored(
         interrupt=control, startup_signal=received,
     )
     try:
+        assert process.wait(timeout=25) == exit_code
         stdout, stderr = process.communicate(timeout=25)
-        assert process.returncode == exit_code, stderr
         assert not stdout and "Interrupted" in stderr
         group = int((control / "group").read_text())
         assert not _group_exists(group), "Packing left its optimizer running"
+        assert not list(tmp_path.glob("b2-pack-*"))
     finally:
         _kill_optimizer(control)
         _kill(process)
+
+
+def test_pack_preserves_ignored_sighup(s3, folder, monkeypatch, capsys):
+    from b2_dataset_chunks import cli, optimizer
+    from b2_dataset_chunks.storage import StorageError
+
+    def stop_at_launch(*args, **kwargs):
+        assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+        signal.raise_signal(signal.SIGHUP)
+        raise StorageError("Reached optimizer launch.")
+
+    monkeypatch.setattr(optimizer.subprocess, "Popen", stop_at_launch)
+    previous = signal.signal(signal.SIGHUP, signal.SIG_IGN)
+    try:
+        assert cli.main(["pack", "demo", "--folder", str(folder)]) == 1
+        assert "Reached optimizer launch." in capsys.readouterr().err
+        assert signal.getsignal(signal.SIGHUP) == signal.SIG_IGN
+    finally:
+        signal.signal(signal.SIGHUP, previous)
 
 
 def test_killed_worker_ends_the_pack_while_another_worker_is_still_busy(configured, folder, tmp_path):

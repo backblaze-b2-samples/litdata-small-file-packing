@@ -1,4 +1,5 @@
 import hashlib
+import re
 from collections.abc import Callable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
@@ -79,13 +80,15 @@ def read_run_file(dataset: str, run: str, name: str = RUN, *, prefix: str | None
         raise InputError(f"No completed run under prefix {scope.prefix!r}.")
     files = receipt.get("files")
     entry = files.get(name) if isinstance(files, dict) else None
-    size = entry.get("size") if isinstance(entry, dict) else None
-    if type(size) is not int or size < 0 or not isinstance(entry.get("sha256"), str):
+    if not isinstance(entry, dict):
+        entry = {}
+    size, digest = entry.get("size"), entry.get("sha256")
+    if type(size) is not int or size < 0 or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
         raise StorageError(f"Run file {name!r} has no valid size and SHA-256 in the receipt.")
     with storage.open_read(scope.prefix + name, scope=scope.prefix, expected_size=size) as data:
         if data is None:
             raise StorageError(f"Run file {name!r} is missing under prefix {scope.prefix!r}.")
         body = data.read(size + 1)
-    if len(body) != size or hashlib.sha256(body).hexdigest() != entry["sha256"]:
+    if len(body) != size or hashlib.sha256(body).hexdigest() != digest:
         raise StorageError(f"Run file {name!r} failed size or SHA-256 verification under prefix {scope.prefix!r}.")
     return body

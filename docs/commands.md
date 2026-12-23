@@ -16,7 +16,7 @@ Configure B2 using the [setup guide](setup-b2.md). Pass subcommand options after
 
 ### CLI help and version
 
-Find commands or show the installed version. [`build_parser`](../src/b2_dataset_chunks/cli.py#L309)
+Find commands or show the installed version. [`build_parser`](../src/b2_dataset_chunks/cli.py#L316)
 
 Usage `b2-dataset-chunks --help` or `b2-dataset-chunks --version`
 
@@ -48,7 +48,7 @@ Writes raw files, `owner.json`, and the completed `upload.json` to B2.
 
 ### Pack
 
-Pack verified inputs into LitData chunks. Without a source option, pack uses the dataset's completed raw upload. [`pack_dataset`](../src/b2_dataset_chunks/packing.py#L233)
+Pack verified inputs into LitData chunks. Without a source option, pack uses the dataset's completed raw upload. [`pack_dataset`](../src/b2_dataset_chunks/packing.py#L246)
 
 Usage `b2-dataset-chunks pack DATASET [options]`
 
@@ -89,7 +89,7 @@ Writes nothing to B2.
 
 ### Benchmark
 
-Measure how long verified cold packed and per-object reads take. Use a version made from a raw upload or `--from-prefix`. The version defaults to the newest ready version. [`benchmark`](../src/b2_dataset_chunks/benchmark.py#L131)
+Measure how long verified cold packed and per-object reads take. Use a version made from a raw upload or `--from-prefix`. The version defaults to the newest ready version. [`benchmark`](../src/b2_dataset_chunks/benchmark.py#L132)
 
 Usage `b2-dataset-chunks benchmark DATASET [VERSION] [options]`
 
@@ -102,7 +102,7 @@ Usage `b2-dataset-chunks benchmark DATASET [VERSION] [options]`
 - `--repeats N` (default `3`, range 1 to 100) sets reads per side. The order alternates.
 - `--cooldown SECONDS` (default `65`) sets the wait before the first read and after raw reads. Use a number from 0 to 3600. Zero disables the wait.
 - `--cache-limit SIZE` (default `512MB` or the minimum, whichever is larger) caps the packed cache. Use bytes or a size such as `512MB`. The minimum is three times the largest chunk per packed worker, counting the main process if there are no workers.
-- `--report-dir DIR` (default `reports`) sets the local destination for `benchmark.md` and `run.json`.
+- `--report-dir DIR` (default `reports`) sets the local destination for `benchmark.md` and `run.json`. The command checks it before reading from B2.
 
 Worker counts are capped by item count. Set either worker count to zero to run that reader in the main process. Each read starts cold. The report includes per-run measurements, medians, ranges, request counts, and peak packed cache use.
 
@@ -114,7 +114,7 @@ Writes `owner.json`, `benchmark.md`, and the completed `run.json` to B2.
 
 ### List
 
-Show ready and unfinished uploads, versions, and runs. Omit the dataset to list the configured root. [`list_command`](../src/b2_dataset_chunks/cli.py#L245)
+Show ready and unfinished uploads, versions, and runs. Entries with invalid completion JSON appear as damaged. The cleanup command for a damaged raw upload also removes the dataset's packed versions. Omit the dataset to list the configured root. [`list_command`](../src/b2_dataset_chunks/cli.py#L249)
 
 Usage `b2-dataset-chunks list [DATASET] [options]`
 
@@ -130,7 +130,7 @@ Writes nothing to B2.
 
 ### Delete
 
-Preview permanent removal of owned object versions and delete markers. Review the preview before confirming. [`delete`](../src/b2_dataset_chunks/cli.py#L265)
+Preview permanent removal of owned object versions and delete markers. Review the preview before confirming. If missing or invalid completion records hide the raw source of a packed version outside the deletion plan, deletion stops and identifies the version to repair or remove separately. [`delete`](../src/b2_dataset_chunks/cli.py#L272)
 
 Usage `b2-dataset-chunks delete DATASET [options]`
 
@@ -153,14 +153,16 @@ Writes nothing to B2. Deletes the selected owned objects.
 - Use a nonempty folder of regular files. The CLI rejects symlinks and names that collide after Unicode normalization. Upload reserves top-level `owner.json` and `upload.json` and rejects B2 keys with control characters or more than 1,024 UTF-8 bytes, including the prefix.
 - Groups with several files require `--item-fn`. Use filename-safe names for custom byte fields you plan to export.
 - A `--from-prefix` source must be outside the target dataset. For its own raw upload, run `pack DATASET`. Packing another sample raw upload skips its owner and upload records. Keep other tools from writing at object names owned by the sample.
+- Enter B2 prefixes without leading or trailing spaces.
+- When selecting the newest ready version, a storage error stops the lookup. A malformed completion record can be skipped.
 
-On SIGTERM, upload stops starting transfers and waits for in-flight requests. Give a container at least 30 seconds to stop. An interrupted pack leaves an unfinished version and the next pack allocates a fresh version. Before deleting an unfinished record, check that the writer has stopped. The suggested cleanup for an unfinished raw upload targets the whole dataset.
+On SIGTERM, upload stops starting transfers and waits for in-flight requests. Give a container at least 30 seconds to stop. A pack that stops before writing the final index leaves any published objects unfinished. If the final index write is interrupted or its outcome cannot be confirmed, use `list` to check whether the version is ready. The next pack allocates a fresh version while objects from the previous attempt remain. Before deleting an unfinished record, check that the writer has stopped. The suggested cleanup for an unfinished raw upload targets the whole dataset.
 
-In JSON listings, `count`, `bytes`, and `items` cover ready records. The `unfinished` array lists unfinished records. The `ready` and `unfinished_totals` objects give separate record, object, and byte totals.
+In JSON listings, `count`, `bytes`, and `items` cover ready records. The `unfinished` array includes entries with status `unfinished` or `damaged`. The `ready` and `unfinished_totals` objects give separate record, object, and byte totals.
 
 ## Exit codes and output
 
-For the core CLI and BridgeData Python commands, exit `0` means success, `1` means a failed operation or declined deletion, `2` means invalid input or configuration, and `130` means a terminal interruption. The core CLI returns `143` on SIGTERM.
+For the core CLI and BridgeData Python commands, exit `0` means success, `1` means a failed operation or declined deletion, `2` means invalid input or configuration, and `130` means a terminal interruption. The core CLI returns `143` on SIGTERM and `129` on SIGHUP. Both signals stop packing and clean up its local staging directory. An inherited SIGHUP ignore, as set by `nohup`, is preserved.
 
 Core subcommands and the BridgeData comparison and training commands print one result to stdout, as text by default or JSON with `--json`. Progress and errors go to stderr. Fetch, prepare, and generic training report in text. The GPU wrapper returns nonzero for failed checks and `2` for invalid arguments.
 
@@ -231,7 +233,7 @@ Usage `python -m examples.bridgedata.compare DATASET [VERSION] [options]`
 - `--batch-size N` (default `64`, range 1 to 65,536) sets the training batch size on both sides.
 - `--seed N` (default `42`) sets the random seed.
 - `--device DEVICE` (automatic) accepts `cpu`, `mps`, `cuda`, or `cuda:N`. Automatic selection checks CUDA, MPS, then CPU.
-- `--report-dir DIR` (default `reports`) sets the local destination for `comparison.md` and `comparison.json`.
+- `--report-dir DIR` (default `reports`) sets the local destination for `comparison.md` and `comparison.json`. The command checks it before opening the dataset.
 
 Worker counts are capped by item count. Set either worker count to zero to run that reader in the main process. Both sides start cold, using the same model and training settings. The reports include epoch times, time waiting for data, time training, request counts, packed cache use, and machine details.
 
