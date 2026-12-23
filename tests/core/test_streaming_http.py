@@ -11,8 +11,9 @@ PACKED = ROOT + "demo/v1/"
 SECOND_RANGE = "bytes=8388608-"
 
 
-@pytest.mark.parametrize("continues_stalling", [False, True])
-def test_stalled_b2_range_is_retried_within_chunk_wait_limit(s3, tmp_path, monkeypatch, continues_stalling):
+# The SDK and transfer manager give up after at most 10 requests here, so 12 needs the sample's own retries.
+@pytest.mark.parametrize("stalls", [1, 12, None])
+def test_stalled_b2_range_is_retried_within_chunk_wait_limit(s3, tmp_path, monkeypatch, stalls):
     from b2_dataset_chunks import litdata_io, open_dataset, packing, storage
     from b2_dataset_chunks.catalog import Catalog
 
@@ -37,7 +38,7 @@ def test_stalled_b2_range_is_retried_within_chunk_wait_limit(s3, tmp_path, monke
             sent.append((self.command, key, byte_range, monotonic(), self.headers["User-Agent"]))
             if byte_range.startswith(SECOND_RANGE):
                 attempts = sum(row[2].startswith(SECOND_RANGE) for row in sent)
-                if continues_stalling or attempts == 1:
+                if stalls is None or attempts <= stalls:
                     resume.wait(90)
                     return
             headers = {"ETag": '"local-etag"'}
@@ -78,7 +79,8 @@ def test_stalled_b2_range_is_retried_within_chunk_wait_limit(s3, tmp_path, monke
         try:
             reader = open_dataset("demo")
             start = monotonic()
-            if continues_stalling:
+            if stalls is None:
+                monkeypatch.setattr(storage, "READ_RETRY_SECONDS", 0)
                 with pytest.raises(RuntimeError, match="packed read stalled") as error:
                     next(iter(reader))
                 message = str(error.value)
@@ -94,11 +96,11 @@ def test_stalled_b2_range_is_retried_within_chunk_wait_limit(s3, tmp_path, monke
             thread.join(5)
 
     retries = [row for row in sent if row[2].startswith(SECOND_RANGE)]
-    if continues_stalling:
+    if stalls is None:
         # The SDK bounds HTTP retries and the transfer manager bounds its own read attempts.
         assert 2 <= len(retries) <= 10
     else:
-        assert len(retries) == 2
+        assert len(retries) == stalls + 1
     assert 0 < retries[1][3] - retries[0][3] < 15
     assert any(row[0] == "HEAD" for row in sent)
     assert any(row[2].startswith("bytes=0-8388607") for row in sent)

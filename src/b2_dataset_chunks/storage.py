@@ -9,7 +9,7 @@ from functools import partial
 from pathlib import Path
 from random import uniform
 from threading import Event
-from time import sleep
+from time import monotonic, sleep
 from typing import BinaryIO
 
 import boto3
@@ -31,6 +31,8 @@ from .storage_errors import (
 USER_AGENT = "b2ai-litdata-small-file-packing"
 UPLOAD_WORKERS = 32
 _TRANSFER_ATTEMPTS = 9
+# LitData also waits up to 120 seconds for a chunk by default.
+READ_RETRY_SECONDS = 120
 _REQUIRED = {
     "B2_APPLICATION_KEY_ID": "your_key_id",
     "B2_APPLICATION_KEY": "your_application_key",
@@ -168,6 +170,21 @@ def _retry_transient[R](operation: Callable[[], R], stopped: Event) -> R | None:
             delay = min(2 ** attempt, 60)
             if stopped.wait(uniform(0.75 * delay, delay)):
                 return None
+
+
+def retry_read[R](read: Callable[[], R]) -> R:
+    """Repeat a read after transient failures until the retry window ends."""
+    deadline = monotonic() + READ_RETRY_SECONDS
+    while True:
+        try:
+            return read()
+        except TransientStorageError:
+            remaining = deadline - monotonic()
+            if remaining <= 0:
+                raise
+            sleep(min(1 + uniform(0, 0.5), remaining))
+            if monotonic() >= deadline:
+                raise
 
 
 def transfer_many[T](

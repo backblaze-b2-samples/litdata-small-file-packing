@@ -4,10 +4,8 @@ from dataclasses import dataclass, replace
 from functools import partial
 from itertools import chain
 from pathlib import Path
-from random import uniform
-from time import monotonic, sleep
 
-from .storage import B2Config, B2Storage, StorageError, decode_json
+from .storage import B2Config, B2Storage, StorageError, decode_json, retry_read
 from .storage_errors import TransientStorageError
 
 
@@ -17,17 +15,12 @@ class WorkerFailure:
 
 
 def _retry_read(read: Callable[[], bytes | None]) -> bytes | None:
-    deadline = monotonic() + 120
-    while True:
-        try:
-            return read()
-        except TransientStorageError:
-            remaining = deadline - monotonic()
-            if remaining > 0:
-                sleep(min(1 + uniform(0, 0.5), remaining))
-                if monotonic() < deadline:
-                    continue
-        raise StorageError("Raw read retry window expired. Check the connection or increase the cooldown and try again.")
+    try:
+        return retry_read(read)
+    except TransientStorageError:
+        raise StorageError(
+            "Raw read retry window expired. Check the connection or increase the cooldown and try again."
+        ) from None
 
 
 class RawReader:
