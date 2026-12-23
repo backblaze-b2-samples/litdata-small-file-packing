@@ -15,6 +15,8 @@ These totals cover dataset reads before retries. Pack verifies chunks on local d
 
 Run these commands from the clone. Create a scoped key for the root shown below. [B2 setup](setup-b2.md)
 
+To measure on a GPU VM, run steps 1 to 5 where you prepare the data and steps 6 to 8 on the VM. [GPU VM guide](../infra/gpu-vm/README.md)
+
 ```bash
 export B2_SAMPLE_ROOT="litdata-small-file-packing/"
 make setup
@@ -129,7 +131,7 @@ b2-dataset-chunks benchmark bridge --report-dir .work/bridgedata/reports
 
 Without request rejections, each small file still needs its own request and network round trip. Raw reads need many requests in parallel to keep data moving. Chunks need far fewer requests. Both comparisons default to 12 raw workers with up to 32 file downloads each, and 8 packed workers.
 
-When the request limit is reached, B2 responds with `503 SlowDown` and the client waits and retries. New accounts start at 500 requests per second and can ask for more, so the advantage depends on the account's limit. [B2 request rate limits](https://www.backblaze.com/docs/en/cloud-storage-rate-limits)
+B2 limits request rates per account. Above the limit, it responds with `503 SlowDown` and the client waits and retries, so the advantage depends on the account's limit. Packing lowers the number of requests, and you can ask for a higher limit if your workload needs one. [Current limits and how to request an increase](https://www.backblaze.com/docs/en/cloud-storage-rate-limits)
 
 Both comparisons alternate which side goes first over three repetitions. They wait before the first measurement and before any measurement that follows a raw read, so requests from packing or a previous run have time to clear. The report records the wait. On a slow connection, packed reads can tie with or be slower than individual file reads because bandwidth limits throughput even when packing reduces the request count. Use a machine with a fast link to B2 to compare them.
 
