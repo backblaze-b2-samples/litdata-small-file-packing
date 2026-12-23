@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = "==3.12.*"
 
 [[package]]
@@ -29,7 +29,7 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "boto3", specifier = ">=1.44.13" },
-    { name = "litdata", specifier = "==0.2.76" },
+    { name = "litdata", specifier = "==0.2.78" },
     { name = "numpy", marker = "extra == 'bridgedata'", specifier = ">=2.5.5" },
     { name = "pillow", marker = "extra == 'bridgedata'", specifier = ">=13.0.0" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
@@ -269,7 +269,7 @@ wheels = [
 
 [[package]]
 name = "litdata"
-version = "0.2.76"
+version = "0.2.78"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "boto3" },
@@ -283,9 +283,9 @@ dependencies = [
     { name = "torchvision" },
     { name = "urllib3" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a9/11/1804808bc602244b7df78339fabb58e4be18f75bd803bb6f1732839e31e7/litdata-0.2.76.tar.gz", hash = "sha256:10b38e23421528ea69064836dacfe8e7ec93992d0aff392fdba716847e3a5012", size = 452469, upload-time = "2026-09-30T09:10:54.247Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/4d/e1/153eb0143dc762a823a4a86152f5018da26b916e132cd3a770ad7f457fdc/litdata-0.2.78.tar.gz", hash = "sha256:2cf365407324b24486b63cdccb81fe02cf5a00ac5cd3c48f3aeb762f1d14b2c0", size = 587468, upload-time = "2026-12-09T19:15:16.58Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/0f/ef/15353bad46d35d3ab93c563f597b388cf5150a088968c8bb2ffdecec3a3f/litdata-0.2.76-py3-none-any.whl", hash = "sha256:3693411b6b7f26ef0781823f048d18f56f8a3f895d063c9e8c9d29836cebaaf5", size = 402934, upload-time = "2026-09-30T09:10:52.391Z" },
+    { url = "https://files.pythonhosted.org/packages/0f/67/e256634c32d1320b00c00fdc35e9071cff85819802aa2d277dc2976c2e72/litdata-0.2.78-py3-none-any.whl", hash = "sha256:5c8f8fed30559dc19837afb06cbc5a4ba7e6553b0aa1075a1322e0a08dba208e", size = 540309, upload-time = "2026-12-09T19:15:15.024Z" },
 ]
 
 [[package]]
