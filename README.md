@@ -19,16 +19,18 @@ Use this when the dataset does not fit on the training machine's disk or you wan
 
 ## Example output
 
-Packing the quick-start folder prints the packed version, destination prefix, item and chunk counts, and byte totals. Inspecting item zero prints fields such as `path` and `data`. The export writes the original file at its relative path so you can open it locally.
+Packing the quick-start folder prints the packed version, destination prefix, item and chunk counts, and byte totals. Inspecting item zero prints fields such as `path` and `data`.
 
-The first three catalog shards show what changes for a reader. Both request counts were measured on the client, including retries. [How they were measured](docs/evidence.md)
+The [walkthrough](docs/walkthrough.md) reads 23,718 robot steps. On a VM with one NVIDIA A16 GPU and packed disk use capped at 512 MB for a 1.24 GB dataset, these are medians of three runs. [Method](docs/evidence.md)
 
-| BridgeData V2, 6,039 robot steps | Raw files | Packed |
+| BridgeData V2 | Raw files | Packed |
 | --- | ---: | ---: |
-| Objects to read | 17,224 | 21 chunks and an index |
-| HTTP data-read requests | 17,224 | 62 |
+| Objects to read | 68,650 | 81 |
+| Load every item | 126.9 s | 8.1 s |
+| Train one epoch | 132.5 s | 42.7 s |
+| Wait for data in that epoch | 93.5 s | 4.1 s |
 
-The [walkthrough](docs/walkthrough.md) uses 12 shards and covers both comparisons.
+Results depend on network, data, and account request limit.
 
 ## Why Backblaze B2
 
