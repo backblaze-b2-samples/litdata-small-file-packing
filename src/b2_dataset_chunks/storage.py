@@ -5,6 +5,7 @@ from collections.abc import Callable, Iterable, Iterator, Sequence
 from concurrent.futures import FIRST_COMPLETED, ThreadPoolExecutor, wait
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
 from random import uniform
 from threading import Event
@@ -154,6 +155,21 @@ def encode_json(data: dict, *, indent: int | None = None) -> bytes:
     return json.dumps(data, ensure_ascii=False, allow_nan=False, indent=indent).encode("utf-8")
 
 
+def _retry_transient[R](operation: Callable[[], R], stopped: Event) -> R | None:
+    """Repeat an operation after transient failures, or return None once stopped."""
+    for attempt in range(_TRANSFER_ATTEMPTS):
+        if stopped.is_set():
+            return None
+        try:
+            return operation()
+        except TransientStorageError:
+            if attempt == _TRANSFER_ATTEMPTS - 1:
+                raise
+            delay = min(2 ** attempt, 60)
+            if stopped.wait(uniform(0.75 * delay, delay)):
+                return None
+
+
 def transfer_many[T](
     entries: Iterable[T], transfer: Callable[[T], int], progress: Callable[[int, int], None],
 ) -> None:
@@ -162,17 +178,7 @@ def transfer_many[T](
 
     def transfer_one(entry: T) -> int | None:
         try:
-            for attempt in range(_TRANSFER_ATTEMPTS):
-                if stopped.is_set():
-                    return None
-                try:
-                    return transfer(entry)
-                except TransientStorageError:
-                    if attempt == _TRANSFER_ATTEMPTS - 1:
-                        raise
-                    delay = min(2 ** attempt, 60)
-                    if stopped.wait(uniform(0.75 * delay, delay)):
-                        return None
+            return _retry_transient(partial(transfer, entry), stopped)
         except BaseException:
             stopped.set()
             raise
@@ -238,8 +244,12 @@ class B2Storage:
         self, key: str, data: bytes, *, content_type: str, scope: str | None = None,
     ) -> None:
         self.require_write_key(key)
-        with storage_operation("write", scope or key.rpartition("/")[0] + "/", key=key):
-            self.client.put_object(Bucket=self.config.bucket, Key=key, Body=data, ContentType=content_type)
+
+        def write() -> None:
+            with storage_operation("write", scope or key.rpartition("/")[0] + "/", key=key):
+                self.client.put_object(Bucket=self.config.bucket, Key=key, Body=data, ContentType=content_type)
+
+        _retry_transient(write, Event())
 
     def upload_file(
         self, key: str, file: BinaryIO, *, scope: str, sha256: str | None = None, single_put: bool = False,

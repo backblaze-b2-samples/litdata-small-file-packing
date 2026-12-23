@@ -32,7 +32,7 @@ def folder(tmp_path):
 
 
 @pytest.mark.parametrize("outcome", ["accepted", "missing", "interrupted"])
-def test_publish_handles_an_unconfirmed_index_put(s3, tmp_path, monkeypatch, outcome):
+def test_publish_handles_an_unconfirmed_index_put(s3, tmp_path, monkeypatch, upload_backoff, outcome):
     from b2_dataset_chunks.catalog import Catalog
     from b2_dataset_chunks.packing import _publish
     from b2_dataset_chunks.storage import B2Storage, StorageError, load_config
@@ -254,6 +254,25 @@ def test_pack_retries_a_source_download_that_stalls_midway(s3, folder, tmp_path,
     capfd.readouterr()
     assert invoke("pack", "demo", "--workers", "1", "--json") == 0
     assert len(stalled) == 1 and len(upload_backoff) == 1
+    assert_published_bytes(s3, json.loads(capfd.readouterr().out)["prefix"], expected, tmp_path)
+
+
+@pytest.mark.parametrize("record", ["raw/upload.json", "v1/owner.json", "v1/manifest.json", "v1/version.json", "v1/index.json"])
+def test_record_write_retries_a_transient_error(s3, folder, tmp_path, monkeypatch, capfd, upload_backoff, record):
+    put_object, failed = s3.put_object, []
+
+    def fail_once(**kwargs):
+        if kwargs["Key"] == ROOT + "demo/" + record and not failed:
+            failed.append(record)
+            raise ReadTimeoutError(endpoint_url="https://private-endpoint")
+        return put_object(**kwargs)
+
+    monkeypatch.setattr(s3, "put_object", fail_once)
+    assert invoke("upload", "demo", str(folder)) == 0
+    capfd.readouterr()
+    assert invoke("pack", "demo", "--workers", "1", "--json") == 0
+    assert failed == [record] and len(upload_backoff) == 1
+    expected = {"file": (folder / "file").read_bytes()}
     assert_published_bytes(s3, json.loads(capfd.readouterr().out)["prefix"], expected, tmp_path)
 
 
