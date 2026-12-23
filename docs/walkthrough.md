@@ -121,7 +121,7 @@ b2-dataset-chunks inspect bridge --index 0 --export-dir .work/bridgedata/export
 
 ## 6. Compare loading
 
-**Reusable**. Use `benchmark` to find how much sooner data loads from chunks. It works with any dataset that has a raw source in B2. It verifies the same items on both sides, starting each read with an empty cache. See [`benchmark`](../src/b2_dataset_chunks/benchmark.py#L131).
+**Reusable**. Use `benchmark` to find how much sooner data loads from chunks. It works with any dataset that has a raw source in B2. It verifies the same items on both sides, starting each read with an empty cache. See [`benchmark`](../src/b2_dataset_chunks/benchmark.py#L132).
 
 ```bash
 b2-dataset-chunks benchmark bridge --report-dir .work/bridgedata/reports

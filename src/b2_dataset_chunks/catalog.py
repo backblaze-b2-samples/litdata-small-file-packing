@@ -222,7 +222,7 @@ class Catalog:
         for scope, _, _ in self._owned_objects(prefix, kind="version", newest_first=True):
             try:
                 record = self.storage.read_json(scope.prefix + VERSION, scope=scope.prefix)
-            except StorageError:
+            except InvalidRecord:
                 if version is not None:
                     raise
                 continue

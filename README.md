@@ -95,6 +95,8 @@ b2-dataset-chunks pack my-data
 b2-dataset-chunks benchmark my-data
 ```
 
+`benchmark` and the BridgeData epoch comparison check that the local report directory is writable before reading the dataset.
+
 ## When to use it
 
 Use it when your code reads many small files across repeated training passes and can use a LitData loader. Pack from a local folder, a raw upload, or files in an existing prefix in the configured bucket.

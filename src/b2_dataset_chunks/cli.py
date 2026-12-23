@@ -382,7 +382,9 @@ def main(argv: list[str] | None = None) -> int:
     def interrupt(signum, frame):
         raise KeyboardInterrupt(signum)
 
-    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    if handlers[signal.SIGHUP] == signal.SIG_IGN:
+        del handlers[signal.SIGHUP]
     try:
         for sig in handlers:
             signal.signal(sig, interrupt)
@@ -413,7 +415,9 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     except KeyboardInterrupt as error:
         reporter.note("Interrupted.")
-        return 143 if error.args == (signal.SIGTERM,) else 130
+        if error.args in ((signal.SIGTERM,), (signal.SIGHUP,)):
+            return 128 + error.args[0]
+        return 130
     finally:
         for sig, handler in handlers.items():
             signal.signal(sig, handler)

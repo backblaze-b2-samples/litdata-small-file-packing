@@ -364,6 +364,22 @@ def test_independent_http_counts_match_benchmark_with_503_retry(s3, bundles, tmp
     assert data["raw"]["requests"]["extra_attempts"] == 2
 
 
+def test_benchmark_checks_report_permissions_before_reading(s3, tmp_path, monkeypatch, capsys):
+    from b2_dataset_chunks.cli import main
+
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    reports.chmod(0o500)
+
+    def unexpected(operation):
+        pytest.fail("Benchmark read from B2 before checking the report directory")
+
+    monkeypatch.setattr(s3, "get_paginator", unexpected)
+    assert main(["benchmark", "sample", *INLINE, "--report-dir", str(reports)]) == 1
+    assert "Permission denied" in capsys.readouterr().err
+    assert not list(reports.iterdir())
+
+
 def test_failed_second_local_report_leaves_no_completed_run(s3, bundles, tmp_path, monkeypatch, capsys):
     from datetime import UTC, datetime
 
@@ -619,6 +635,36 @@ def test_measure_includes_worker_startup_and_excludes_shutdown(monkeypatch):
     assert result == {"source": "packed", "seconds_total": 17, "seconds_open": 2,
                       "seconds_wait": 8, "seconds_consume": 7, "items": 1, "peak_cache_bytes": 0}
     assert now == 122
+
+
+@pytest.mark.parametrize("interrupted", [True, False])
+def test_packed_shutdown_error_does_not_hide_interrupt(s3, monkeypatch, capsys, interrupted):
+    from b2_dataset_chunks import benchmark, comparison
+    from b2_dataset_chunks.cli import main
+
+    class Loader:
+        def __iter__(self):
+            return self
+
+        def __next__(self):
+            if interrupted:
+                raise KeyboardInterrupt
+            raise StopIteration
+
+        def _shutdown_workers(self):
+            raise RuntimeError("worker shutdown failed")
+
+    def read(*args, **kwargs):
+        return comparison._measure(lambda: nullcontext(Loader()), None, "packed", [], lambda *args: None)
+
+    monkeypatch.setattr(benchmark, "benchmark", read)
+    if interrupted:
+        assert main(["benchmark", "sample", *INLINE]) == 130
+        capture = capsys.readouterr()
+        assert not capture.out and capture.err == "Interrupted.\n"
+    else:
+        with pytest.raises(RuntimeError, match="worker shutdown failed"):
+            main(["benchmark", "sample", *INLINE])
 
 
 @pytest.mark.parametrize(("side", "function"), [("packed", "_hash_default"), ("raw", "_hash_raw")])

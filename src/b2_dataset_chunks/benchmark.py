@@ -1,6 +1,7 @@
 import hashlib
 from collections.abc import Callable
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 from .catalog import Catalog
 from .comparison import Progress, _compare, _parse_cache_limit, _resolve_sources, _validate_options
@@ -139,6 +140,10 @@ def benchmark(
     }
     _validate_options(options)
     limit = _parse_cache_limit(cache_limit) if cache_limit is not None else None
+    report_dir.mkdir(parents=True, exist_ok=True)
+    # The final directory name comes from the run receipt.
+    with TemporaryDirectory(dir=report_dir):
+        pass
     sources = _resolve_sources(catalog, dataset, version)
     custom = sources.receipt.get("custom", False)
     checks = {"packed": [], "raw": []}

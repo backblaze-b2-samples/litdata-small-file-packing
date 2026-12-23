@@ -264,6 +264,8 @@ def _compare(args: argparse.Namespace) -> dict:
     device, reason = cloning.pick_device(args.device)
     emit(reason, progress=True)
     precision = training_precision(device)
+    args.report_dir.mkdir(parents=True, exist_ok=True)
+    directory = Path(mkdtemp(prefix="comparison-", dir=args.report_dir)).absolute()
     shuffle_seed = args.seed % 2**32
     version, count, cameras, normalization, vocabulary = _prepare(args, shuffle_seed)
     normal = {key: torch.tensor(values, dtype=torch.float32, device=device) for key, values in normalization.items()}
@@ -294,8 +296,6 @@ def _compare(args: argparse.Namespace) -> dict:
         "comparison.md": _render_report(record).encode("utf-8"),
         "comparison.json": (json.dumps(record, indent=2, allow_nan=False) + "\n").encode("utf-8"),
     }
-    args.report_dir.mkdir(parents=True, exist_ok=True)
-    directory = Path(mkdtemp(prefix="comparison-", dir=args.report_dir)).absolute()
     for name, body in reports.items():
         (directory / name).write_bytes(body)
     emit(f"Saved local comparison reports to {str(directory)!r}.", progress=True)

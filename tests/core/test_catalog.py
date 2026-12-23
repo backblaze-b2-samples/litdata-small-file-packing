@@ -1,7 +1,9 @@
 import json
+from io import BytesIO
 
 import pytest
 from botocore.exceptions import ClientError, ReadTimeoutError
+from botocore.response import StreamingBody
 
 ROOT = "sample/fixture/"
 BUCKET = "fixture-bucket"
@@ -49,6 +51,44 @@ def test_ready_version_resolution_and_next_allocation(catalog, s3):
     assert [item["prefix"] for item in catalog.list_completed("sample")] == [
         v1.prefix, v9.prefix, v10.prefix,
     ]
+
+
+@pytest.mark.parametrize("failure", ["truncated", "503"])
+def test_latest_version_propagates_storage_read_failure(catalog, s3, monkeypatch, failure):
+    from b2_dataset_chunks.storage import InvalidRecord, StorageError
+
+    publish_version(catalog, "sample", "v1")
+    latest = publish_version(catalog, "sample", "v2")
+    key = latest.prefix + "version.json"
+    get_object = s3.get_object
+
+    def fail_latest_read(**kwargs):
+        if kwargs["Key"] != key:
+            return get_object(**kwargs)
+        if failure == "503":
+            raise ClientError({"Error": {"Code": "ServiceUnavailable"}}, "GetObject")
+        response = get_object(**kwargs)
+        response["Body"] = StreamingBody(BytesIO(response["Body"].read()[:1]), response["ContentLength"])
+        return response
+
+    monkeypatch.setattr(s3, "get_object", fail_latest_read)
+    with pytest.raises(StorageError, match=r"version\.json") as caught:
+        catalog.storage.read_json(key, scope=latest.prefix)
+    assert not isinstance(caught.value, InvalidRecord)
+    with pytest.raises(type(caught.value), match=r"version\.json"):
+        catalog.resolve_version_record("sample")
+
+
+def test_latest_version_skips_invalid_record_but_explicit_version_reports_it(catalog, s3):
+    from b2_dataset_chunks.storage import InvalidRecord
+
+    older = publish_version(catalog, "sample", "v1")
+    latest = publish_version(catalog, "sample", "v2")
+    put(s3, latest.prefix + "version.json", b"{")
+
+    assert catalog.resolve_version_record("sample")[0] == older
+    with pytest.raises(InvalidRecord):
+        catalog.resolve_version_record("sample", "v2")
 
 
 def test_list_requires_matching_owner_and_completion(catalog, s3):

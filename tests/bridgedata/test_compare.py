@@ -327,6 +327,22 @@ def test_compare_rejects_invalid_options_before_metadata(monkeypatch, capsys, fl
     assert flag in capsys.readouterr().err
 
 
+def test_compare_checks_report_permissions_before_reading(tmp_path, monkeypatch, capsys):
+    from examples.bridgedata import compare
+
+    reports = tmp_path / "reports"
+    reports.mkdir()
+    reports.chmod(0o500)
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("Comparison opened the dataset before checking the report directory")
+
+    monkeypatch.setattr(compare, "open_dataset", unexpected)
+    assert compare.main(["demo", "--device", "cpu", "--report-dir", str(reports)]) == 1
+    assert "report directory permissions" in capsys.readouterr().err
+    assert not list(reports.iterdir())
+
+
 def test_compare_rejects_undersized_cache_before_scanning_items(monkeypatch, capsys):
     from examples.bridgedata import compare
 

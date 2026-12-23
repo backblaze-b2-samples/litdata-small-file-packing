@@ -67,7 +67,9 @@ def run_optimizer(
         if interrupted is None:
             interrupted = signum
 
-    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM)}
+    handlers = {sig: signal.getsignal(sig) for sig in (signal.SIGINT, signal.SIGTERM, signal.SIGHUP)}
+    if handlers[signal.SIGHUP] == signal.SIG_IGN:
+        del handlers[signal.SIGHUP]
     child = None
     with (
         (work / BUILT_ITEMS).open("a+", encoding="ascii") as built,
