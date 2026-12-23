@@ -85,7 +85,7 @@ b2-dataset-chunks upload bridge .work/bridgedata/steps
 
 ## 4. Pack a version
 
-**Reusable**. Use the completed raw upload. Group each step folder into one item and use the BridgeData item function to flatten its metadata and keep the camera bytes. See [`pack_dataset`](../src/b2_dataset_chunks/packing.py#L233) and [`build_item`](../examples/bridgedata/item.py#L20).
+**Reusable**. Use the completed raw upload. Group each step folder into one item and use the BridgeData item function to flatten its metadata and keep the camera bytes. See [`pack_dataset`](../src/b2_dataset_chunks/packing.py#L246) and [`build_item`](../examples/bridgedata/item.py#L20).
 
 ```bash
 b2-dataset-chunks pack bridge --group-by folder --item-fn examples/bridgedata/item.py:build_item

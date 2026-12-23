@@ -181,6 +181,36 @@ def test_later_worker_reports_one_safe_error(s3, tmp_path, capfd, mode):
     assert "Traceback" not in result.err and "private-exception-content" not in result.err
 
 
+@pytest.mark.parametrize("fail_at", ["checksum", "item function"])
+def test_worker_disk_exhaustion_reports_tmpdir(s3, tmp_path, capfd, fail_at):
+    from b2_dataset_chunks.cli import main
+
+    folder = tmp_path / "input"
+    folder.mkdir()
+    (folder / "a.txt").write_bytes(b"data")
+    path = tmp_path / "item.py"
+    path.write_text(
+        "import errno\n"
+        "from pathlib import Path\n\n"
+        "original_open = Path.open\n"
+        "def open_path(path, mode='r', *args, **kwargs):\n"
+        "    if path.name == 'built-items' and mode == 'ab':\n"
+        "        raise OSError(errno.ENOSPC, 'private-disk-error')\n"
+        "    return original_open(path, mode, *args, **kwargs)\n"
+        "def build_item(files):\n"
+        + ("    Path.open = open_path\n" if fail_at == "checksum"
+           else "    raise OSError(errno.ENOSPC, 'private-disk-error')\n")
+        + "    return {'value': 1}\n"
+    )
+    assert main([
+        "pack", "demo", "--folder", str(folder), "--item-fn", f"{path}:build_item", "--workers", "1", "--json",
+    ]) == 1
+    result = capfd.readouterr()
+    assert not result.out and not s3.objects
+    assert "Packing ran out of disk space. Use a TMPDIR with more available space." in result.err
+    assert "private-disk-error" not in result.err and "Traceback" not in result.err
+
+
 def test_check_item_rejects_changed_custom_value(s3, custom_bundle, tmp_path, monkeypatch):
     from b2_dataset_chunks import check_item, open_dataset
     from b2_dataset_chunks.storage import StorageError

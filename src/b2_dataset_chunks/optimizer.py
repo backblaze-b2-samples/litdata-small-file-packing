@@ -1,3 +1,4 @@
+import errno
 import multiprocessing
 import os
 import signal
@@ -15,6 +16,7 @@ from .litdata_io import read_index
 from .storage import StorageError
 
 _WORKER_LOST = 3
+_DISK_FULL = 4
 
 
 def _group_exists(group: int) -> bool:
@@ -114,6 +116,8 @@ def run_optimizer(
             "A packing worker was stopped by the system or crashed. Check the available memory, "
             "or use fewer --workers."
         )
+    if code == _DISK_FULL:
+        raise StorageError("Packing ran out of disk space. Use a TMPDIR with more available space.")
     fields = finish_custom_records(work, custom_entries) if custom_entries is not None else DEFAULT_FIELDS
     if code:
         raise StorageError("LitData packing failed. Check the input files and available disk space.")
@@ -144,17 +148,27 @@ def _child() -> int:
     directory, items, size, workers = sys.argv[1:]
     work = Path(directory)
     Thread(target=_watch_workers, daemon=True).start()
-    optimize(
-        fn=partial(build_item, work=str(work)),
-        inputs=list(range(int(items))),
-        output_dir=str(work / "packed"),
-        chunk_bytes=int(size),
-        num_workers=int(workers),
-        keep_data_ordered=True,
-        reorder_files=False,
-        start_method="spawn",
-        verbose=False,
-    )
+    try:
+        optimize(
+            fn=partial(build_item, work=str(work)),
+            inputs=list(range(int(items))),
+            output_dir=str(work / "packed"),
+            chunk_bytes=int(size),
+            num_workers=int(workers),
+            keep_data_ordered=True,
+            reorder_files=False,
+            start_method="spawn",
+            verbose=False,
+        )
+    except (OSError, RuntimeError) as error:
+        # LitData forwards worker exceptions as traceback text in a RuntimeError.
+        disk_full = (
+            error.errno == errno.ENOSPC if isinstance(error, OSError)
+            else f"\nOSError: [Errno {errno.ENOSPC}]" in str(error)
+        )
+        if not disk_full:
+            raise
+        return _DISK_FULL
     return 0
 
 

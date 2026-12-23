@@ -6,6 +6,7 @@ import sys
 from threading import Barrier
 
 import pytest
+from botocore.exceptions import ReadTimeoutError
 
 ROOT = "sample/fixture/"
 BUCKET = "fixture-bucket"
@@ -27,6 +28,45 @@ def folder(tmp_path):
     directory.mkdir()
     (directory / "file").write_bytes(b"dataset input")
     return directory
+
+
+@pytest.mark.parametrize("outcome", ["accepted", "missing", "interrupted"])
+def test_publish_handles_an_unconfirmed_index_put(s3, tmp_path, monkeypatch, outcome):
+    from b2_dataset_chunks.catalog import Catalog
+    from b2_dataset_chunks.packing import _publish
+    from b2_dataset_chunks.storage import B2Storage, StorageError, load_config
+
+    catalog = Catalog(B2Storage(load_config("sample/team qa/")))
+    scope = catalog.version_scope("demo", "v1")
+    key = scope.prefix + "index.json"
+    chunk = {"filename": "chunk-0.bin", "chunk_bytes": 4}
+    (tmp_path / chunk["filename"]).write_bytes(b"data")
+    index = {"chunks": [chunk], "config": {"chunk_bytes": 4, "types": {}}}
+    index_body = json.dumps(index).encode()
+    manifest = {"items": [{}], "source": {"kind": "folder", "prefix": None}, "group_by": "file", "custom": False}
+    put_object = s3.put_object
+
+    def lose_response(**kwargs):
+        if kwargs["Key"] != key:
+            return put_object(**kwargs)
+        if outcome != "missing":
+            put_object(**kwargs)
+        if outcome == "interrupted":
+            raise KeyboardInterrupt
+        raise ReadTimeoutError(endpoint_url="https://example.test")
+
+    monkeypatch.setattr(s3, "put_object", lose_response)
+    notes = []
+    args = (catalog, scope, tmp_path, index_body, index, manifest, 4, lambda *args: None, notes.append)
+    if outcome == "accepted":
+        assert _publish(*args)["prefix"] == scope.prefix
+        assert notes == []
+    else:
+        with pytest.raises(KeyboardInterrupt if outcome == "interrupted" else StorageError):
+            _publish(*args)
+        assert "Could not confirm whether version v1 is ready" in notes[0]
+        assert "b2-dataset-chunks delete demo --version v1 --prefix 'sample/team qa/'" in notes[0]
+    assert bool(catalog.list_completed()) is (outcome != "missing")
 
 
 def assert_published_bytes(s3, prefix, expected, tmp_path):
@@ -355,7 +395,11 @@ def test_failed_pack_reports_cleanup_only_after_upload_starts(s3, folder, monkey
     if phase == "owner.json":
         assert "unfinished" not in result.err.lower() and not s3.objects
     else:
-        assert "Unfinished version v1 is hidden" in result.err
+        status = (
+            "Could not confirm whether version v1 is ready"
+            if phase == "index.json" else "Unfinished version v1 is hidden"
+        )
+        assert status in result.err
         assert "The next pack uses a new version" in result.err
         assert "b2-dataset-chunks delete demo --version v1 --prefix " + ROOT in result.err
         assert ROOT + "demo/v1/owner.json" in s3.objects

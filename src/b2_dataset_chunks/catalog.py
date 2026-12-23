@@ -182,21 +182,6 @@ class Catalog:
             if complete or include_unfinished:
                 yield scope, {name: sizes[name] for name in [OWNER, *owner["objects"]] if name in sizes}, complete
 
-    def _records(
-        self, dataset: str | None, *, kind: str | None = None, include_unfinished: bool = False,
-    ) -> Iterator[tuple[Scope, dict | None, dict[str, int]]]:
-        prefix = self.root if dataset is None else self.dataset_prefix(dataset)
-        for scope, sizes, complete in self._owned_objects(prefix, kind=kind, include_unfinished=include_unfinished):
-            record = self.storage.read_json(scope.prefix + _COMPLETION[scope.kind], scope=scope.prefix) if complete else None
-            yield scope, record, sizes
-
-    def _completed(
-        self, dataset: str | None, *, kind: str | None = None,
-    ) -> Iterator[tuple[Scope, dict, dict[str, int]]]:
-        for scope, record, sizes in self._records(dataset, kind=kind):
-            if record is not None:
-                yield scope, record, sizes
-
     def list_completed(self, dataset: str | None = None) -> list[dict]:
         return self.list_records(dataset, include_unfinished=False)[0]
 
@@ -204,15 +189,23 @@ class Catalog:
         self, dataset: str | None, *, include_unfinished: bool = True,
     ) -> tuple[list[dict], list[dict]]:
         ready, unfinished = [], []
-        for scope, record, sizes in self._records(dataset, include_unfinished=include_unfinished):
+        prefix = self.root if dataset is None else self.dataset_prefix(dataset)
+        for scope, sizes, complete in self._owned_objects(prefix, include_unfinished=include_unfinished):
+            status = "unfinished"
+            if complete:
+                try:
+                    if self.storage.read_json(scope.prefix + _COMPLETION[scope.kind], scope=scope.prefix) is not None:
+                        status = "ready"
+                except InvalidRecord:
+                    status = "damaged"
             row = {
                 "dataset": scope.dataset, "kind": scope.kind, "name": scope.name,
-                "prefix": scope.prefix, "count": len(sizes), "bytes": sum(sizes.values()),
+                "prefix": scope.prefix, "count": len(sizes), "bytes": sum(sizes.values()), "status": status,
             }
-            if record is not None:
-                ready.append({**row, "status": "ready"})
+            if status == "ready":
+                ready.append(row)
             elif include_unfinished:
-                unfinished.append({**row, "status": "unfinished", "delete_command": self.delete_command(scope)})
+                unfinished.append({**row, "delete_command": self.delete_command(scope)})
         return ready, unfinished
 
     def next_version(self, dataset: str) -> str:
@@ -290,23 +283,40 @@ class Catalog:
             if scope.kind == "raw":
                 raw.append(scope.prefix)
 
-        dependencies = self._dependencies(raw, content) if raw else ()
+        dependencies = self._dependencies(raw, content, markers) if raw else ()
         return DeletionPlan(prefix, tuple(content), tuple(old_markers), tuple(markers), tuple(kept), dependencies)
 
-    def _dependencies(self, raw: list[str], content: list[ObjectVersion]) -> tuple[str, ...]:
+    def _dependencies(
+        self, raw: list[str], content: list[ObjectVersion], markers: list[ObjectVersion],
+    ) -> tuple[str, ...]:
         found = []
         raw_prefixes = tuple(raw)
         keys = {entry.key for entry in content if entry.key.startswith(raw_prefixes)}
-        for scope, record, _ in self._completed(None, kind="version"):
-            source = record.get("source")
-            if source is None:
-                manifest = self.storage.read_json(scope.prefix + MANIFEST, scope=scope.prefix)
-                source = (manifest or {}).get("source")
-            prefix = source.get("prefix") if isinstance(source, dict) else None
-            if (
-                isinstance(prefix, str) and prefix.endswith("/")
-                and (any(target.startswith(prefix) for target in raw) or any(key.startswith(prefix) for key in keys))
-            ):
+        planned_owners = {entry.key for entry in markers}
+        for scope, _, _ in self._owned_objects(self.root, kind="version"):
+            try:
+                record = self.storage.read_json(scope.prefix + VERSION, scope=scope.prefix)
+                source = (record or {}).get("source")
+                if source is None:
+                    manifest = self.storage.read_json(scope.prefix + MANIFEST, scope=scope.prefix)
+                    source = (manifest or {}).get("source")
+                source = source if isinstance(source, dict) else {}
+                kind, prefix = source.get("kind"), source.get("prefix")
+                if kind == "folder" and prefix is None:
+                    continue
+                if (
+                    kind not in ("raw", "prefix") or not isinstance(prefix, str)
+                    or not prefix.endswith("/") or not valid_key_path(prefix[:-1])
+                ):
+                    raise InvalidRecord("Missing or invalid source in the completion records.")
+            except StorageError as error:
+                if scope.owner_key in planned_owners:
+                    continue
+                raise StorageError(
+                    f"Cannot determine the raw source for packed version {scope.prefix!r}. {error} "
+                    f"Restore the records or remove the version with {self.delete_command(scope)}"
+                ) from None
+            if any(target.startswith(prefix) for target in raw) or any(key.startswith(prefix) for key in keys):
                 found.append(scope.prefix)
         return tuple(found)
 

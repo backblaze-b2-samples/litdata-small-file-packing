@@ -67,6 +67,24 @@ def test_list_requires_matching_owner_and_completion(catalog, s3):
     assert [row["kind"] for row in catalog.list_completed()] == ["raw", "run"]
 
 
+def test_list_flags_a_damaged_receipt_and_keeps_healthy_rows(catalog, s3, capsys):
+    from b2_dataset_chunks.cli import main
+
+    healthy = publish_version(catalog, "demo", "v1")
+    damaged = publish_version(catalog, "demo", "v2")
+    put(s3, damaged.prefix + "version.json", b"{invalid")
+
+    assert main(["list", "demo", "--json"]) == 0
+    listing = json.loads(capsys.readouterr().out)
+    assert [row["prefix"] for row in listing["items"]] == [healthy.prefix]
+    [row] = listing["unfinished"]
+    assert (row["prefix"], row["status"]) == (damaged.prefix, "damaged")
+    assert row["delete_command"] == f"b2-dataset-chunks delete demo --version v2 --prefix {ROOT}"
+
+    assert main(["list", "demo"]) == 0
+    assert f"version {damaged.prefix!r} (damaged," in capsys.readouterr().out
+
+
 def test_owner_requires_empty_destination_and_declares_inventory(catalog, s3):
     from b2_dataset_chunks.storage import InputError
 
@@ -219,6 +237,56 @@ def test_delete_previews_ready_dependents_across_datasets(catalog, s3):
     catalog.execute_delete(target)
     assert raw.prefix + "nested/file" not in s3.objects
     assert sibling.prefix + "index.json" in s3.objects
+
+
+@pytest.mark.parametrize(("record", "body"), [
+    ("version.json", b"{invalid"),
+    ("manifest.json", b"{invalid"),
+    ("version.json", b'{"source":{"kind":"raw"}}'),
+])
+def test_delete_blocks_unknown_raw_dependencies_until_damaged_version_is_removed(catalog, s3, record, body):
+    from b2_dataset_chunks.storage import StorageError
+
+    raw = catalog.raw_scope("demo")
+    catalog.write_owner(raw, ["upload.json", "file"])
+    raw_file = raw.prefix + "file"
+    put(s3, raw_file)
+    damaged = publish_version(catalog, "other", "v1", source={"kind": "raw", "prefix": raw.prefix})
+    put(s3, damaged.prefix + record, body)
+
+    with pytest.raises(StorageError, match="Cannot determine the raw source") as error:
+        catalog.plan_delete("demo")
+    assert damaged.prefix in str(error.value)
+    assert f"b2-dataset-chunks delete other --version v1 --prefix {ROOT}" in str(error.value)
+    assert raw_file in s3.objects and not s3.delete_calls
+
+    catalog.execute_delete(catalog.plan_delete("other", version="v1"))
+    assert raw_file in s3.objects
+    assert not any(key.startswith(damaged.prefix) for key in s3.objects)
+    catalog.execute_delete(catalog.plan_delete("demo"))
+    assert raw_file not in s3.objects
+
+
+@pytest.mark.parametrize("kept", [False, True], ids=["planned", "kept"])
+def test_delete_dataset_with_a_damaged_version(catalog, s3, kept):
+    from b2_dataset_chunks.storage import StorageError
+
+    raw = catalog.raw_scope("demo")
+    catalog.write_owner(raw, ["upload.json", "file"])
+    put(s3, raw.prefix + "file")
+    damaged = publish_version(catalog, "demo", "v1", source={"kind": "raw", "prefix": raw.prefix})
+    put(s3, damaged.prefix + "version.json", b"{invalid")
+
+    if kept:
+        owner = catalog.read_owner(damaged)
+        put(s3, damaged.owner_key, b"{}")
+        catalog.storage.put_json(damaged.owner_key, owner)
+        with pytest.raises(StorageError, match="Cannot determine the raw source"):
+            catalog.plan_delete("demo")
+        assert raw.prefix + "file" in s3.objects and not s3.delete_calls
+    else:
+        catalog.execute_delete(catalog.plan_delete("demo"))
+        assert not any(key.startswith(catalog.dataset_prefix("demo")) for key in s3.objects)
 
 
 def test_delete_incomplete_version_and_exact_run(catalog, s3):

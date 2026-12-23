@@ -3,6 +3,7 @@ import hashlib
 import re
 import unicodedata
 from collections.abc import Callable
+from contextlib import suppress
 from dataclasses import dataclass
 from importlib.metadata import version
 from pathlib import Path
@@ -212,6 +213,7 @@ def _publish(
         return chunk["chunk_bytes"]
 
     catalog.write_owner(scope, [*(chunk["filename"] for chunk in chunks), MANIFEST, VERSION, INDEX])
+    writing_index = False
     try:
         report("Uploading chunks", 0, len(chunks), 0, chunk_bytes)
         transfer_many(
@@ -220,10 +222,21 @@ def _publish(
         )
         storage.put_bytes(prefix + MANIFEST, manifest_body, content_type="application/json", scope=prefix)
         storage.put_json(prefix + VERSION, receipt, scope=prefix)
-        storage.put_bytes(prefix + INDEX, index_body, content_type="application/json", scope=prefix)
+        writing_index = True
+        try:
+            storage.put_bytes(prefix + INDEX, index_body, content_type="application/json", scope=prefix)
+        except StorageError:
+            with suppress(StorageError):
+                if storage.read_bytes(prefix + INDEX, scope=prefix) == index_body:
+                    return receipt
+            raise
     except (Exception, KeyboardInterrupt):
+        status = (
+            f"Could not confirm whether version {scope.name} is ready."
+            if writing_index else f"Unfinished version {scope.name} is hidden from readers."
+        )
         note(
-            f"Unfinished version {scope.name} is hidden from readers. The next pack uses a new version. "
+            f"{status} The next pack uses a new version. "
             f"To remove it, run {catalog.delete_command(scope)}"
         )
         raise

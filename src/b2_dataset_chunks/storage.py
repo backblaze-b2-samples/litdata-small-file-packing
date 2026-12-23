@@ -63,7 +63,9 @@ def valid_key_path(path: str) -> bool:
 
 
 def normalize_prefix(value: str) -> str:
-    path = value.strip(" ").removesuffix("/")
+    if value != value.strip(" "):
+        raise InputError("The B2 prefix cannot have leading or trailing spaces.")
+    path = value.removesuffix("/")
     if problem := key_problem(path + "/"):
         raise InputError(f"The B2 prefix {problem}.")
     if not valid_key_path(path):
@@ -98,7 +100,7 @@ def load_config(prefix: str | None = None) -> B2Config:
     def value(name: str) -> str:
         return (os.environ.get(name, local.get(name)) or "").strip()
 
-    root = prefix if prefix is not None else value("B2_SAMPLE_ROOT")
+    root = prefix if prefix is not None else (os.environ.get("B2_SAMPLE_ROOT", local.get("B2_SAMPLE_ROOT")) or "")
     if prefix is None and (not root or root.removesuffix("/") == "your-sample-root"):
         raise InputError("Set B2_SAMPLE_ROOT or pass --prefix with a nonempty prefix.")
     root = normalize_prefix(root)

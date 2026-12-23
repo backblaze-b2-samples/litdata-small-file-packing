@@ -51,6 +51,17 @@ def test_invalid_root_is_refused(configured, prefix):
         load_config(prefix)
 
 
+@pytest.mark.parametrize("prefix", [" sample/root", "sample/root "])
+@pytest.mark.parametrize("from_env", [False, True])
+def test_root_with_surrounding_spaces_is_refused(configured, monkeypatch, prefix, from_env):
+    from b2_dataset_chunks.storage import InputError, load_config
+
+    if from_env:
+        monkeypatch.setenv("B2_SAMPLE_ROOT", prefix)
+    with pytest.raises(InputError, match="leading or trailing spaces"):
+        load_config(None if from_env else prefix)
+
+
 def test_missing_root_is_refused(configured, monkeypatch):
     from b2_dataset_chunks.storage import InputError, load_config
 

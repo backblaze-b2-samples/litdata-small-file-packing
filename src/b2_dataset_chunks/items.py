@@ -1,4 +1,5 @@
 import ast
+import errno
 import hashlib
 import importlib.util
 import json
@@ -180,6 +181,8 @@ def _build_custom(work: Path, source: list[str], paths: list[Path], entry: dict)
             ):
                 item = _load_item_function(filename, name)(materialized)
         except BaseException as error:
+            if isinstance(error, OSError) and error.errno == errno.ENOSPC:
+                raise
             raise _user_error(error, filename, entry) from None
         finally:
             sys.path.pop(0)

@@ -48,7 +48,7 @@ Writes raw files, `owner.json`, and the completed `upload.json` to B2.
 
 ### Pack
 
-Pack verified inputs into LitData chunks. Without a source option, pack uses the dataset's completed raw upload. [`pack_dataset`](../src/b2_dataset_chunks/packing.py#L233)
+Pack verified inputs into LitData chunks. Without a source option, pack uses the dataset's completed raw upload. [`pack_dataset`](../src/b2_dataset_chunks/packing.py#L246)
 
 Usage `b2-dataset-chunks pack DATASET [options]`
 
@@ -114,7 +114,7 @@ Writes `owner.json`, `benchmark.md`, and the completed `run.json` to B2.
 
 ### List
 
-Show ready and unfinished uploads, versions, and runs. Omit the dataset to list the configured root. [`list_command`](../src/b2_dataset_chunks/cli.py#L245)
+Show ready and unfinished uploads, versions, and runs. Entries with invalid completion JSON appear as damaged. Omit the dataset to list the configured root. [`list_command`](../src/b2_dataset_chunks/cli.py#L245)
 
 Usage `b2-dataset-chunks list [DATASET] [options]`
 
@@ -130,7 +130,7 @@ Writes nothing to B2.
 
 ### Delete
 
-Preview permanent removal of owned object versions and delete markers. Review the preview before confirming. [`delete`](../src/b2_dataset_chunks/cli.py#L265)
+Preview permanent removal of owned object versions and delete markers. Review the preview before confirming. If the raw source of a packed version outside the deletion plan cannot be determined, deletion of raw data stops and identifies the version to repair or remove separately. [`delete`](../src/b2_dataset_chunks/cli.py#L265)
 
 Usage `b2-dataset-chunks delete DATASET [options]`
 
@@ -153,10 +153,11 @@ Writes nothing to B2. Deletes the selected owned objects.
 - Use a nonempty folder of regular files. The CLI rejects symlinks and names that collide after Unicode normalization. Upload reserves top-level `owner.json` and `upload.json` and rejects B2 keys with control characters or more than 1,024 UTF-8 bytes, including the prefix.
 - Groups with several files require `--item-fn`. Use filename-safe names for custom byte fields you plan to export.
 - A `--from-prefix` source must be outside the target dataset. For its own raw upload, run `pack DATASET`. Packing another sample raw upload skips its owner and upload records. Keep other tools from writing at object names owned by the sample.
+- Enter B2 prefixes without leading or trailing spaces.
 
-On SIGTERM, upload stops starting transfers and waits for in-flight requests. Give a container at least 30 seconds to stop. An interrupted pack leaves an unfinished version and the next pack allocates a fresh version. Before deleting an unfinished record, check that the writer has stopped. The suggested cleanup for an unfinished raw upload targets the whole dataset.
+On SIGTERM, upload stops starting transfers and waits for in-flight requests. Give a container at least 30 seconds to stop. A pack that stops before writing the final index leaves any published objects unfinished. If the final index write is interrupted or its outcome cannot be confirmed, use `list` to check whether the version is ready. The next pack allocates a fresh version while objects from the previous attempt remain. Before deleting an unfinished record, check that the writer has stopped. The suggested cleanup for an unfinished raw upload targets the whole dataset.
 
-In JSON listings, `count`, `bytes`, and `items` cover ready records. The `unfinished` array lists unfinished records. The `ready` and `unfinished_totals` objects give separate record, object, and byte totals.
+In JSON listings, `count`, `bytes`, and `items` cover ready records. The `unfinished` array includes entries with status `unfinished` or `damaged`. The `ready` and `unfinished_totals` objects give separate record, object, and byte totals.
 
 ## Exit codes and output
 

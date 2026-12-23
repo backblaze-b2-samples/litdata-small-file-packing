@@ -252,7 +252,7 @@ def list_command(args: argparse.Namespace, catalog: Catalog, reporter: Reporter)
         noun = "record" if totals["count"] == 1 else "records"
         rows.append(f"{totals['count']:,} {status} {noun}, {totals['objects']:,} objects, {totals['bytes']:,} bytes.")
         for item in records:
-            rows.append(f"{item['kind']} {item['prefix']!r} ({status}, {item['count']:,} objects, {item['bytes']:,} bytes)")
+            rows.append(f"{item['kind']} {item['prefix']!r} ({item['status']}, {item['count']:,} objects, {item['bytes']:,} bytes)")
             if status == "unfinished":
                 target = "the dataset" if item["kind"] == "raw" else f"this {item['kind']}"
                 rows.append(f"  If no command is still writing it, remove {target} with {item['delete_command']}")
