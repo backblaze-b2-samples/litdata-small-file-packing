@@ -87,18 +87,16 @@ b2-dataset-chunks delete support-files
 
 ## Reference architecture
 
-Pack once from any of three sources. Training machines then stream chunks from B2 without copying the whole dataset first.
+Pack once from a local folder, files stored with `upload`, or an existing prefix in the same bucket. Training machines then stream chunks from B2 without copying the whole dataset first.
 
 ```mermaid
 flowchart TB
-    F["Local folder"] -->|upload| R[("Raw files in B2")]
-    F -->|pack --folder| P["Pack with LitData<br/>and verify"]
-    R -->|pack| P
-    E[("Existing B2 prefix")] -->|pack --from-prefix| P
-    P -->|publish index last| V[("Packed version in B2")]
-    V -->|fetch chunks on demand| D["open_dataset<br/>temporary local cache"]
-    D --> L["StreamingDataLoader"]
-    L -->|batches| T["Your PyTorch code"]
+    F["Local folder"] -->|pack --folder| P["LitData pack<br/>and verify"]
+    R[("Raw upload<br/>in B2")] -->|pack| P
+    E[("Existing<br/>B2 prefix")] -->|pack --from-prefix| P
+    P -->|index published last| V[("Packed chunks<br/>in B2")]
+    V -->|chunks on demand| D["open_dataset<br/>local cache"]
+    D -->|StreamingDataLoader| T["Your PyTorch<br/>training code"]
 ```
 
 - **Reusable with your own files:** `pack`, `open_dataset`, and the LitData loader. Set `max_cache_size` in `open_dataset` to limit local disk use.
