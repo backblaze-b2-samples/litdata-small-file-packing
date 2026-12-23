@@ -32,11 +32,11 @@ The epoch time also includes work between batches, so waiting and training do no
 
 - **Loading** reads every item and verifies its checksum. It does not decode images. [`benchmark`](../src/b2_dataset_chunks/benchmark.py)
 - **Training one epoch** decodes the images and trains the same model from each source, starting with an empty cache. [`compare`](../examples/bridgedata/compare.py)
-- **Three shards** hold 6,039 steps in 17,224 raw files. The 304 MB packed version fits under the cache limit, so that row does not show chunks being deleted.
+- **Three shards** hold 6,039 steps in 17,224 raw files. No request was retried at this size, so this row compares loading without the request limit affecting it. The 304 MB packed version fits under the cache limit, so that row does not show chunks being deleted.
 
 ### Retried requests
 
-B2 limits request rates per account. With 12 shards, some raw requests got `503 SlowDown` and the client retried them. The raw epochs made 6,097 to 12,841 extra attempts. In one more raw read that recorded response codes, all 9,407 extra attempts followed a `503 SlowDown`. Its times are not in the table. With 3 shards there were no extra attempts, and the packed reads had none at either size. Results vary with the account's limit. [B2 request rate limits](https://www.backblaze.com/docs/en/cloud-storage-rate-limits)
+B2 limits request rates per account. With 12 shards, some raw requests got `503 SlowDown` and the client retried them. The raw epochs made 6,097 to 12,841 extra attempts. In one more raw read that recorded response codes, all 9,407 extra attempts followed a `503 SlowDown`. Its times are not in the table. With 3 shards there were no extra attempts, and the packed reads had none at either size. Results vary with the account's limit. [Current limits and how to request an increase](https://www.backblaze.com/docs/en/cloud-storage-rate-limits)
 
 The raw settings were the fastest of those tested for this dataset and machine. Another machine, dataset, or account can favor different settings.
 

@@ -16,25 +16,26 @@ Use this when the dataset does not fit on the training machine's disk or you wan
 
 - [Use your own data](docs/adapt.md) to pack a folder, customize items, and load them in your training code.
 - [Complete BridgeData V2 walkthrough](docs/walkthrough.md) to measure loading with `benchmark`, measure one training epoch with `compare`, and train the example model.
+- [GPU VM guide](infra/gpu-vm/README.md) to run the measurements on an NVIDIA GPU.
 
 ## Example output
 
-Packing the quick-start folder prints the packed version, destination prefix, item and chunk counts, and byte totals. Inspecting item zero prints fields such as `path` and `data`.
-
 The [walkthrough](docs/walkthrough.md) reads 23,718 robot steps. On a VM with one NVIDIA A16 GPU and packed disk use capped at 512 MB for a 1.24 GB dataset, these are medians of three runs. [Method](docs/evidence.md)
 
-| BridgeData V2 | Raw files | Packed |
-| --- | ---: | ---: |
-| Objects to read | 68,650 | 81 |
-| Load every item | 126.9 s | 8.1 s |
-| Train one epoch | 132.5 s | 42.7 s |
-| Wait for data in that epoch | 93.5 s | 4.1 s |
+| BridgeData V2 | Raw files | Packed | Speedup in this run |
+| --- | ---: | ---: | ---: |
+| **Train one epoch** | 132.5 s | 42.7 s | **3.1×** |
+| Wait for data in that epoch | 93.5 s | 4.1 s | |
+| **Load every item, without decoding images** | 126.9 s | 8.1 s | **About 16×** |
+| Objects to read | 68,650 | 81 | |
 
 Results depend on network, data, and account request limit.
 
 ## Why Backblaze B2
 
-A folder of tiny objects can require a separate request for every file on each uncached pass. Packing lets LitData fetch groups of items together and reuse cached chunks while the dataset is open. Keep the packed version in B2 so other training processes can read it on demand.
+Keep one copy of the dataset in B2 and train on whichever GPU machine you have. LitData streams the packed chunks through B2's [S3-compatible API](https://www.backblaze.com/docs/cloud-storage-s3-compatible-api), so each machine needs disk space for a cache, not for the whole dataset.
+
+With a cache smaller than the dataset, every epoch downloads the data again. B2 includes a free egress allowance, plus free egress to several compute partners. See [current pricing](https://www.backblaze.com/cloud-storage/pricing).
 
 ## Quick start
 
@@ -77,7 +78,7 @@ print([(item["path"], len(item["data"])) for item in batch])
 PY
 ```
 
-Each default item has `path` (str), `data` (bytes), `index` (int), and `checksum` (str). `collate_fn=list` keeps the items together without stacking variable-length bytes. For a full training example, see [Adapt the sample](docs/adapt.md).
+Each default item has `path` (str), `data` (bytes), `index` (int), and `checksum` (str). `collate_fn=list` keeps the items together without stacking variable-length bytes. Next, [use your own data](docs/adapt.md) or follow the [BridgeData V2 walkthrough](docs/walkthrough.md).
 
 ### Clean up
 
@@ -135,7 +136,7 @@ Yes. Pass `--from-prefix` and grant the key list and read access to that source.
 Yes. Pass a trusted Python item function and select a grouping mode. The function defines the fields a training script receives.
 
 **Do I need a GPU?**  
-The CLI, loading benchmark, and small text example run on CPU. BridgeData comparison and training choose CUDA, then Apple MPS, then CPU. For a fast connection to B2 and CUDA training, see the [GPU VM guide](infra/gpu-vm/README.md).
+The CLI, loading benchmark, and small text example run on CPU. BridgeData comparison and training choose CUDA, then Apple MPS, then CPU.
 
 **What should I check after AccessDenied?**  
 Match the configured bucket and root to the application key, including the trailing slash. [Troubleshooting](docs/setup-b2.md#if-it-does-not-work)
