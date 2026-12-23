@@ -1,5 +1,6 @@
 """The behavior cloning network and its checkpoint format."""
 
+import os
 import re
 from itertools import islice
 from pathlib import Path
@@ -137,8 +138,15 @@ def _validate_metadata(config: dict) -> None:
 
 
 def load_checkpoint(path: str | Path) -> tuple[BehaviorCloningNet, dict]:
-    """Validate the saved metadata and tensor layout before applying any weights."""
-    payload = torch.load(path, map_location="cpu", weights_only=True)
+    """Check the file size before loading, then validate metadata and tensor layout."""
+    with torch.device("meta"):
+        largest_model = BehaviorCloningNet(MAX_VOCAB_WORDS + FIRST_WORD_ID)
+    weight_bytes = sum(tensor.nbytes for tensor in largest_model.state_dict().values())
+    # Leave one weight payload's worth of space for the vocabulary, metadata, and archive overhead.
+    with Path(path).open("rb") as checkpoint:
+        if os.fstat(checkpoint.fileno()).st_size > 2 * weight_bytes:
+            raise ValueError("Checkpoint exceeds the size limit for this model. Train again to create a new checkpoint.")
+        payload = torch.load(checkpoint, map_location="cpu", weights_only=True)
     config = payload.get("config") if isinstance(payload, dict) else None
     if not isinstance(config, dict) or config.get("task") != BEHAVIOR_CLONING:
         raise ValueError("Expected a behavior cloning checkpoint")

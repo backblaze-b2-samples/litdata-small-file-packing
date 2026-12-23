@@ -333,7 +333,9 @@ def _measure(
                     peak.finish()
                 report(label, len(seen), count, processed_bytes, total_bytes)
             if len(seen) != count:
-                raise StorageError(f"The {source} read did not yield every item exactly once. Repack the dataset.")
+                raise StorageError(
+                    f"The {source} read did not yield every item exactly once. Check the loader workers and verify the dataset."
+                )
         finally:
             # Shut down explicitly even when an exception retains the iterator.
             shutdown = getattr(iterator, "_shutdown_workers", None)

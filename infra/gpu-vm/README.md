@@ -1,6 +1,6 @@
 # Prepare a Linux VM for BridgeData
 
-Use a Linux x86-64 VM with an NVIDIA GPU, a driver compatible with the locked PyTorch build, Bash, GNU coreutils, curl, and writable local disk. Run `nvidia-smi` to check the driver. Clone the repository on the VM and run these commands from its root. The setup script selects disk-backed caches, installs the locked environment, and checks CUDA in PyTorch.
+Use a Linux x86-64 VM with an NVIDIA GPU, a driver compatible with the locked PyTorch build, Bash, GNU coreutils, curl, and writable local disk. Run `nvidia-smi` to check the driver. Clone the repository on the VM and run these commands from its root. When setup needs to install uv, it verifies the downloaded installer against a pinned SHA-256 digest before running it. The script selects disk-backed caches, installs the locked environment, and checks CUDA in PyTorch.
 
 ```bash
 bash infra/gpu-vm/setup.sh

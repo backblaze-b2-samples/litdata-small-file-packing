@@ -119,6 +119,19 @@ def test_previous_checkpoint_requires_training_again(tmp_path):
         model.load_checkpoint(path)
 
 
+def test_checkpoint_rejects_oversized_file_before_deserialization(tmp_path, monkeypatch):
+    from examples.bridgedata import model
+
+    path = tmp_path / "oversized.pt"
+    weights = model.BehaviorCloningNet(model.MAX_VOCAB_WORDS + model.FIRST_WORD_ID).state_dict()
+    with path.open("wb") as file:
+        file.truncate(3 * sum(tensor.nbytes for tensor in weights.values()))
+    monkeypatch.setattr(torch, "load", lambda *args, **kwargs: pytest.fail("deserialized an oversized checkpoint"))
+
+    with pytest.raises(ValueError, match="Checkpoint exceeds"):
+        model.load_checkpoint(path)
+
+
 @pytest.mark.parametrize("field", ["task", "instruction_vocabulary", "normalization", "image_size", "selected_epoch"])
 def test_checkpoint_validates_metadata_before_loading_weights(tmp_path, monkeypatch, field):
     from examples.bridgedata import model

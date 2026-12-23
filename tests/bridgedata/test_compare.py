@@ -266,6 +266,32 @@ def test_report_says_when_packed_did_not_finish_sooner(median, outcome):
     assert "times sooner" not in report
 
 
+def test_report_describes_a_speedup_that_rounds_to_one():
+    from examples.bridgedata.compare import _render_report
+
+    result = _result()
+    result.update(environment={}, dataset="demo")
+    result["configuration"]["lr"] = 0.001
+    result["packed"]["median_seconds"] = 17.99
+    report = _render_report(result)
+    assert "The packed epoch finished slightly sooner" in report
+    assert "1.00 times sooner" not in report
+
+
+@pytest.mark.parametrize("overshoot", [False, True])
+def test_report_distinguishes_dataset_size_from_peak_cache_use(overshoot):
+    from examples.bridgedata.compare import _render_report
+
+    result = _result()
+    result.update(environment={}, dataset="demo")
+    result["configuration"]["lr"] = 0.001
+    peak_mb = 515 if overshoot else 510
+    result["packed"]["runs"][0]["peak_cache_bytes"] = peak_mb * 1_000_000
+    report = _render_report(result)
+    assert f"| {peak_mb}.00 | 512.00 |" in report
+    assert "700 MB and exceeds the 512 MB cache limit" in report
+
+
 def test_compare_defaults_match_library_and_errors_are_safe(monkeypatch, capsys):
     from examples.bridgedata import compare
 

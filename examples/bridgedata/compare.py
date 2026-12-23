@@ -203,7 +203,9 @@ def _render_report(record: dict) -> str:
         )
     packed, raw = (record[source]["median_seconds"] for source in ("packed", "raw"))
     if packed < raw:
-        outcome = f"The packed epoch finished {raw / packed:.2f} times sooner based on median epoch times."
+        ratio = f"{raw / packed:.2f}"
+        speedup = "slightly" if ratio == "1.00" else f"{ratio} times"
+        outcome = f"The packed epoch finished {speedup} sooner based on median epoch times."
     elif packed > raw:
         outcome = f"The packed epoch took longer by {packed - raw:.3f} seconds based on median epoch times."
     else:

@@ -76,3 +76,42 @@ def test_generic_training_configures_persistent_workers(monkeypatch):
     monkeypatch.setattr(train, "StreamingDataLoader", check_loader)
     with pytest.raises(Ready):
         train.main()
+
+
+def test_generic_training_completes_four_epochs_on_local_chunks(tmp_path, monkeypatch, capsys):
+    from litdata import StreamingDataLoader, StreamingDataset
+    from litdata.streaming.writer import BinaryWriter
+
+    from b2_dataset_chunks.litdata_io import wrap_item
+    from examples.generic import train
+    from examples.generic.item import build_item
+
+    directory = tmp_path / "chunks"
+    directory.mkdir()
+    writer = BinaryWriter(str(directory), chunk_size=6)
+    for index, message in enumerate(sorted((EXAMPLE / "files").glob("*.txt"))):
+        writer.add_item(index, wrap_item(build_item([message, message.with_suffix(".json")])))
+    writer.done()
+    writer.merge()
+    capsys.readouterr()
+
+    def open_local(dataset, version):
+        assert (dataset, version) == ("support", "v1")
+        return StreamingDataset(str(directory))
+
+    def inline_loader(dataset, *, batch_size, **_):
+        return StreamingDataLoader(dataset, batch_size=batch_size, num_workers=0)
+
+    monkeypatch.setattr(sys, "argv", ["train.py", "support", "v1"])
+    monkeypatch.setattr(train, "open_dataset", open_local)
+    monkeypatch.setattr(train, "StreamingDataLoader", inline_loader)
+    train.main()
+    epochs = capsys.readouterr().out.splitlines()
+    assert len(epochs) == 4
+    losses = []
+    for number, line in enumerate(epochs, 1):
+        prefix = f"Epoch {number} loss "
+        assert line.startswith(prefix)
+        losses.append(float(line.removeprefix(prefix)))
+    assert all(map(math.isfinite, losses))
+    assert losses[-1] < losses[0]
