@@ -16,7 +16,7 @@ Configure B2 using the [setup guide](setup-b2.md). Pass subcommand options after
 
 ### CLI help and version
 
-Find commands or show the installed version. [`build_parser`](../src/b2_dataset_chunks/cli.py#L285)
+Find commands or show the installed version. [`build_parser`](../src/b2_dataset_chunks/cli.py#L309)
 
 Usage `b2-dataset-chunks --help` or `b2-dataset-chunks --version`
 
@@ -31,7 +31,7 @@ Writes nothing to B2.
 
 ### Upload
 
-Copy original files and relative paths to B2. An incomplete upload can resume if the local inventory matches. [`upload`](../src/b2_dataset_chunks/cli.py#L93)
+Copy original files and relative paths to B2. An incomplete upload can resume if the local inventory matches. [`upload`](../src/b2_dataset_chunks/cli.py#L94)
 
 Usage `b2-dataset-chunks upload DATASET FOLDER [options]`
 
@@ -89,15 +89,22 @@ Writes nothing to B2.
 
 ### Benchmark
 
-Compare verified cold packed and per-object reads. Use a version made from a raw upload or `--from-prefix`. The version defaults to the newest ready version. [`benchmark`](../src/b2_dataset_chunks/benchmark.py#L199)
+Measure how long verified cold packed and per-object reads take. Use a version made from a raw upload or `--from-prefix`. The version defaults to the newest ready version. [`benchmark`](../src/b2_dataset_chunks/benchmark.py#L131)
 
 Usage `b2-dataset-chunks benchmark DATASET [VERSION] [options]`
 
 - `-h, --help` (off) shows help.
 - `--prefix PREFIX` (default `B2_SAMPLE_ROOT`) sets the B2 root.
 - `--json` (off) prints the result as JSON.
-- `--workers N` (default `2`) sets the packed reader count, capped by item count. One worker reads in-process.
+- `--packed-workers N` (default `8`, range 0 to 256) sets packed loader processes.
+- `--raw-workers N` (default `12`, range 0 to 256) sets raw loader processes.
+- `--raw-threads N` (default `32`, range 1 to 256) sets concurrent file downloads per raw reader.
+- `--repeats N` (default `3`, range 1 to 100) sets reads per side. The order alternates.
+- `--cooldown SECONDS` (default `65`) sets the wait before the first read and after raw reads. Use a number from 0 to 3600. Zero disables the wait.
+- `--cache-limit SIZE` (default `512MB` or the minimum, whichever is larger) caps the packed cache. Use bytes or a size such as `512MB`. The minimum is three times the largest chunk per packed worker, counting the main process if there are no workers.
 - `--report-dir DIR` (default `reports`) sets the local destination for `benchmark.md` and `run.json`.
+
+Worker counts are capped by item count. Set either worker count to zero to run that reader in the main process. Each read starts cold. The report includes per-run measurements, medians, ranges, request counts, and peak packed cache use.
 
 ```bash
 b2-dataset-chunks benchmark my-data
@@ -107,7 +114,7 @@ Writes `owner.json`, `benchmark.md`, and the completed `run.json` to B2.
 
 ### List
 
-Show ready and unfinished uploads, versions, and runs. Omit the dataset to list the configured root. [`list_command`](../src/b2_dataset_chunks/cli.py#L221)
+Show ready and unfinished uploads, versions, and runs. Omit the dataset to list the configured root. [`list_command`](../src/b2_dataset_chunks/cli.py#L245)
 
 Usage `b2-dataset-chunks list [DATASET] [options]`
 
@@ -123,7 +130,7 @@ Writes nothing to B2.
 
 ### Delete
 
-Preview permanent removal of owned object versions and delete markers. Review the preview before confirming. [`delete`](../src/b2_dataset_chunks/cli.py#L241)
+Preview permanent removal of owned object versions and delete markers. Review the preview before confirming. [`delete`](../src/b2_dataset_chunks/cli.py#L265)
 
 Usage `b2-dataset-chunks delete DATASET [options]`
 
@@ -155,7 +162,7 @@ In JSON listings, `count`, `bytes`, and `items` cover ready records. The `unfini
 
 For the core CLI and BridgeData Python commands, exit `0` means success, `1` means a failed operation or declined deletion, `2` means invalid input or configuration, and `130` means a terminal interruption. The core CLI returns `143` on SIGTERM.
 
-Core subcommands and BridgeData training print one result to stdout, as text by default or JSON with `--json`. Progress and errors go to stderr. Fetch, prepare, and generic training report in text. The GPU wrapper returns nonzero for failed checks and `2` for an invalid mode or root.
+Core subcommands and the BridgeData comparison and training commands print one result to stdout, as text by default or JSON with `--json`. Progress and errors go to stderr. Fetch, prepare, and generic training report in text. The GPU wrapper returns nonzero for failed checks and `2` for invalid arguments.
 
 ## Generic training example
 
@@ -180,7 +187,7 @@ Download or verify pinned shards in the local cache. [`main`](../examples/bridge
 Usage `python -m examples.bridgedata.fetch [options]` or `bash examples/bridgedata/fetch.sh [options]`
 
 - `-h, --help` (off) shows help.
-- `--shards N` (default `3`) selects the first N catalog shards.
+- `--shards N` (default `12`) selects the first N catalog shards.
 - `--cache-dir DIR` (default `.work/bridgedata/shards` in the clone) sets the shard directory.
 
 ```bash
@@ -197,7 +204,7 @@ Usage `python -m examples.bridgedata.prepare --output-dir DIR [options]`
 
 - `-h, --help` (off) shows help.
 - `--output-dir DIR` (required) sets a new or empty destination for the step folders.
-- `--shards N` (default `3`) selects the first N catalog shards.
+- `--shards N` (default `12`) selects the first N catalog shards.
 - `--cache-dir DIR` (default `.work/bridgedata/shards` in the clone) sets the shard directory.
 
 ```bash
@@ -206,9 +213,37 @@ python -m examples.bridgedata.prepare --output-dir .work/bridgedata/steps
 
 Writes nothing to B2.
 
+### Compare a BridgeData training epoch
+
+Train one epoch per read on packed and raw BridgeData. The version defaults to the newest ready version. A verified packed pass prepares the normalization and instruction vocabulary before the timed runs. [Comparison command](../examples/bridgedata/compare.py)
+
+Usage `python -m examples.bridgedata.compare DATASET [VERSION] [options]`
+
+- `-h, --help` (off) shows help.
+- `--prefix PREFIX` (default `B2_SAMPLE_ROOT`) sets the B2 root.
+- `--json` (off) prints the result as JSON.
+- `--packed-workers N` (default `8`, range 0 to 256) sets packed loader processes.
+- `--raw-workers N` (default `12`, range 0 to 256) sets raw loader processes.
+- `--raw-threads N` (default `32`, range 1 to 256) sets concurrent file downloads per raw reader.
+- `--repeats N` (default `3`, range 1 to 100) sets epochs per side. The order alternates.
+- `--cooldown SECONDS` (default `65`) sets the wait before the first read and after raw reads. Use a number from 0 to 3600. Zero disables the wait.
+- `--cache-limit SIZE` (default `512MB` or the minimum, whichever is larger) caps the packed cache. Use bytes or a size such as `512MB`. The minimum is three times the largest chunk per packed worker, counting the main process if there are no workers.
+- `--batch-size N` (default `64`, range 1 to 65,536) sets the training batch size on both sides.
+- `--seed N` (default `42`) sets the random seed.
+- `--device DEVICE` (automatic) accepts `cpu`, `mps`, `cuda`, or `cuda:N`. Automatic selection checks CUDA, MPS, then CPU.
+- `--report-dir DIR` (default `reports`) sets the local destination for `comparison.md` and `comparison.json`.
+
+Worker counts are capped by item count. Set either worker count to zero to run that reader in the main process. Both sides start cold, using the same model and training settings. The reports include epoch times, time waiting for data, time training, request counts, packed cache use, and machine details.
+
+```bash
+python -m examples.bridgedata.compare bridge
+```
+
+Writes `owner.json`, `comparison.md`, `comparison.json`, and the completed `run.json` to B2.
+
 ### Train on BridgeData
 
-Train on packed BridgeData items and safely reload the stored checkpoint. The version defaults to the newest ready version. [`main`](../examples/bridgedata/train.py#L173)
+Train ResNet-18 on packed BridgeData items with a 4 GB chunk cache, then verify the stored checkpoint. Train again to replace a checkpoint from the previous model. The version defaults to the newest ready version. [`main`](../examples/bridgedata/train.py#L243)
 
 Usage `python -m examples.bridgedata.train DATASET [VERSION] [options]`
 
@@ -216,6 +251,7 @@ Usage `python -m examples.bridgedata.train DATASET [VERSION] [options]`
 - `--prefix PREFIX` (default `B2_SAMPLE_ROOT`) sets the B2 root.
 - `--report-dir DIR` (default `reports`) sets the local report and checkpoint directory.
 - `--batch-size N` (default `64`) sets the batch size.
+- `--workers N` (default `8`) sets packed loader processes, capped at half the item count. Zero loads items in the main process.
 - `--seed N` (default `0`) sets the random seed.
 - `--device DEVICE` (automatic) accepts `cpu`, `mps`, `cuda`, or `cuda:N`. Automatic selection checks CUDA, MPS, then CPU.
 - `--json` (off) prints the result as JSON.
@@ -228,35 +264,14 @@ python -m examples.bridgedata.train bridge --epochs 1
 
 Writes `owner.json`, the selected `checkpoint.pt`, and the completed `run.json` to B2.
 
-### Probe preparation
+### GPU host setup
 
-Measure fetch, prepare, upload, and pack. The probe writes its JSON to the requested report file. [`run_probe`](../examples/bridgedata/bridge_probe.py#L57)
+Prepare the locked environment on a Linux host and check that PyTorch can use CUDA. [GPU wrapper](../infra/gpu-vm/setup.sh), [GPU host guide](../infra/gpu-vm/README.md)
 
-Usage `python -m examples.bridgedata.bridge_probe --report FILE [options]`
-
-- `-h, --help` (off) shows help.
-- `--report FILE` (required) sets the local JSON output path.
-- `--tier N` (unset) selects a GPU workload of `25000`, `50000`, `100000`, or `200000` steps. A tier requires the scoped GPU root and an expanded pinned catalog. Without a tier, the probe uses one fresh shard.
-- `--prefix PREFIX` (default `B2_SAMPLE_ROOT` from the environment) sets the B2 root.
+Usage `bash infra/gpu-vm/setup.sh [setup]`
 
 ```bash
-python -m examples.bridgedata.bridge_probe --report .work/bridge-probe.json
+bash infra/gpu-vm/setup.sh
 ```
 
-Writes the raw upload and packed version with their owner and completion records to B2.
-
-### GPU host setup and verification
-
-Set up the locked environment and check CUDA, or verify preparation, benchmarking, and training for a qualifying tier. Use the scoped GPU root described in the [GPU host guide](../infra/gpu-vm/README.md). [GPU wrapper](../infra/gpu-vm/setup.sh)
-
-Usage `bash infra/gpu-vm/setup.sh [setup|verify]`
-
-- `setup` (default) prepares the host and checks CUDA.
-- `verify` runs the workload on the prepared host.
-
-```bash
-bash infra/gpu-vm/setup.sh setup
-bash infra/gpu-vm/setup.sh verify
-```
-
-Writes probe data and the qualifying workload's raw and packed data, benchmark receipt, and training checkpoint and receipt to B2 during verification. Setup writes nothing to B2.
+Writes nothing to B2.

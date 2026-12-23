@@ -75,7 +75,7 @@ PY
 
 The script and main guard let workers start through multiprocessing on macOS. With `persistent_workers=True`, workers start once and stay alive across epochs.
 
-For another model, keep `open_dataset` and the LitData loader, and adapt the fields, batching, and training loop. [`open_dataset`](../src/b2_dataset_chunks/__init__.py)
+For another model, keep `open_dataset` and the LitData loader, and adapt the fields, batching, and training loop. Use `benchmark` to compare loading for your dataset. The BridgeData epoch comparison uses its own model and batching code. [Loading benchmark](commands.md#benchmark), [BridgeData epoch comparison](commands.md#compare-a-bridgedata-training-epoch)
 
 Call `check_item(dataset, item)` on an individual item from `open_dataset` to verify its position, checksums, and payload against the version's manifest. It raises a storage error on a mismatch and loads the manifest once per dataset.
 

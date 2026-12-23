@@ -17,6 +17,7 @@ dependencies = [
 bridgedata = [
     { name = "numpy" },
     { name = "pillow" },
+    { name = "torchvision" },
 ]
 
 [package.dev-dependencies]
@@ -33,6 +34,7 @@ requires-dist = [
     { name = "pillow", marker = "extra == 'bridgedata'", specifier = ">=13.0.0" },
     { name = "python-dotenv", specifier = ">=1.2.4" },
     { name = "torch", specifier = ">=2.15.0" },
+    { name = "torchvision", marker = "extra == 'bridgedata'", specifier = ">=0.29.2" },
 ]
 provides-extras = ["bridgedata"]
 

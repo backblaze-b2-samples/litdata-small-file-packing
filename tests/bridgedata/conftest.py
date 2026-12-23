@@ -221,6 +221,22 @@ def cpu_training():
         torch.set_num_threads(threads)
 
 
+@pytest.fixture
+def small_training(cpu_training, monkeypatch):
+    from torch import nn
+    from torchvision import models
+
+    class SmallEncoder(nn.Module):
+        def __init__(self):
+            super().__init__()
+            self.fc = nn.Linear(3, 1)
+
+        def forward(self, images):
+            return self.fc(images.mean(dim=(-2, -1)))
+
+    monkeypatch.setattr(models, "resnet18", lambda *, weights: SmallEncoder())
+
+
 @pytest.fixture(scope="module")
 def training_items(tmp_path_factory):
     from examples.bridgedata.item import build_item

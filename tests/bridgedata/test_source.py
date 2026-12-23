@@ -108,8 +108,18 @@ def test_shard_catalog_loads_train_rows_in_order_and_accepts_empty_catalog(tmp_p
     rows = bridgedata.load_shard_catalog(path)
     assert [row.ordinal for row in rows] == [0, 2, 20, 1023]
     assert (rows[0].name, rows[0].size_bytes, rows[0].sha256, rows[0].episodes, rows[0].steps) == _shard_row()
-    assert bridgedata.DEFAULT_SHARD_COUNT == 3
     assert bridgedata.load_shard_catalog(_catalog(path)) == ()
+
+
+def test_default_catalog_contains_the_twelve_pinned_shards():
+    from examples.bridgedata import catalog
+
+    assert catalog.DEFAULT_SHARD_COUNT == 12
+    shards = catalog.select_shards(catalog.DEFAULT_SHARD_COUNT)
+    assert [shard.ordinal for shard in shards] == list(range(12))
+    assert sha256(catalog.CATALOG_PATH.read_bytes()).hexdigest() == (
+        "3c547bdc28c3162ef523da93f246b1a61ee67a864128a46df6d554e46c2f8e63"
+    )
 
 
 @pytest.mark.parametrize(
@@ -172,26 +182,26 @@ def _pin(body, ordinal=0):
     return BridgeShard(_shard_row(ordinal)[0], len(body), sha256(body).hexdigest(), 1, 1)
 
 
-def test_fetch_defaults_to_three_pinned_shards_and_reuses_verified_cache(archive, configure_catalog, capsys):
+def test_fetch_defaults_to_twelve_pinned_shards_and_reuses_verified_cache(archive, configure_catalog, capsys):
     from examples.bridgedata import fetch
 
-    bodies = [b"first shard", b"second shard", b"third shard", b"unselected shard"]
+    bodies = [f"shard {ordinal}".encode() for ordinal in range(13)]
     pins = [_pin(body, ordinal) for ordinal, body in enumerate(bodies)]
     cache = configure_catalog(pins)
     (cache / f"{pins[1].sha256}.tfrecord").write_bytes(bodies[1])
     requests = archive(
         _response(body=bodies[0], Content_Length=len(bodies[0]), Set_Cookie="archive_session=test"),
-        _response(body=bodies[2]),
+        *(_response(body=body) for body in bodies[2:12]),
     )
 
     assert fetch.main([]) == 0
     output = capsys.readouterr()
     first, *progress = output.err.splitlines()
-    assert "3" in first and f"{sum(map(len, bodies[:3])):,} bytes" in first
-    assert all(any(pin.name in line for line in progress) for pin in pins[:3])
+    assert "12 BridgeData shards" in first and f"{sum(map(len, bodies[:12])):,} bytes" in first
+    assert all(any(pin.name in line for line in progress) for pin in pins[:12])
     assert str(cache) in output.out
-    assert len(requests) == 2
-    for request, pin in zip(requests, (pins[0], pins[2]), strict=True):
+    assert len(requests) == 11
+    for request, pin in zip(requests, (pins[0], *pins[2:12]), strict=True):
         assert request.startswith(
             b"GET /datasets/bridge_release/data/tfds/bridge_dataset/1.0.0/" + pin.name.encode() + b" HTTP/1.1\r\n"
         )
@@ -201,13 +211,13 @@ def test_fetch_defaults_to_three_pinned_shards_and_reuses_verified_cache(archive
         assert all(header not in headers for header in (b"authorization:", b"cookie:", b"range:"))
     assert {
         path.name: path.read_bytes() for path in cache.iterdir()
-    } == {f"{pin.sha256}.tfrecord": body for pin, body in zip(pins[:3], bodies[:3], strict=True)}
+    } == {f"{pin.sha256}.tfrecord": body for pin, body in zip(pins[:12], bodies[:12], strict=True)}
 
 
 def test_default_catalog_contains_release_pins():
     from examples.bridgedata.catalog import load_shard_catalog
 
-    pins = load_shard_catalog()
+    pins = load_shard_catalog()[:3]
     assert [pin.ordinal for pin in pins] == [0, 1, 2]
     assert [pin.size_bytes for pin in pins] == [108381239, 109294165, 117475363]
     assert [pin.sha256 for pin in pins] == [

@@ -1,6 +1,7 @@
 import hashlib
 import json
 import re
+import weakref
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
@@ -17,6 +18,7 @@ SOURCE = "protected/source/"
 # The s3 fixture replaces this function, and one test needs the real client.
 REAL_S3_CLIENT = make_s3_client
 PACKED = ROOT + "sample/v1/"
+INLINE = ["--packed-workers", "0", "--raw-workers", "0", "--repeats", "1", "--cooldown", "0"]
 
 
 @pytest.fixture(scope="module")
@@ -79,7 +81,7 @@ def test_benchmark_reports_cold_reads_and_distinguishes_transformed_bytes(
         report_dir = alias / "reports"
     else:
         report_dir = tmp_path / "reports"
-    assert main(["benchmark", "sample", "--workers", "1", "--report-dir", str(report_dir), "--json"]) == 0
+    assert main(["benchmark", "sample", *INLINE, "--report-dir", str(report_dir), "--json"]) == 0
     capture = capsys.readouterr()
     result = json.loads(capture.out)
     assert result["version"] == "v1" and result["read_order"] == ["packed", "raw"]
@@ -109,10 +111,12 @@ def test_benchmark_reports_cold_reads_and_distinguishes_transformed_bytes(
     record = json.loads(json_report)
     assert record == json.loads(s3.objects[result["prefix"] + "run.json"][0].body)
     markdown = (report / "benchmark.md").read_text()
-    assert "estimated" in markdown and "Packed first" in markdown
+    assert "estimated" in markdown and "Packed, Raw" in markdown
+    assert "Median" in markdown and "range" in markdown and "Extra attempts" in markdown
+    assert "request rate limit per account" in markdown
     assert ("packed_checksum" if custom else "matching raw-file digests") in markdown
     if custom:
-        assert "item function changed or left out original bytes" in markdown
+        assert "Custom item payloads and raw files" in markdown
         assert "verified independently" in markdown
     assert json_report.startswith('{\n  "')
     assert s3.objects[result["prefix"] + "benchmark.md"][0].body == markdown.encode()
@@ -130,12 +134,18 @@ def test_benchmark_report_compares_recorded_results(
     from b2_dataset_chunks.benchmark import _markdown
 
     def read(requests, seconds):
-        return {"items": 2, "bytes": 500, "seconds": seconds, "sha256": "hash",
-                "requests": {"count": requests, "label": "measured", "method": "Counted attempts."}}
+        counts = {"count": requests, "label": "measured", "method": "Counted attempts.", "extra_attempts": 0}
+        run = {"items": 2, "bytes": 500, "seconds_total": seconds, "seconds_open": 0.1, "seconds_wait": 0.2,
+               "seconds_consume": 0.3, "requests": counts, "cooldown_seconds": 65, "peak_cache_bytes": 500}
+        return {"items": 2, "bytes": 500, "median_seconds": seconds, "range_seconds": [seconds, seconds],
+                "requests": counts, "runs": [run], "sha256": "hash"}
 
     chunks = 21 if packed_requests == 62 else 2
     report = _markdown({
-        "parallelism": "Fixture.", "packed_prefix": "sample/packed/", "raw_prefix": "sample/raw/",
+        "packed_prefix": "sample/packed/", "raw_prefix": "sample/raw/", "read_order": ["packed", "raw"],
+        "configuration": {"packed_workers": 8, "raw_workers": 12, "raw_threads": 32, "repeats": 1,
+                          "cooldown": 65, "cooldown_reason": "Account rate limit.",
+                          "packed_batch_size": 1, "raw_batch_size": 2, "cache_limit_bytes": 512_000_000},
         "packed": {**read(packed_requests, packed_seconds), "chunks": chunks},
         "raw": read(raw_requests, raw_seconds),
         "verification": {"summary": "Verified all items."},
@@ -143,6 +153,14 @@ def test_benchmark_report_compares_recorded_results(
     assert comparison in report
     assert f"{packed_requests - chunks:,} more requests than its {chunks:,} chunks" in report
     assert all(term in report for term in ("index GET", "one HEAD per chunk", "range GETs"))
+
+
+def test_custom_benchmark_workers_return_only_the_packed_checksum():
+    from b2_dataset_chunks.benchmark import _hash_custom
+    from b2_dataset_chunks.integrity import packed_checksum
+
+    fields = {"body": b"bytes", "label": "text"}
+    assert _hash_custom(dict(fields, index=0, checksum="source")) == packed_checksum(fields)
 
 
 def test_benchmark_refuses_folder_sources_and_corrupt_raw_objects(s3, bundles, tmp_path, monkeypatch, capsys):
@@ -161,7 +179,7 @@ def test_benchmark_refuses_folder_sources_and_corrupt_raw_objects(s3, bundles, t
     store_objects(data, objects)
     install_transport(monkeypatch, data, tmp_path / "requests")
     s3.put_object(Bucket="fixture-bucket", Key=SOURCE + "a", Body=b"small sourcb")
-    assert main(["benchmark", "sample", "--workers", "1", "--json"]) == 1
+    assert main(["benchmark", "sample", *INLINE, "--json"]) == 1
     capture = capsys.readouterr()
     assert not capture.out and "SHA-256" in capture.err
     assert not any("/runs/" in key for key in s3.objects)
@@ -174,7 +192,7 @@ def test_benchmark_refuses_folder_sources_and_corrupt_raw_objects(s3, bundles, t
 def test_benchmark_rejects_repeated_or_corrupt_packed_items(
     s3, bundles, tmp_path, monkeypatch, capsys, field, value, message,
 ):
-    from b2_dataset_chunks import benchmark
+    from b2_dataset_chunks import litdata_io
     from b2_dataset_chunks.cli import main
 
     objects = bundles[True]
@@ -182,18 +200,24 @@ def test_benchmark_rejects_repeated_or_corrupt_packed_items(
     data = tmp_path / "bucket"
     store_objects(data, objects)
     install_transport(monkeypatch, data, tmp_path / "requests")
-    open_version = benchmark.open_verified_version
+    open_version = litdata_io.open_verified_version
+
+    first = {}
 
     def alter_second(item):
-        return {**item, field: value} if item["index"] == 1 else item
+        if item["index"] == 0:
+            first.update(item)
+            return item
+        return first if field == "index" else {**item, field: value}
 
     def open_with_transform(*args, **kwargs):
         return open_version(*args, transform=alter_second, **kwargs)
 
-    monkeypatch.setattr(benchmark, "open_verified_version", open_with_transform)
-    assert main(["benchmark", "sample", "--workers", "1", "--json"]) == 1
+    monkeypatch.setattr(litdata_io, "open_verified_version", open_with_transform)
+    assert main(["benchmark", "sample", *INLINE, "--json"]) == 1
     result = capsys.readouterr()
     assert not result.out and message in result.err
+    assert PACKED in result.err
     assert "Raw read" not in result.err
     assert not any("/runs/" in key for key in s3.objects)
 
@@ -223,24 +247,26 @@ def test_run_round_trip_lists_and_deletes_only_its_files(s3, tmp_path, capsys):
 def test_real_spawned_benchmark_reader_logs_all_chunk_and_index_attempts(configured, bundles, tmp_path):
     run, log = run_spawn_reader(tmp_path, bundles[False], """
 import json
-from dataclasses import replace
-from pathlib import Path
-from b2_dataset_chunks.benchmark import _inventory, _packed_read, _raw_read
-from b2_dataset_chunks.catalog import Catalog
-from b2_dataset_chunks.integrity import read_manifest
-from b2_dataset_chunks.storage import B2Storage, load_config
+from b2_dataset_chunks import compare_sources
+
+def from_packed(item):
+    return item["path"]
+
+def from_raw(files):
+    return next(iter(files))
 
 if __name__ == '__main__':
-    config = load_config()
-    metadata = B2Storage(config)
-    scope, receipt = Catalog(metadata).resolve_version_record('sample')
-    manifest = read_manifest(metadata, scope.prefix, receipt)
-    packed, same = _packed_read(B2Storage(replace(config, request_log=Path('packed.log').absolute())),
-                                scope, receipt, manifest, 2, lambda *args: None)
-    raw = _raw_read(B2Storage(replace(config, request_log=Path('raw.log').absolute())),
-                    receipt['source']['prefix'], manifest, _inventory(manifest), lambda *args: None)
-    assert same and raw['sha256'] == packed['sha256']
-    print(json.dumps({'packed': packed['requests'], 'raw': raw['requests']}))
+    batches = []
+    def make_consumer():
+        run = []
+        batches.append(run)
+        return run.extend
+    result = compare_sources(
+        'sample', batch_size=1, packed_workers=2, raw_workers=2, raw_threads=1, repeats=1, cooldown=0,
+        from_packed=from_packed, from_raw=from_raw, collate=list, make_consumer=make_consumer,
+    )
+    assert batches == [["a", "b"], ["a", "b"]]
+    print(json.dumps({side: result[side]["requests"] for side in ("packed", "raw")}))
 """)
     assert run.returncode == 0, run.stderr
     counts = json.loads(run.stdout)
@@ -250,7 +276,9 @@ if __name__ == '__main__':
     assert len(index_reads) == 1
     assert len({row["pid"] for row in chunks}) == 2
     assert counts["packed"]["count"] == len(chunks) + len(index_reads)
-    assert counts["raw"]["count"] == sum(row["key"].startswith(SOURCE) for row in rows) == 2
+    assert counts["raw"]["count"] == 2
+    raw_attempts = [row for row in rows if row["key"].startswith(SOURCE)]
+    assert len(raw_attempts) == 2 and len({row["pid"] for row in raw_attempts}) == 2
     assert counts["packed"]["label"] == counts["raw"]["label"] == "measured"
 
 
@@ -262,6 +290,7 @@ def test_independent_http_counts_match_benchmark_with_503_retry(s3, bundles, tmp
     seed(s3, objects)
     requests = []
     failed = False
+    raw_failures = iter((b"<Error><Code>SlowDown</Code></Error>", b"unparseable response body"))
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -282,6 +311,11 @@ def test_independent_http_counts_match_benchmark_with_503_retry(s3, bundles, tmp
                 failed = True
                 self.send_response(503)
                 self.end_headers()
+                return
+            if key == SOURCE + "a" and (body := next(raw_failures, None)) is not None:
+                self.send_response(503)
+                self.end_headers()
+                self.wfile.write(body)
                 return
             body = objects[key]
             if byte_range:
@@ -311,7 +345,7 @@ def test_independent_http_counts_match_benchmark_with_503_retry(s3, bundles, tmp
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            assert main(["benchmark", "sample", "--workers", "2", "--report-dir", str(tmp_path / "reports"), "--json"]) == 0
+            assert main(["benchmark", "sample", *INLINE, "--report-dir", str(tmp_path / "reports"), "--json"]) == 0
         finally:
             server.shutdown()
             thread.join(5)
@@ -324,7 +358,8 @@ def test_independent_http_counts_match_benchmark_with_503_retry(s3, bundles, tmp
     assert sum(row[1].endswith("/index.json") for row in packed) == 1
     assert data["packed"]["requests"]["label"] == data["raw"]["requests"]["label"] == "measured"
     assert data["packed"]["requests"]["count"] == len(packed)
-    assert data["raw"]["requests"]["count"] == len(raw) == 2
+    assert data["raw"]["requests"]["count"] == len(raw) == 4
+    assert data["raw"]["requests"]["extra_attempts"] == 2
 
 
 def test_failed_second_local_report_leaves_no_completed_run(s3, bundles, tmp_path, monkeypatch, capsys):
@@ -349,7 +384,7 @@ def test_failed_second_local_report_leaves_no_completed_run(s3, bundles, tmp_pat
     directory.mkdir(parents=True)
     markdown = directory / "benchmark.md"
     markdown.write_bytes(b"existing")
-    assert main(["benchmark", "sample", "--workers", "1", "--report-dir", str(reports), "--json"]) == 2
+    assert main(["benchmark", "sample", *INLINE, "--report-dir", str(reports), "--json"]) == 2
     capture = capsys.readouterr()
     assert "overwrite" in capture.err and not capture.out
     assert (directory / "run.json").is_file() and markdown.read_bytes() == b"existing"
@@ -406,3 +441,396 @@ def test_read_run_file_rejects_modified_artifacts(s3, monkeypatch, oversized):
     monkeypatch.setattr(s3, "get_object", alter)
     with pytest.raises(StorageError, match="size" if oversized else "SHA-256"):
         read_run_file("sample", run["run"], "report.md")
+
+@pytest.mark.parametrize("shuffle", [False, True])
+def test_compare_sources_uses_native_streaming_and_releases_each_cache(s3, bundles, tmp_path, monkeypatch, shuffle):
+    import litdata
+
+    from b2_dataset_chunks import compare_sources, comparison, litdata_io
+
+    objects = bundles[False]
+    seed(s3, objects)
+    clock = 0
+    waits = []
+    batches = []
+    caches = []
+    consumers = []
+    packed_loaders = []
+    original_open = litdata_io.open_verified_version
+    original_loader = litdata.StreamingDataLoader
+
+    def streaming_loader(dataset, *args, **kwargs):
+        assert isinstance(dataset, litdata_io.VerifiedDataset)
+        assert dataset.shuffle == shuffle
+        packed_loaders.append(dataset._snapshot)
+        return original_loader(dataset, *args, **kwargs)
+
+    def advance(seconds):
+        nonlocal clock
+        waits.append(seconds)
+        clock += seconds
+
+    def open_packed(*args, **kwargs):
+        nonlocal clock
+        assert all(not directory.exists() for directory in caches)
+        reader = original_open(*args, **kwargs)
+        caches.append(reader._snapshot.parent)
+        clock += 1 + 2 * len(caches)
+        return reader
+
+    def consumer_factory():
+        nonlocal clock
+        assert all(not directory.exists() for directory in caches)
+        assert all(ref() is None for ref in consumers)
+        clock += 17
+        run = []
+        batches.append(run)
+
+        def consume(batch):
+            nonlocal clock
+            clock += 2
+            run.extend(batch)
+
+        consumers.append(weakref.ref(consume))
+        return consume
+
+    monkeypatch.setattr(litdata_io, "open_verified_version", open_packed)
+    monkeypatch.setattr(litdata, "StreamingDataLoader", streaming_loader)
+    monkeypatch.setattr(comparison, "sleep", advance)
+    monkeypatch.setattr(comparison, "perf_counter", lambda: clock)
+    data = tmp_path / "store"
+    store_objects(data, objects)
+    install_transport(monkeypatch, data, tmp_path / "transport")
+    result = compare_sources(
+        "sample", batch_size=1, from_packed=lambda item: item["path"],
+        from_raw=lambda files: next(iter(files)), collate=list, make_consumer=consumer_factory,
+        packed_workers=0, raw_workers=0, raw_threads=1, repeats=3, cooldown=7, shuffle=shuffle, seed=1,
+    )
+
+    assert result["read_order"] == ["packed", "raw", "raw", "packed", "packed", "raw"]
+    assert waits == [7, 7, 7]
+    expected = ["b", "a"] if shuffle else ["a", "b"]
+    assert len(packed_loaders) == 3
+    for source, batch in zip(result["read_order"], batches, strict=True):
+        assert batch == expected if source == "raw" else sorted(batch) == ["a", "b"]
+    assert caches and all(not directory.exists() for directory in caches)
+    assert result["region"] == "fixture-region"
+    assert result["packed"]["median_seconds"] == 9
+    assert result["packed"]["range_seconds"] == [7, 11]
+    for side, openings in (("packed", [3, 5, 7]), ("raw", [0, 0, 0])):
+        assert [(run["seconds_open"], run["seconds_wait"], run["seconds_consume"], run["items"])
+                for run in result[side]["runs"]] == [(opening, 0, 4, 2) for opening in openings]
+
+
+@pytest.mark.parametrize(("flag", "value"), [
+    ("--packed-workers", "-1"), ("--raw-workers", "257"), ("--raw-threads", "0"),
+    ("--raw-threads", "257"), ("--repeats", "0"), ("--repeats", "101"),
+    ("--cooldown", "-1"), ("--cooldown", "inf"), ("--cooldown", "NaN"),
+    ("--cooldown", "3600.01"), ("--cooldown", "1e100"),
+])
+def test_benchmark_rejects_out_of_range_options_during_parsing(flag, value, capsys):
+    from b2_dataset_chunks.cli import main
+
+    assert main(["benchmark", "sample", flag, value]) == 2
+    assert f"argument {flag}:" in capsys.readouterr().err
+
+
+def test_benchmark_parser_defaults_and_removed_option(capsys):
+    from b2_dataset_chunks.cli import build_parser, main
+
+    args = build_parser().parse_args(["benchmark", "sample"])
+    assert (args.packed_workers, args.raw_workers, args.raw_threads, args.repeats, args.cooldown) == (8, 12, 32, 3, 65)
+    assert build_parser().parse_args(["benchmark", "sample", "--cooldown", "3600"]).cooldown == 3600
+    assert main(["benchmark", "sample", "--workers", "1"]) == 2
+    assert "unrecognized arguments: --workers" in capsys.readouterr().err
+
+
+def test_compare_sources_validates_options_before_accessing_storage():
+    from b2_dataset_chunks import compare_sources
+    from b2_dataset_chunks.storage import InputError
+
+    with pytest.raises(InputError, match="--raw-workers"):
+        compare_sources(
+            "sample", raw_workers=-1, from_packed=dict, from_raw=dict, collate=list,
+            make_consumer=lambda: lambda batch: None,
+        )
+
+
+def test_measure_includes_worker_startup_and_excludes_shutdown(monkeypatch):
+    from contextlib import contextmanager
+
+    from b2_dataset_chunks import comparison
+
+    now = 0
+
+    class Loader:
+        def __iter__(self):
+            nonlocal now
+            now += 3
+            return self
+
+        def __next__(self):
+            nonlocal now
+            now += 5
+            if now >= 17:
+                raise StopIteration
+            return (0,), "sample"
+
+    @contextmanager
+    def open_loader():
+        nonlocal now
+        now += 2
+        yield Loader()
+        now += 100
+
+    def consume(indices, batch):
+        nonlocal now
+        assert indices == (0,)
+        assert batch == "sample"
+        now += 7
+
+    monkeypatch.setattr(comparison, "perf_counter", lambda: now)
+    result = comparison._measure(open_loader, consume, "packed", [4], lambda *args: None)
+    assert result == {"source": "packed", "seconds_total": 17, "seconds_open": 2,
+                      "seconds_wait": 8, "seconds_consume": 7, "items": 1, "peak_cache_bytes": 0}
+    assert now == 122
+
+
+@pytest.mark.parametrize(("side", "function"), [("packed", "_hash_default"), ("raw", "_hash_raw")])
+def test_benchmark_rejects_a_sample_without_computed_hashes(s3, bundles, tmp_path, monkeypatch, capsys, side, function):
+    from b2_dataset_chunks import benchmark
+    from b2_dataset_chunks.cli import main
+
+    objects = bundles[False]
+    seed(s3, objects)
+    data = tmp_path / "store"
+    store_objects(data, objects)
+    install_transport(monkeypatch, data, tmp_path / "transport")
+    monkeypatch.setattr(benchmark, function, lambda sample: [])
+    assert main(["benchmark", "sample", *INLINE, "--json"]) == 1
+    capture = capsys.readouterr()
+    assert not capture.out and "did not include every file" in capture.err
+    progress = "Raw read" if side == "raw" else "Packed read"
+    assert f"{progress} 0 of 2" in capture.err
+    assert not any("/runs/" in key for key in s3.objects)
+
+
+@pytest.mark.parametrize("side", ["packed", "raw", "collate"])
+def test_spawned_compare_returns_safe_callback_errors(configured, bundles, tmp_path, side):
+    run, _ = run_spawn_reader(tmp_path, bundles[True], """
+import sys
+from b2_dataset_chunks import compare_sources
+
+def fail(sample):
+    raise RuntimeError("fixture-secret fixture-bucket http://127.0.0.1:1 /private/path")
+
+if __name__ == '__main__':
+    side = sys.argv[1]
+    try:
+        compare_sources(
+            'sample', batch_size=1, packed_workers=1, raw_workers=1, raw_threads=1, repeats=1, cooldown=0,
+            from_packed=fail if side == 'packed' else dict, from_raw=fail if side == 'raw' else dict,
+            collate=fail if side == 'collate' else list, make_consumer=lambda: lambda batch: None,
+        )
+    except RuntimeError as error:
+        print(str(error))
+        sys.exit(2)
+""", side)
+    assert run.returncode == 2
+    operation = "Batch collation" if side == "collate" else f"{side.title()} sample conversion"
+    assert f"{operation} failed" in run.stdout
+    for term in ("fixture-secret", "fixture-bucket", "127.0.0.1:1", "/private/path", "Traceback"):
+        assert term not in run.stdout + run.stderr
+
+
+@pytest.mark.parametrize(("batches", "reason"), [
+    ([((0, 0), ())], "invalid or repeated item index"),
+    ([((2,), ())], "invalid or repeated item index"),
+    ([((False,), ())], "invalid or repeated item index"),
+    ([((0,), ())], "did not yield every item exactly once"),
+])
+def test_measure_checks_raw_indices_independently_of_samples(batches, reason):
+    from contextlib import nullcontext
+
+    from b2_dataset_chunks.comparison import _measure
+    from b2_dataset_chunks.storage import StorageError
+
+    with pytest.raises(StorageError, match=reason):
+        _measure(lambda: nullcontext(batches), lambda indices, batch: None, "raw", [1, 1], lambda *args: None)
+
+
+@pytest.mark.parametrize("stage", ["factory", "consumer"])
+def test_compare_sources_reports_safe_parent_callback_errors(s3, bundles, tmp_path, monkeypatch, stage):
+    from b2_dataset_chunks import compare_sources
+    from b2_dataset_chunks.storage import StorageError
+
+    objects = bundles[True]
+    seed(s3, objects)
+    data = tmp_path / "store"
+    store_objects(data, objects)
+    install_transport(monkeypatch, data, tmp_path / "transport")
+
+    def fail(*args):
+        raise RuntimeError("fixture-bucket fixture-secret https://private.endpoint /private/path")
+
+    with pytest.raises(StorageError, match="batch consumer") as error:
+        compare_sources(
+            "sample", packed_workers=0, raw_workers=0, repeats=1, cooldown=0,
+            from_packed=dict, from_raw=dict, collate=list,
+            make_consumer=fail if stage == "factory" else lambda: fail,
+        )
+    for detail in ("fixture-bucket", "fixture-secret", "private.endpoint", "/private/path"):
+        assert detail not in str(error.value)
+
+
+def test_benchmark_reads_versions_without_optional_size_totals(s3, bundles, tmp_path, monkeypatch, capsys):
+    from b2_dataset_chunks.cli import main
+
+    objects = dict(bundles[True])
+    version_key = PACKED + "version.json"
+    receipt = json.loads(objects[version_key])
+    del receipt["packed_bytes"], receipt["chunk_count"]
+    objects[version_key] = json.dumps(receipt).encode()
+    seed(s3, objects)
+    data = tmp_path / "store"
+    store_objects(data, objects)
+    install_transport(monkeypatch, data, tmp_path / "transport")
+    assert main(["benchmark", "sample", *INLINE, "--json"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    assert result["packed"]["bytes"] > 0 and result["packed"]["chunks"] == 2
+
+
+@pytest.fixture(scope="module")
+def many_chunks():
+    from b2_dataset_chunks import packing, storage
+    from b2_dataset_chunks.catalog import Catalog
+
+    fake = FakeS3()
+    for i in range(18):
+        fake.put_object(Bucket="fixture-bucket", Key=SOURCE + f"{i:02d}", Body=bytes([i]) * 1_000_000)
+    config = storage.B2Config(ROOT, "fixture-id", "fixture-key", "fixture-bucket", "fixture-region")
+    with pytest.MonkeyPatch.context() as change:
+        change.setattr(storage, "make_s3_client", lambda config: fake)
+        packing.pack_dataset(
+            Catalog(storage.B2Storage(config)), "sample", folder=None, from_prefix=SOURCE, workers=2,
+            chunk_bytes=900_000, include_sensitive=False, item_fn=None,
+            note=lambda message: None, report=lambda *args: None,
+        )
+    objects = {key: versions[0].body for key, versions in fake.objects.items()}
+    assert sum(key.endswith(".bin") for key in objects) >= 12
+    return objects
+
+
+@pytest.mark.parametrize(("limit", "fit"), [("8MB", False), ("30MB", True)])
+def test_spawned_packed_cache_limit_and_eviction(configured, many_chunks, tmp_path, limit, fit):
+    run, log = run_spawn_reader(tmp_path, many_chunks, """
+import json
+import sys
+from pathlib import Path
+from time import sleep
+
+from b2_dataset_chunks import compare_sources
+
+def from_packed(item):
+    return item["path"]
+
+def from_raw(files):
+    return next(iter(files))
+
+if __name__ == '__main__':
+    batches, observed = [], set()
+    evicted = []
+    def make_consumer():
+        batch = []
+        batches.append(batch)
+        def consume(items):
+            batch.extend(items)
+            resident = set(Path(".").glob("b2-compare-*/packed-*/cache/**/*.bin"))
+            if resident:
+                evicted.extend(observed - resident)
+                observed.update(resident)
+                sleep(0.06)
+        return consume
+    result = compare_sources(
+        'sample', batch_size=1, packed_workers=2, raw_workers=2, raw_threads=1, repeats=1,
+        cooldown=0, cache_limit=sys.argv[1], shuffle=True, seed=17,
+        from_packed=from_packed, from_raw=from_raw, collate=list, make_consumer=make_consumer,
+    )
+    for batch in batches:
+        assert sorted(batch) == [f"{i:02d}" for i in range(18)]
+    assert len(batches) == 2 and observed
+    assert not list(Path(".").glob("b2-compare-*/packed-*/cache/**/*.bin"))
+    print(json.dumps({
+        "packed": result["packed"]["runs"][0], "raw": result["raw"]["runs"][0],
+        "limit": result["configuration"]["cache_limit_bytes"], "evicted": bool(evicted),
+    }))
+""", limit)
+    assert run.returncode == 0, run.stderr
+    assert "less than 25GB" not in run.stderr
+    result = json.loads(run.stdout)
+    packed = result["packed"]
+    assert (packed["bytes"] <= result["limit"]) is fit
+    if fit:
+        assert 0 < packed["peak_cache_bytes"] <= result["limit"]
+    else:
+        assert 0 < packed["peak_cache_bytes"] < packed["bytes"]
+    assert result["raw"]["peak_cache_bytes"] == 0
+    if not fit:
+        assert result["evicted"]
+    loads = [json.loads(line) for line in log.read_text().splitlines()]
+    assert len({row["pid"] for row in loads if row["method"] == "GET" and row["key"].endswith(".bin")}) == 2
+
+
+def test_benchmark_cache_limit_reports_minimum_and_disk_use(s3, bundles, tmp_path, monkeypatch, capsys):
+    from b2_dataset_chunks.cli import main
+
+    objects = bundles[False]
+    seed(s3, objects)
+    data = tmp_path / "store"
+    store_objects(data, objects)
+    install_transport(monkeypatch, data, tmp_path / "transport")
+    largest = max(len(body) for key, body in objects.items() if key.endswith(".bin"))
+    assert main(["benchmark", "sample", *INLINE, "--json", "--cache-limit", "1MB"]) == 2
+    assert f"{3 * largest:,} bytes" in capsys.readouterr().err
+    assert main(["benchmark", "sample", *INLINE, "--json", "--cache-limit", "40MB"]) == 0
+    result = json.loads(capsys.readouterr().out)
+    markdown = (Path(result["report_dir"]) / "benchmark.md").read_text()
+    assert result["configuration"]["cache_limit_bytes"] == 40_000_000
+    assert "40,000,000 bytes" in markdown and "fit within the limit" in markdown
+    assert "Peak cache bytes" in markdown and "keeps no data on disk" in markdown
+
+
+def test_default_cache_limit_grows_with_largest_chunk():
+    from b2_dataset_chunks.comparison import _cache_limit
+
+    assert _cache_limit(None, 8, 16_000_000) == 512_000_000
+    assert _cache_limit(None, 8, 32_000_000) == 768_000_000
+    assert _cache_limit(120_000_000, 0, 40_000_000) == 120_000_000
+
+
+@pytest.mark.parametrize(("status", "cause"), [
+    (404, "chunk is missing"), (403, "access denied"), (408, "packed read stalled"),
+])
+def test_spawned_comparison_preserves_safe_packed_read_cause(configured, bundles, tmp_path, status, cause):
+    objects = bundles[True]
+    key = next(key for key in objects if key.endswith(".bin"))
+    run, _ = run_spawn_reader(tmp_path, objects, """
+import sys
+from b2_dataset_chunks import compare_sources
+
+if __name__ == '__main__':
+    try:
+        compare_sources(
+            'sample', batch_size=1, packed_workers=2, raw_workers=1, repeats=1, cooldown=0,
+            from_packed=dict, from_raw=dict, collate=list, make_consumer=lambda: lambda batch: None,
+        )
+    except RuntimeError as error:
+        print(str(error))
+        sys.exit(2)
+""", failures={key: status})
+    assert run.returncode == 2
+    assert cause in run.stdout and PACKED in run.stdout
+    if status == 408:
+        assert "cache" in run.stdout.lower() and "connection" in run.stdout.lower()
+    for term in ("fixture-secret", "fixture-bucket", "private.endpoint", "/private/path", "Traceback", str(tmp_path)):
+        assert term not in run.stdout + run.stderr

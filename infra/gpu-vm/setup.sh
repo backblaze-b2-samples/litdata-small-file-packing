@@ -1,17 +1,10 @@
 #!/usr/bin/env bash
-# GPU setup and verification for the BridgeData example only. Other datasets do not need this script.
 # Run from the sample repository root on the GPU host.
-# Step functions are called by name from run_step.
-# shellcheck disable=SC2329
 set +x +v
-set +e
-set -uo pipefail
+set -euo pipefail
 umask 077
 
 UV_VERSION=0.11.26
-REPORT_DIR="${REPORT_DIR:-.local/gpu-reports}"
-SUMMARY="$REPORT_DIR/summary.md"
-STATE_FILE=".local/gpu-setup.done"
 export PATH="$HOME/.local/bin:$PATH"
 
 wait_for_cloud_init() {
@@ -76,7 +69,6 @@ configure_caches() {
   return 1
 }
 
-# Sample-specific setup: install system and application dependencies and prepare models.
 sample_setup() {
   export PIP_CACHE_DIR="$XDG_CACHE_HOME/pip"
   uv sync --locked --all-extras
@@ -94,106 +86,12 @@ emit(f"CUDA {torch.version.cuda}: {torch.cuda.get_device_name(0)}")
 '
 }
 
-sample_verify() {
-  export PYTHON_DOTENV_DISABLED=1
-  assert_cuda
-  PYTHONPATH="$PWD" .venv/bin/python -B infra/gpu-vm/verify.py "$REPORT_DIR"
-}
-
-require_gpu_prefix() {
-  local root="${B2_SAMPLE_ROOT:-}"
-  local pattern='^litdata/litdata-small-file-packing/run-[A-Za-z0-9][A-Za-z0-9._-]*/gpu/$'
-  if [[ ! "$root" =~ $pattern ]]; then
-    printf 'B2_SAMPLE_ROOT must match %s\n' "$pattern" >&2
-    exit 2
-  fi
-}
-
-prepare_sample() {
-  local setup_revision finished_revision
-  setup_revision="$(cksum "$0" uv.lock)"
-  finished_revision=""
-  if [[ -f "$STATE_FILE" ]]; then
-    finished_revision="$(cat -- "$STATE_FILE")"
-  fi
-  if [[ "$finished_revision" == "$setup_revision" ]]; then
-    printf 'Sample setup already complete.\n'
-    return
-  fi
-  configure_caches
-  sample_setup
-  mkdir -p -- "$(dirname -- "$STATE_FILE")"
-  printf '%s\n' "$setup_revision" > "$STATE_FILE"
-}
-
-verify_sample() {
-  configure_caches
-  sample_verify
-}
-
-check_driver() {
-  nvidia-smi --query-gpu=name,driver_version,memory.total --format=csv,noheader 2>/dev/null
-}
-
-record_step() {
-  local step="$1" result="$2" log="$3"
-  printf '| %s | %s | %s |\n' "$step" "$result" "$log" >> "$SUMMARY" || exit 1
-}
-
-case "${1:-setup}" in
-  setup|verify) mode="${1:-setup}" ;;
-  *) printf 'Usage: %s [setup|verify] (BridgeData example only)\n' "$0" >&2; exit 2 ;;
-esac
-if (( $# > 1 )); then
-  printf 'Usage: %s [setup|verify] (BridgeData example only)\n' "$0" >&2
+if (( $# > 1 )) || [[ "${1-setup}" != setup ]]; then
+  printf 'Usage: bash infra/gpu-vm/setup.sh [setup]\n' >&2
   exit 2
 fi
 
-require_gpu_prefix
-
-mkdir -p -- "$REPORT_DIR" || exit 1
-printf '# GPU host report (%s)\n\n| Step | Result | Log |\n|---|---|---|\n' \
-  "$mode" > "$SUMMARY" || exit 1
-
-result=0
-run_step() {
-  local step="$1" log status
-  printf 'Running %s\n' "$step"
-  if [[ "$mode" == setup ]]; then
-    # Installer output stays in the terminal and out of the evidence directory.
-    (set -e; "$step")
-    status=$?
-    log="Terminal"
-  else
-    log="$mode-$step.log"
-    (set -e; "$step") > "$REPORT_DIR/$log" 2>&1
-    status=$?
-    log="[$log]($log)"
-  fi
-  if (( status == 0 )); then
-    record_step "$step" "PASS" "$log"
-  else
-    record_step "$step" "FAIL (exit $status)" "$log"
-    result=$status
-    if [[ "$mode" == setup ]]; then
-      printf 'Summary: %s\n' "$SUMMARY"
-      exit "$result"
-    fi
-  fi
-}
-
-if [[ "$mode" == setup ]]; then
-  run_step wait_for_cloud_init
-  run_step install_uv
-  run_step prepare_sample
-else
-  run_step check_driver
-  run_step check_uv
-  if (( result != 0 )); then
-    printf 'Summary: %s\n' "$SUMMARY"
-    exit "$result"
-  fi
-  run_step verify_sample
-fi
-printf 'Summary: %s\n' "$SUMMARY"
-exit "$result"
+wait_for_cloud_init
+install_uv
+configure_caches
+sample_setup

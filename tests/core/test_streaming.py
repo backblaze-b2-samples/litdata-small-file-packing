@@ -1,4 +1,5 @@
 import gc
+import hashlib
 import json
 import os
 import subprocess
@@ -7,7 +8,7 @@ from pathlib import Path
 
 import pytest
 from fake_s3 import FakeS3
-from streaming_transport import install_transport, store_objects
+from streaming_transport import install_transport, run_spawn_reader, store_objects
 
 ROOT = "sample/fixture/"
 V1 = ROOT + "demo/v1/"
@@ -74,6 +75,76 @@ def test_production_streaming_timeouts_and_retry_budget(published):
     assert (config.connect_timeout, config.read_timeout, config.retries) == (
         5, 10, {"mode": "standard", "total_max_attempts": 4}
     )
+
+
+def test_spawned_prefetch_keeps_slots_for_demand_reads(configured, tmp_path, monkeypatch):
+    from litdata.streaming.writer import BinaryWriter
+
+    from b2_dataset_chunks.litdata_io import validate_index, wrap_item
+
+    source = tmp_path / "chunks"
+    writer = BinaryWriter(str(source), chunk_bytes=1_000_000)
+    payload = b"x" * 3_400
+    count = 23_718
+    for i in range(count):
+        writer[i] = wrap_item({"index": i, "data": payload})
+    writer.done()
+    writer.merge()
+    body = (source / "index.json").read_bytes()
+    index = validate_index(body, items=count)
+    chunks = index["chunks"]
+    assert 75 <= len(chunks) <= 85
+    mean_chunk = sum(chunk["chunk_bytes"] for chunk in chunks) // len(chunks)
+    limit = 34 * mean_chunk * 100 // 105 + mean_chunk // 20
+    objects = {V1 + path.name: path.read_bytes() for path in source.glob("chunk-*.bin")}
+    objects[V1 + "index.json"] = body
+    monkeypatch.setenv("MAX_WAIT_TIME", "3")
+    monkeypatch.setenv("LITDATA_ASYNC_CHUNK_PREFETCH", "1")
+    monkeypatch.delenv("MAX_CACHE_SIZE", raising=False)
+    run, _ = run_spawn_reader(tmp_path, objects, """
+import json
+import os
+import shutil
+import sys
+from pathlib import Path
+from time import sleep
+
+from litdata import StreamingDataLoader
+
+from b2_dataset_chunks.catalog import Catalog
+from b2_dataset_chunks.litdata_io import _B2Downloader, open_verified_version
+from b2_dataset_chunks.storage import B2Storage, load_config
+
+download_index = _B2Downloader.download_file
+
+def slow_download(self, remote, local):
+    name = Path(remote).name
+    if name == "index.json":
+        return download_index(self, remote, local)
+    sleep(0.15)
+    temporary = f"{local}.{os.getpid()}.part"
+    shutil.copyfile(Path("store") / sys.argv[1] / name, temporary)
+    os.replace(temporary, local)
+
+def indices(items):
+    return tuple(item["index"] for item in items)
+
+_B2Downloader.download_file = slow_download
+
+if __name__ == "__main__":
+    storage = B2Storage(load_config())
+    dataset = open_verified_version(
+        storage, Catalog(storage).version_scope("demo", "v1"), json.loads(sys.argv[2]),
+        max_cache_size=int(sys.argv[3]), shuffle=True, seed=17, drop_last=False,
+    )
+    loader = StreamingDataLoader(dataset, batch_size=64, num_workers=8, multiprocessing_context="spawn",
+                                 collate_fn=indices, drop_last=False)
+    observed = [index for batch in loader for index in batch]
+    assert sorted(observed) == list(range(len(dataset)))
+""", V1, json.dumps({
+        "item_count": count, "fields": index["config"]["types"], "index_sha256": hashlib.sha256(body).hexdigest(),
+    }), str(limit))
+    assert run.returncode == 0, run.stderr
 
 
 def test_open_snapshot_verifies_once_resolves_newest_and_cleans_up(s3, published, bundle, tmp_path, monkeypatch):

@@ -76,10 +76,11 @@ def bridge():
 
 
 def test_bridgedata_upload_and_pack_by_folder(bridge):
-    expected = sum(path.stat().st_size for folder in bridge.steps for path in folder.iterdir())
-    assert bridge.pack["items"] == len(bridge.steps)
+    files = [path for folder in bridge.steps for path in folder.iterdir()]
+    assert len(files) == 68_650
+    assert bridge.pack["items"] == len(bridge.steps) == 23_718
     assert bridge.pack["chunks"] > 1
-    assert bridge.pack["raw_bytes"] == expected
+    assert bridge.pack["raw_bytes"] == sum(path.stat().st_size for path in files) == 1_240_573_190
 
 
 def test_bridgedata_full_parity_with_two_loader_workers(bridge):
@@ -145,7 +146,8 @@ def test_bridgedata_benchmark_counts_measured_requests(bridge, tmp_path):
     log = tmp_path / "requests.jsonl"
     env = {**os.environ, "PYTHONPATH": os.pathsep.join(map(str, (startup, ROOT / "tests"))),
            "LIVE_B2_REQUEST_LOG": str(log)}
-    result = _command("benchmark", bridge.name, bridge.pack["version"], "--workers", 2, "--report-dir", tmp_path,
+    result = _command("benchmark", bridge.name, bridge.pack["version"], "--packed-workers", 2, "--raw-workers", 2,
+                      "--repeats", 1, "--cooldown", 0, "--report-dir", tmp_path,
                       "--prefix", bridge.prefix, env=env)
     rows = [json.loads(line) for line in log.read_text(encoding="ascii").splitlines()]
     packed_prefix = result["packed_prefix"].removeprefix(bridge.prefix)
@@ -161,8 +163,10 @@ def test_bridgedata_benchmark_counts_measured_requests(bridge, tmp_path):
     assert {row["key"] for row in raw} == raw_keys
     for side, recorded in (("packed", packed), ("raw", raw)):
         assert recorded
-        assert result[side]["requests"]["label"] == "measured"
-        assert result[side]["requests"]["count"] == len(recorded)
+        (run,) = result[side]["runs"]
+        assert run["items"] == len(bridge.steps)
+        assert run["requests"]["label"] == "measured"
+        assert run["requests"]["count"] == len(recorded)
 
 
 def test_bridgedata_training_uses_instruction_and_reloads_checkpoint(bridge, tmp_path):
@@ -177,6 +181,7 @@ def test_bridgedata_training_uses_instruction_and_reloads_checkpoint(bridge, tmp
     receipt = json.loads(read_run_file(bridge.name, result["run"], prefix=bridge.prefix))
     assert "losses" not in receipt and "held_out_mse" not in receipt
     config = verify_checkpoint(receipt, prefix=bridge.prefix, directory=tmp_path)
+    assert config["architecture"] == "resnet18" and config["image_size"] == [128, 128]
     assert config["instruction_vocabulary"] and config["steps"] == 3
     _evidence("training", {"receipt": receipt, "checkpoint_verified": True, "inputs": local["inputs"],
                            "steps": config["steps"], "vocabulary_size": len(config["instruction_vocabulary"])})

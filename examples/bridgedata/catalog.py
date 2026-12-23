@@ -9,7 +9,7 @@ from pathlib import Path
 
 CATALOG_PATH = Path(__file__).with_name("bridgedata-v2-shards.tsv")
 CACHE_DIR = Path(__file__).resolve().parents[2] / ".work" / "bridgedata" / "shards"
-DEFAULT_SHARD_COUNT = 3
+DEFAULT_SHARD_COUNT = 12
 BLOCK_BYTES = 64 * 1024
 _HEADER = "name\tbytes\tsha256\tepisodes\tsteps"
 _MAX_CATALOG_BYTES = 256 * 1024

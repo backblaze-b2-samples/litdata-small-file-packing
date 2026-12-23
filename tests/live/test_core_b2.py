@@ -242,7 +242,10 @@ def test_all_uploads_and_reads_carry_the_user_agent_including_spawned_workers(li
 
 def test_benchmark_measures_the_independently_recorded_attempts(live, mixed):
     files, _, _ = mixed
-    record = live.command("benchmark", "mixed", "--workers", "2", "--report-dir", str(live.work), log="benchmark")
+    record = live.command(
+        "benchmark", "mixed", "--packed-workers", "2", "--raw-workers", "2", "--repeats", "1", "--cooldown", "0",
+        "--report-dir", str(live.work), log="benchmark",
+    )
     rows = live.recorder.requests("benchmark")
     live.save("requests-benchmark", rows)
     record.pop("report_dir")

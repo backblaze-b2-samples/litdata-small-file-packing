@@ -38,8 +38,8 @@ INVOCATION = re.compile(
     r"|\b(?P<fetch>bash examples/bridgedata/fetch\.sh)\b"
     r"|\b(?P<generic>python\s+examples/generic/train\.py)\b"
 )
-STEPS = ("fetch", "prepare", "upload", "pack", "inspect", "benchmark", "train", "list", "delete")
-BRIDGE_COMMANDS = ("fetch", "prepare", "train", "bridge_probe")
+STEPS = ("fetch", "prepare", "upload", "pack", "inspect", "benchmark", "compare", "train", "list", "delete")
+BRIDGE_COMMANDS = ("fetch", "prepare", "compare", "train")
 
 
 def _read(path):
@@ -188,7 +188,7 @@ def test_walkthrough_steps_have_command_source_mark_and_checks():
     problems = []
     for step, name in zip(steps, STEPS, strict=True):
         commands = [_command(match).split(".")[-1] for block in FENCE.findall(step) for match in INVOCATION.finditer(block)]
-        mark = "Example only" if name in {"fetch", "prepare", "train"} else "Reusable"
+        mark = "Example only" if name in {"fetch", "prepare", "compare", "train"} else "Reusable"
         if commands != [name]:
             problems.append(f"{name}: expected one command, got {commands}")
         if f"**{mark}**" not in step:
@@ -221,6 +221,20 @@ def test_walkthrough_diagram_commands_match_steps():
     ]
     assert len(commands) == len(STEPS)
     assert sorted(numbered_commands) == list(enumerate(commands, start=1))
+
+
+def test_walkthrough_read_volumes_follow_comparison_defaults():
+    from examples.bridgedata.catalog import DEFAULT_SHARD_COUNT, select_shards
+
+    shards = select_shards(DEFAULT_SHARD_COUNT)
+    raw_objects, raw_bytes = 68_650, 1_240_573_190
+    repeats = build_parser().parse_args(["benchmark", "bridge"]).repeats
+    intro = _read(DOCS / "walkthrough.md").split("## Before you start")[0]
+    for volume in (
+        sum(shard.size_bytes for shard in shards), sum(shard.steps for shard in shards),
+        raw_objects, raw_bytes, repeats * raw_objects, repeats * raw_bytes,
+    ):
+        assert f"{volume:,}" in intro
 
 
 def test_readme_word_and_faq_limits():

@@ -80,6 +80,7 @@ class B2Config:
     region: str
     public_url_base: str = field(default="", repr=False)
     request_log: Path | None = field(default=None, repr=False)
+    max_pool_connections: int = UPLOAD_WORKERS
 
     @property
     def endpoint_url(self) -> str:
@@ -124,7 +125,7 @@ def make_s3_client(config: B2Config):
             connect_timeout=5,
             read_timeout=30,
             retries={"mode": "standard", "total_max_attempts": 8},
-            max_pool_connections=UPLOAD_WORKERS,
+            max_pool_connections=config.max_pool_connections,
             signature_version="s3v4",
             user_agent_extra=USER_AGENT,
         ),
