@@ -10,8 +10,8 @@ SETUP = Path(__file__).resolve().parents[2] / "infra/gpu-vm/setup.sh"
 INSTALLER = b"touch installer-ran\n"
 
 
-@pytest.mark.parametrize("valid", [True, False])
-def test_gpu_setup_checks_installer_before_execution(tmp_path, valid):
+@pytest.mark.parametrize(("valid", "cloud_exit"), [(True, 0), (False, 0), (True, 2), (True, 1), (True, 3)])
+def test_gpu_setup_checks_cloud_init_and_installer(tmp_path, valid, cloud_exit):
     tools = tmp_path / "bin"
     tools.mkdir()
     (tmp_path / ".venv/bin").mkdir(parents=True)
@@ -21,7 +21,7 @@ def test_gpu_setup_checks_installer_before_execution(tmp_path, valid):
     digest = hashlib.sha256(INSTALLER).hexdigest()
     script.write_text(re.sub(r"(?m)^UV_INSTALLER_SHA256=.*$", f"UV_INSTALLER_SHA256={digest}", SETUP.read_text()))
     commands = {
-        tools / "cloud-init": "exit 0",
+        tools / "cloud-init": f"exit {cloud_exit}",
         tools / "curl": """
 while (( $# )); do
   if [[ "$1" == -o ]]; then
@@ -59,9 +59,15 @@ fi
         env={"PATH": f"{tools}:/usr/bin:/bin", "HOME": str(tmp_path), "TMPDIR": str(tmp_path)},
         capture_output=True, text=True, timeout=10,
     )
-    assert (tmp_path / "installer-ran").exists() is valid, result.stderr
-    if valid:
+    installer_ran = (tmp_path / "installer-ran").exists()
+    if cloud_exit not in (0, 2):
+        assert not installer_ran
+        assert result.returncode == cloud_exit
+        assert f"cloud-init status --wait failed (exit {cloud_exit})." in result.stderr
+    elif valid:
+        assert installer_ran, result.stderr
         assert result.returncode == 0, result.stderr
     else:
+        assert not installer_ran
         assert result.returncode != 0
         assert "SHA-256" in result.stderr

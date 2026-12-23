@@ -296,10 +296,14 @@ class Catalog:
         for scope, _, _ in self._owned_objects(self.root, kind="version"):
             try:
                 record = self.storage.read_json(scope.prefix + VERSION, scope=scope.prefix)
-                source = (record or {}).get("source")
+                if record is None:
+                    raise InvalidRecord(f"Missing {VERSION}.")
+                source = record.get("source")
                 if source is None:
                     manifest = self.storage.read_json(scope.prefix + MANIFEST, scope=scope.prefix)
-                    source = (manifest or {}).get("source")
+                    if manifest is None:
+                        raise InvalidRecord(f"Missing {MANIFEST}.")
+                    source = manifest.get("source")
                 source = source if isinstance(source, dict) else {}
                 kind, prefix = source.get("kind"), source.get("prefix")
                 if kind == "folder" and prefix is None:
@@ -309,10 +313,10 @@ class Catalog:
                     or not prefix.endswith("/") or not valid_key_path(prefix[:-1])
                 ):
                     raise InvalidRecord("Missing or invalid source in the completion records.")
-            except StorageError as error:
+            except InvalidRecord as error:
                 if scope.owner_key in planned_owners:
                     continue
-                raise StorageError(
+                raise InvalidRecord(
                     f"Cannot determine the raw source for packed version {scope.prefix!r}. {error} "
                     f"Restore the records or remove the version with {self.delete_command(scope)}"
                 ) from None

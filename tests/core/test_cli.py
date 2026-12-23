@@ -391,6 +391,34 @@ def test_list_clean_root_reports_separate_zero_totals(s3, capsys):
     assert listing["ready"] == listing["unfinished_totals"] == {"count": 0, "objects": 0, "bytes": 0}
 
 
+def test_list_damaged_records_explains_cleanup_scope(s3, capsys):
+    from b2_dataset_chunks.catalog import Catalog
+    from b2_dataset_chunks.storage import B2Storage, load_config
+
+    catalog = Catalog(B2Storage(load_config()))
+    raw = catalog.raw_scope("demo")
+    ready = catalog.version_scope("demo", "v1")
+    damaged = catalog.version_scope("demo", "v2")
+    run = catalog.run_scope("demo", "benchmark-20261221T123456Z")
+    for scope, records in (
+        (raw, {"upload.json": b"{"}),
+        (ready, {"index.json": b"{}", "manifest.json": b"{}", "version.json": b"{}"}),
+        (damaged, {"index.json": b"{}", "manifest.json": b"{}", "version.json": b"{"}),
+        (run, {"run.json": b"{"}),
+    ):
+        catalog.write_owner(scope, list(records))
+        for name, body in records.items():
+            put(s3, scope.prefix + name, body)
+
+    assert invoke("list", "demo") == 0
+    output = capsys.readouterr().out
+    assert f"version {ready.prefix!r} (ready," in output
+    assert "If no command is still writing it" not in output
+    for scope, target in ((raw, "the dataset and its packed versions"), (damaged, "this damaged version"),
+                          (run, "this damaged run")):
+        assert f"  Remove {target} with {catalog.delete_command(scope)}" in output.splitlines()
+
+
 def test_upload_omits_zero_hidden_file_line(s3, folder, capsys):
     assert invoke("upload", "demo", str(folder)) == 0
     assert "hidden file" not in capsys.readouterr().err

@@ -10,7 +10,12 @@ export PATH="$HOME/.local/bin:$PATH"
 
 wait_for_cloud_init() {
   if command -v cloud-init >/dev/null 2>&1; then
-    cloud-init status --wait
+    local status=0
+    cloud-init status --wait || status=$?
+    if (( status != 0 && status != 2 )); then
+      printf 'cloud-init status --wait failed (exit %s).\n' "$status" >&2
+      return "$status"
+    fi
   fi
 }
 

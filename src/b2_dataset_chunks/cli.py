@@ -253,7 +253,10 @@ def list_command(args: argparse.Namespace, catalog: Catalog, reporter: Reporter)
         rows.append(f"{totals['count']:,} {status} {noun}, {totals['objects']:,} objects, {totals['bytes']:,} bytes.")
         for item in records:
             rows.append(f"{item['kind']} {item['prefix']!r} ({item['status']}, {item['count']:,} objects, {item['bytes']:,} bytes)")
-            if status == "unfinished":
+            if item["status"] == "damaged":
+                target = "the dataset and its packed versions" if item["kind"] == "raw" else f"this damaged {item['kind']}"
+                rows.append(f"  Remove {target} with {item['delete_command']}")
+            elif status == "unfinished":
                 target = "the dataset" if item["kind"] == "raw" else f"this {item['kind']}"
                 rows.append(f"  If no command is still writing it, remove {target} with {item['delete_command']}")
     return Result({
