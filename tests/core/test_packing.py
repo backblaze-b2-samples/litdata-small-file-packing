@@ -142,6 +142,52 @@ def test_one_oversized_item_with_four_workers(s3, folder, tmp_path, capfd):
     assert_published_bytes(s3, result["prefix"], {"file": data}, tmp_path)
 
 
+@pytest.mark.parametrize("managed_chunk_upload", [False, True])
+def test_lost_put_responses_preserve_resume_pack_and_delete(
+    s3, folder, tmp_path, monkeypatch, capfd, upload_backoff, managed_chunk_upload,
+):
+    from b2_dataset_chunks import packing
+
+    if managed_chunk_upload:
+        monkeypatch.setattr(packing, "SINGLE_PUT_LIMIT", 0)
+    raw = ROOT + "demo/raw/"
+    raw_key = raw + "file"
+    put_object = s3.put_object
+    lost = set()
+
+    def lose_response(**kwargs):
+        key = kwargs["Key"]
+        if key == raw + "upload.json" and key not in lost:
+            lost.add(key)
+            raise KeyboardInterrupt
+        result = put_object(**kwargs)
+        if (key == raw_key or key.rsplit("/", 1)[-1].startswith("chunk-")) and key not in lost:
+            lost.add(key)
+            raise ReadTimeoutError(endpoint_url="https://example.test")
+        return result
+
+    monkeypatch.setattr(s3, "put_object", lose_response)
+    assert invoke("upload", "demo", str(folder), "--json") == 130
+    assert raw + "upload.json" not in s3.objects
+    raw_versions = s3.objects[raw_key].copy()
+    assert len(raw_versions) == 2 and raw_versions[0].body == raw_versions[1].body
+    capfd.readouterr()
+    assert invoke("upload", "demo", str(folder), "--json") == 0
+    assert "Resuming" in capfd.readouterr().err
+    assert s3.objects[raw_key] == raw_versions
+
+    assert invoke("pack", "demo", "--workers", "1", "--json") == 0
+    prefix = json.loads(capfd.readouterr().out)["prefix"]
+    assert_published_bytes(s3, prefix, {"file": (folder / "file").read_bytes()}, tmp_path)
+    chunk_key, = (key for key in lost if key.startswith(prefix))
+    assert len(s3.objects[chunk_key]) == 2
+    assert len(upload_backoff) == 2
+
+    put(s3, ROOT + "demo/raw/unowned", b"keep")
+    assert invoke("delete", "demo", "--yes", "--json") == 0
+    assert set(s3.objects) == {ROOT + "demo/raw/unowned"}
+
+
 def test_from_prefix_stages_in_parallel_and_preserves_protected_objects(s3, monkeypatch, tmp_path, capfd):
     source = "external/data/"
     expected = {"a": b"A", "a/b": b"B", "A": b"C", "larger/" + "x" * 280: b"D", "empty": b""}

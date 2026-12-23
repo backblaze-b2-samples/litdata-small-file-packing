@@ -1,6 +1,7 @@
 import ipaddress
 import os
 import socket
+from threading import Event
 
 import pytest
 from fake_s3 import FakeS3
@@ -68,6 +69,21 @@ def configured(monkeypatch):
         "B2_SAMPLE_ROOT": "sample/fixture/",
     }.items():
         monkeypatch.setenv(name, value)
+
+
+@pytest.fixture
+def upload_backoff(monkeypatch):
+    from b2_dataset_chunks import storage
+
+    delays = []
+
+    class RecordingEvent(Event):
+        def wait(self, timeout=None):
+            delays.append(timeout)
+            return self.is_set()
+
+    monkeypatch.setattr(storage, "Event", RecordingEvent)
+    return delays
 
 
 @pytest.fixture

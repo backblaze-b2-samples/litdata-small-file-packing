@@ -93,4 +93,4 @@ With `--from-prefix`, the same application key also needs `listFiles` and `readF
 | `NoSuchBucket` | Check that the bucket name is correct and that the S3 endpoint matches the bucket's region. |
 | Missing B2 configuration variables | Set the listed variables in the shell or the local `.env` in the current directory. Export the original root or pass it with `--prefix`. |
 | The B2 CLI acts with an unexpected key | Remove the sample key exports from the setup shell before authorizing the CLI. |
-| A timeout or connection failure | Check network access to the bucket's S3 endpoint, then retry the command. |
+| A timeout or connection failure after retries | Check network access to the bucket's S3 endpoint, then retry the command. See [Reliability](RELIABILITY.md) for resuming uploads. |
