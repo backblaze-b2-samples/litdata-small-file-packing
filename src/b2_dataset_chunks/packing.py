@@ -141,7 +141,7 @@ def _stage(
 
     def copy_source(task: tuple[int, SourceFile]) -> int:
         index, file = task
-        with (staging / f"{index:08x}").open("xb") as target:
+        with (staging / f"{index:08x}").open("wb") as target:
             if folder is not None:
                 with open_local_file(folder, file.path) as source:
                     before = file_signature(source)
@@ -219,7 +219,6 @@ def _publish(
         transfer_many(
             chunks, upload_chunk,
             lambda n, size: report("Uploading chunks", n, len(chunks), size, chunk_bytes),
-            retry_uploads=True,
         )
         storage.put_bytes(prefix + MANIFEST, manifest_body, content_type="application/json", scope=prefix)
         storage.put_json(prefix + VERSION, receipt, scope=prefix)

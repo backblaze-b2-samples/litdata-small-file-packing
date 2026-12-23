@@ -100,7 +100,6 @@ def _check_stored_files(storage: B2Storage, prefix: str, files: list[dict], repo
     reporter.progress(label, 0, len(files), 0)
     transfer_many(
         files, check, lambda done, checked: reporter.progress(label, done, len(files), checked),
-        retry_uploads=True,
     )
     return missing
 
@@ -167,7 +166,6 @@ def upload(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Re
         transfer_many(
             pending, partial(_upload_object, storage, args.folder, prefix),
             lambda done, sent: reporter.progress("Uploading", stored_count + done, count, stored_bytes + sent, size),
-            retry_uploads=True,
         )
     storage.put_json(prefix + UPLOAD, {"dataset": args.dataset, "prefix": prefix, "files": files}, scope=prefix)
     return Result(
