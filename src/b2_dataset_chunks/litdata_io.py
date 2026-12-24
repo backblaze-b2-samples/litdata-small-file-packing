@@ -196,6 +196,7 @@ class _StreamConfig(Config):
     request_log: Path | None
     bucket: str
     quiet_prefetch_errors: bool = False
+    max_pre_download: int | None = None
 
 
 _report_prefetch_crash = PrepareChunksThread._report_crash
@@ -205,7 +206,12 @@ _cap_prefetch_for_cache_budget = PrepareChunksThread._cap_pre_download_for_cache
 def _reserve_demand_slots(thread: PrepareChunksThread) -> None:
     _cap_prefetch_for_cache_budget(thread)
     config = (thread._config._storage_options or {}).get("config")
-    if isinstance(config, _StreamConfig) and thread._delete_chunks_when_processed:
+    if not isinstance(config, _StreamConfig):
+        return
+    if config.max_pre_download is not None:
+        # LitData raises small values for remote data, so many workers can request a whole dataset at once.
+        thread._max_pre_download = min(thread._max_pre_download, max(2, config.max_pre_download))
+    if thread._delete_chunks_when_processed:
         workers = max(1, thread._worker_env.world_size)
         # Leave a disk slot per worker for chunks needed by a waiting read.
         cap = max(2, thread._max_chunk_slots() // workers - 1)
@@ -411,6 +417,7 @@ def open_verified_version(
         transport.request_log = b2.request_log
         transport.bucket = b2.bucket
         transport.quiet_prefetch_errors = _cache_budget is not None
+        transport.max_pre_download = options.get("max_pre_download")
         with _ignore_small_cache_warning():
             reader = VerifiedDataset(
                 scope, receipt, path,

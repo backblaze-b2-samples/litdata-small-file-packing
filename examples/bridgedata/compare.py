@@ -30,6 +30,7 @@ from .batches import (
     synthetic_batch,
     training_precision,
 )
+from .catalog import BridgeDataError
 from .train import _FIELDS, _PACK, _device
 
 
@@ -94,7 +95,7 @@ def _prepare(args: argparse.Namespace, shuffle_seed: int) -> tuple[str, int, flo
     emit(f"Checking stored objects for dataset {args.dataset!r}.", progress=True)
     with TemporaryDirectory(prefix="bridge-metadata-") as cache:
         dataset = open_dataset(args.dataset, args.version, prefix=args.prefix, shuffle=False,
-                               seed=shuffle_seed, cache_dir=cache)
+                               seed=shuffle_seed, cache_dir=cache, max_pre_download=training.CHUNKS_AHEAD)
         try:
             if args.cache_limit is not None and isinstance(dataset, training.StreamingDataset):
                 packed_workers = min(args.packed_workers, len(dataset))
@@ -312,6 +313,8 @@ def _expected_error_status(error: Exception) -> int | None:
         return 1
     if "InputError" in core_types:
         return 2
+    if isinstance(error, BridgeDataError):
+        return 1
     if isinstance(error, ValueError):
         # LitData ValueErrors can quote a local cache setting or dataset location.
         origin = error.__traceback__
