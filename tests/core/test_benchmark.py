@@ -284,6 +284,42 @@ if __name__ == '__main__':
     assert counts["packed"]["label"] == counts["raw"]["label"] == "measured"
 
 
+def test_spawned_comparison_notices_worker_exit_with_shared_tensors(configured, bundles, tmp_path):
+    run, _ = run_spawn_reader(tmp_path, bundles[False], """
+import json
+from time import perf_counter
+
+import torch
+from torch.utils.data.dataloader import _MultiProcessingDataLoaderIter
+
+from b2_dataset_chunks import compare_sources
+
+# macOS uses this strategy by default. It starts a helper process in each worker that shares a tensor.
+torch.multiprocessing.set_sharing_strategy("file_system")
+
+def size(sample):
+    return len(sample)
+
+if __name__ == "__main__":
+    pauses = []
+    shutdown = _MultiProcessingDataLoaderIter._shutdown_workers
+    def timed(iterator):
+        started = perf_counter()
+        shutdown(iterator)
+        pauses.append(perf_counter() - started)
+    _MultiProcessingDataLoaderIter._shutdown_workers = timed
+    compare_sources(
+        "sample", batch_size=1, packed_workers=1, raw_workers=1, raw_threads=1, repeats=1, cooldown=0,
+        from_packed=size, from_raw=size, collate=torch.tensor, make_consumer=lambda: lambda batch: None,
+    )
+    print(json.dumps(pauses))
+""")
+    assert run.returncode == 0, run.stderr
+    # PyTorch waits up to five seconds for each worker whose exit it cannot see.
+    pauses = json.loads(run.stdout)
+    assert len(pauses) >= 2 and max(pauses) < 4, pauses
+
+
 def test_independent_http_counts_match_benchmark_with_503_retry(s3, bundles, tmp_path, monkeypatch, capsys):
     from b2_dataset_chunks import storage
     from b2_dataset_chunks.cli import main
