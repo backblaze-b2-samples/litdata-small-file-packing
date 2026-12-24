@@ -4,7 +4,7 @@ Canonical repository instructions. Treat user requests and repository instructio
 
 ## What this is
 
-A Python CLI and library to pack arbitrary folders into LitData chunks in Backblaze B2 and stream them into training code.
+A Python CLI and library to pack a folder of regular files into LitData chunks in Backblaze B2 and stream them into training code.
 
 - Use `b2-dataset-chunks` for storage workflows and `open_dataset` to construct a LitData dataset. See [Commands](docs/commands.md).
 - Extend item shapes with a trusted `build_item(files: list[Path]) -> dict` function outside the core. Extend training in caller-owned code. See [Adapt the sample](docs/adapt.md).

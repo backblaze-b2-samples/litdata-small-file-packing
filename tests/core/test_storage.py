@@ -146,7 +146,7 @@ def test_temporary_bulk_delete_failure_has_a_bounded_retry_budget(s3, monkeypatc
 
     monkeypatch.setattr(storage, "sleep", pauses.append, raising=False)
     monkeypatch.setattr(s3, "delete_objects", unavailable)
-    with pytest.raises(storage.StorageError, match="delete errors"):
+    with pytest.raises(storage.StorageError, match=r"Delete response reported errors .* \(1\)"):
         b2.delete_versions(ROOT, [storage.ObjectVersion(key, "1", 0)])
     assert len(calls) == 4
     assert pauses == [1, 2, 4]
@@ -168,7 +168,7 @@ def test_bulk_delete_fails_on_permanent_error_even_with_temporary_errors(s3, mon
 
     monkeypatch.setattr(storage, "sleep", pauses.append, raising=False)
     monkeypatch.setattr(s3, "delete_objects", mixed_errors)
-    with pytest.raises(storage.StorageError, match="2 delete errors") as error:
+    with pytest.raises(storage.StorageError, match=r"Delete response reported errors .* \(2\)") as error:
         b2.delete_versions(ROOT, [storage.ObjectVersion(key, str(i), 0) for i in (1, 2)])
     assert len(calls) == 1
     assert not pauses

@@ -436,8 +436,9 @@ def _compare(
             chunks = len(reader.packed_chunks)
             del reader
     approx = 1 + chunks + max(chunks, math.ceil(packed_bytes / _PART_BYTES))
+    read_noun = "read" if repeats == 1 else "reads"
     note(
-        f"Planned {repeats:,} reads per source for {sources.scope.name}. "
+        f"Planned {repeats:,} {read_noun} per source for {sources.scope.name}. "
         f"Packed total: {repeats * packed_bytes:,} bytes and about {repeats * approx:,} requests. "
         f"Raw total: {repeats * sum(sizes):,} bytes and {repeats * len(sources.files):,} GETs "
         f"under prefix {sources.raw_prefix!r}. Retries and setup requests are additional."
@@ -450,7 +451,8 @@ def _compare(
         for run_number, source in enumerate(read_order):
             wait = cooldown if run_number == 0 or read_order[run_number - 1] == "raw" else 0
             if wait:
-                note(f"Waiting {wait:g} seconds before {source} read. {_COOLDOWN_REASON}")
+                wait_noun = "second" if wait == 1 else "seconds"
+                note(f"Waiting {wait:g} {wait_noun} before {source} read. {_COOLDOWN_REASON}")
                 sleep(wait)
             consume = make_consumer(source)
             with TemporaryDirectory(prefix=f"{source}-", dir=root) as work:

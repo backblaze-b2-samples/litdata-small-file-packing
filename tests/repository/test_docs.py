@@ -25,8 +25,6 @@ PAGES = (
     ROOT / "THIRD_PARTY_NOTICES.md",
     ROOT / "ASSETS.md",
     ROOT / "infra/gpu-vm/README.md",
-    DOCS / "exec-plans/completed/initial-scaffold.md",
-    DOCS / "exec-plans/tech-debt-tracker.md",
     *sorted(DOCS.glob("*.md")),
 )
 LINK = re.compile(r"\[[^\]\n]+\]\(<?([^)>\s]+)>?\)")
@@ -165,8 +163,11 @@ def test_command_reference_covers_commands_and_links_to_source():
             link for link in LINK.findall(section)
             if not urlsplit(link).scheme and urlsplit(link).path.endswith((".py", ".sh"))
         ]
-        assert sources and FENCE.search(section) and re.search(r"^Writes .+ to B2\b", section, re.M), usage[0]
         invocation = INVOCATION.search(usage[1])
+        storage_effect = r"^Writes .+ to B2\b"
+        if invocation and _command(invocation) == "delete":
+            storage_effect = r"^Deletes .+ from B2\b"
+        assert sources and FENCE.search(section) and re.search(storage_effect, section, re.M), usage[0]
         if invocation:
             name = _command(invocation)
             found.append(name)

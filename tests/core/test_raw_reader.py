@@ -136,7 +136,7 @@ def inject_gets(handler, monkeypatch):
     (404, [b"<Error><Code>NoSuchBucket</Code></Error>"]),
     (403, [b"<Error><Code>AccessDenied</Code></Error>"]),
 ])
-def test_raw_download_retries_real_503_and_leaves_permanent_errors_alone(
+def test_raw_download_retries_injected_http_503_and_leaves_permanent_errors_alone(
     status, bodies, transport, configured, tmp_path, monkeypatch,
 ):
     from dataclasses import replace

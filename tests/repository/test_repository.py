@@ -9,7 +9,7 @@ REMOVED = (
     "railway.json", "vercel.json", "package.json", "pnpm-*.yaml",
     "docs/api", "docs/frontend-conventions.md", "docs/design-system.md",
     "docs/app-workflows.md", "docs/features", "docs/images",
-    "docs/exec-plans/sample.json", "examples/bridgedata-v2-shards.tsv",
+    "examples/bridgedata-v2-shards.tsv",
 )
 WEB_TERMS = re.compile(
     r"\b(?:node\.js|nodejs|node_modules|setup-node|pnpm|npm|fastapi|next\.js|nextjs|railway|vercel)\b"
@@ -32,7 +32,21 @@ def test_removed_paths_and_scripts_are_absent():
     }
     assert scripts == {"scripts/audit_deps.py"}
     assert {path.name for path in (REPO / "infra/gpu-vm").iterdir() if path.is_file()} == {"README.md", "setup.sh"}
-    assert (REPO / "docs/exec-plans/completed/initial-scaffold.md").is_file()
+
+
+def test_third_party_notices_include_scaffold_attribution_and_licenses():
+    notices = read("THIRD_PARTY_NOTICES.md")
+    assert (
+        "https://github.com/backblaze-b2-samples/vibe-coding-starter-kit/commit/"
+        "24e8214c0370606118a54dac0173c5a751af2ff3" in notices
+    )
+    licenses = dict(re.findall(r"(?m)^\| ([^|]+?) \| ([\w.-]+) \|", notices))
+    assert licenses.items() >= {
+        "LitData": "Apache-2.0",
+        "boto3": "Apache-2.0",
+        "PyTorch": "BSD-3-Clause",
+        "BridgeData V2": "CC-BY-4.0",
+    }.items()
 
 
 def test_source_configuration_and_workflows_have_no_removed_tooling():

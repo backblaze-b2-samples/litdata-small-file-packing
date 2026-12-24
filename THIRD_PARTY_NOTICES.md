@@ -1,5 +1,7 @@
 # Third-party notices
 
+This sample was scaffolded from [vibe-coding-starter-kit](https://github.com/backblaze-b2-samples/vibe-coding-starter-kit/commit/24e8214c0370606118a54dac0173c5a751af2ff3).
+
 | Item | License | Source | Use |
 | --- | --- | --- | --- |
 | LitData | Apache-2.0 | https://github.com/Lightning-AI/litdata | Packs and streams items. |
