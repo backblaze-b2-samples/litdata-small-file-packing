@@ -180,14 +180,14 @@ def test_train_maps_expected_open_errors_and_interruptions(tmp_path, capsys, mon
 
     monkeypatch.setattr(train, "open_dataset", fail)
     assert _run(tmp_path) == 130
-    assert capsys.readouterr().err == "Interrupted.\n"
+    assert capsys.readouterr().err == "Checking stored objects for dataset 'example'.\nInterrupted.\n"
 
     def invalid(*_args, **_kwargs):
         raise ValueError("Set a B2 prefix.")
 
     monkeypatch.setattr(train, "open_dataset", invalid)
     assert _run(tmp_path) == 2
-    assert capsys.readouterr().err == "Error: Set a B2 prefix.\n"
+    assert capsys.readouterr().err == "Checking stored objects for dataset 'example'.\nError: Set a B2 prefix.\n"
 
 
 @pytest.mark.parametrize(("seed", "litdata_seed"), [(7, 7), (-1, 2**32 - 1), (2**32 + 3, 3)])
