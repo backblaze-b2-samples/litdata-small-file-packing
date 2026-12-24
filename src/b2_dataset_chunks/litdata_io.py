@@ -29,7 +29,16 @@ from .catalog import INDEX, Catalog, Scope
 from .integrity import FIELD_SERIALIZERS, bind_manifest, item_layout
 from .local_files import open_local_file
 from .request_log import attach_request_log
-from .storage import USER_AGENT, B2Storage, InputError, StorageError, decode_json, storage_operation
+from .storage import (
+    USER_AGENT,
+    B2Storage,
+    InputError,
+    StorageError,
+    decode_json,
+    retry_read,
+    storage_operation,
+)
+from .storage_errors import TransientStorageError
 
 MAX_INDEX_BYTES = 32 * 1024 * 1024
 MAX_CHUNK_BYTES = 2**32 - 1
@@ -236,7 +245,7 @@ def _ignore_small_cache_warning(enabled: bool):
         logger.removeFilter(keep)
 
 
-class _StalledConnection(StorageError):
+class _StalledConnection(TransientStorageError):
     """The packed read could not advance within the connection timeout."""
 
 
@@ -292,12 +301,19 @@ class _B2Downloader(downloader.S3Downloader):
             if Path(local_filepath) != config.snapshot:
                 raise InvalidIndex("LitData must use the verified index snapshot.")
             return
-        with self._chunk_request(remote_filepath):
-            super().download_file(remote_filepath, local_filepath)
+
+        def download() -> None:
+            with self._chunk_request(remote_filepath):
+                super(_B2Downloader, self).download_file(remote_filepath, local_filepath)
+
+        retry_read(download)
 
     def download_bytes(self, remote_filepath: str, offset: int, length: int, local_chunkpath: str) -> bytes:
-        with self._chunk_request(remote_filepath):
-            return super().download_bytes(remote_filepath, offset, length, local_chunkpath)
+        def download() -> bytes:
+            with self._chunk_request(remote_filepath):
+                return super(_B2Downloader, self).download_bytes(remote_filepath, offset, length, local_chunkpath)
+
+        return retry_read(download)
 
 
 # The alternative transport does not carry botocore's custom user agent. Both settings are global:

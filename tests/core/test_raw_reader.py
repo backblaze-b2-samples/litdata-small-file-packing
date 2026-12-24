@@ -51,7 +51,7 @@ def test_storage_types_botocore_parser_attribute_error():
 
 
 def test_raw_retry_stops_at_deadline_and_leaves_permanent_errors_alone(monkeypatch):
-    from b2_dataset_chunks import raw_reader
+    from b2_dataset_chunks import raw_reader, storage
     from b2_dataset_chunks.storage_errors import TransientStorageError
 
     now = 0
@@ -65,9 +65,9 @@ def test_raw_retry_stops_at_deadline_and_leaves_permanent_errors_alone(monkeypat
         attempts.append(now)
         raise TransientStorageError("safe")
 
-    monkeypatch.setattr(raw_reader, "monotonic", lambda: now)
-    monkeypatch.setattr(raw_reader, "sleep", advance)
-    monkeypatch.setattr(raw_reader, "uniform", lambda a, b: 0.5)
+    monkeypatch.setattr(storage, "monotonic", lambda: now)
+    monkeypatch.setattr(storage, "sleep", advance)
+    monkeypatch.setattr(storage, "uniform", lambda a, b: 0.5)
     with pytest.raises(StorageError, match="retry"):
         raw_reader._retry_read(fail)
     assert attempts == [i * 1.5 for i in range(80)] and now == 120

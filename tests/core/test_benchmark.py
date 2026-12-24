@@ -969,7 +969,10 @@ def test_spawned_comparison_preserves_safe_packed_read_cause(configured, bundles
     key = next(key for key in objects if key.endswith(".bin"))
     run, _ = run_spawn_reader(tmp_path, objects, """
 import sys
-from b2_dataset_chunks import compare_sources
+from b2_dataset_chunks import compare_sources, storage
+
+# Spawned workers run this line too.
+storage.READ_RETRY_SECONDS = 0
 
 if __name__ == '__main__':
     try:

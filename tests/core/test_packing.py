@@ -1,5 +1,6 @@
 import errno
 import hashlib
+import io
 import json
 import subprocess
 import sys
@@ -31,7 +32,7 @@ def folder(tmp_path):
 
 
 @pytest.mark.parametrize("outcome", ["accepted", "missing", "interrupted"])
-def test_publish_handles_an_unconfirmed_index_put(s3, tmp_path, monkeypatch, outcome):
+def test_publish_handles_an_unconfirmed_index_put(s3, tmp_path, monkeypatch, upload_backoff, outcome):
     from b2_dataset_chunks.catalog import Catalog
     from b2_dataset_chunks.packing import _publish
     from b2_dataset_chunks.storage import B2Storage, StorageError, load_config
@@ -226,6 +227,53 @@ def test_pack_reads_completed_raw_receipt(s3, folder, tmp_path, capfd):
     data = json.loads(capfd.readouterr().out)
     manifest, _ = assert_published_bytes(s3, data["prefix"], expected, tmp_path)
     assert manifest["source"] == {"kind": "raw", "prefix": ROOT + "demo/raw/"}
+
+
+class _InterruptedBody(io.BytesIO):
+    """Deliver part of an object, then lose the connection."""
+
+    def read(self, size=-1):
+        if self.tell():
+            raise ReadTimeoutError(endpoint_url="https://private-endpoint")
+        return super().read(4)
+
+
+def test_pack_retries_a_source_download_that_stalls_midway(s3, folder, tmp_path, monkeypatch, capfd, upload_backoff):
+    expected = {"file": (folder / "file").read_bytes()}
+    assert invoke("upload", "demo", str(folder)) == 0
+    get, stalled = s3.get_object, []
+
+    def stall_once(**kwargs):
+        response = get(**kwargs)
+        if kwargs["Key"] == ROOT + "demo/raw/file" and not stalled:
+            stalled.append(kwargs["Key"])
+            response["Body"] = _InterruptedBody(response["Body"].read())
+        return response
+
+    monkeypatch.setattr(s3, "get_object", stall_once)
+    capfd.readouterr()
+    assert invoke("pack", "demo", "--workers", "1", "--json") == 0
+    assert len(stalled) == 1 and len(upload_backoff) == 1
+    assert_published_bytes(s3, json.loads(capfd.readouterr().out)["prefix"], expected, tmp_path)
+
+
+@pytest.mark.parametrize("record", ["raw/upload.json", "v1/owner.json", "v1/manifest.json", "v1/version.json", "v1/index.json"])
+def test_record_write_retries_a_transient_error(s3, folder, tmp_path, monkeypatch, capfd, upload_backoff, record):
+    put_object, failed = s3.put_object, []
+
+    def fail_once(**kwargs):
+        if kwargs["Key"] == ROOT + "demo/" + record and not failed:
+            failed.append(record)
+            raise ReadTimeoutError(endpoint_url="https://private-endpoint")
+        return put_object(**kwargs)
+
+    monkeypatch.setattr(s3, "put_object", fail_once)
+    assert invoke("upload", "demo", str(folder)) == 0
+    capfd.readouterr()
+    assert invoke("pack", "demo", "--workers", "1", "--json") == 0
+    assert failed == [record] and len(upload_backoff) == 1
+    expected = {"file": (folder / "file").read_bytes()}
+    assert_published_bytes(s3, json.loads(capfd.readouterr().out)["prefix"], expected, tmp_path)
 
 
 @pytest.mark.parametrize("wrong", [b"short", b"dataset inpuX"])

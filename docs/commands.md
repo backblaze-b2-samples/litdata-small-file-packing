@@ -16,7 +16,7 @@ Configure B2 using the [setup guide](setup-b2.md). Pass subcommand options after
 
 ### CLI help and version
 
-Find commands or show the installed version. [`build_parser`](../src/b2_dataset_chunks/cli.py#L347)
+Find commands or show the installed version. [`build_parser`](../src/b2_dataset_chunks/cli.py#L345)
 
 Usage `b2-dataset-chunks --help` or `b2-dataset-chunks --version`
 
@@ -31,7 +31,7 @@ Writes nothing to B2.
 
 ### Upload
 
-Copy original files and relative paths to B2. The command retries transient failures for each file. To resume, repeat the command with the same folder. It reports the remaining files and bytes, checks the stored files, and continues upload progress from the verified counts. See [Reliability](RELIABILITY.md) and [`upload`](../src/b2_dataset_chunks/cli.py#L108).
+Copy original files and relative paths to B2. The command retries transient failures for each file. To resume, repeat the command with the same folder. It reports the remaining files and bytes, checks the stored files, and continues upload progress from the verified counts. See [Reliability](RELIABILITY.md) and [`upload`](../src/b2_dataset_chunks/cli.py#L107).
 
 Usage `b2-dataset-chunks upload DATASET FOLDER [options]`
 
@@ -48,7 +48,7 @@ Writes raw files, `owner.json`, and the completed `upload.json` to B2.
 
 ### Pack
 
-Pack verified inputs into LitData chunks. Without a source option, pack uses the dataset's completed raw upload. [`pack_dataset`](../src/b2_dataset_chunks/packing.py#L247)
+Pack verified inputs into LitData chunks. Without a source option, pack uses the dataset's completed raw upload. [`pack_dataset`](../src/b2_dataset_chunks/packing.py#L246)
 
 Usage `b2-dataset-chunks pack DATASET [options]`
 
@@ -67,7 +67,7 @@ Usage `b2-dataset-chunks pack DATASET [options]`
 b2-dataset-chunks pack my-data
 ```
 
-Writes a new version to B2 with `owner.json`, chunks, `manifest.json`, `version.json`, and the final `index.json`. Chunk uploads retry transient failures before publication continues.
+Writes a new version to B2 with `owner.json`, chunks, `manifest.json`, `version.json`, and the final `index.json`. Source downloads and chunk uploads retry transient failures for each file.
 
 ### Inspect
 
@@ -114,7 +114,7 @@ Writes `owner.json`, `benchmark.md`, and the completed `run.json` to B2.
 
 ### List
 
-Show ready and unfinished uploads, versions, and runs. Entries with invalid completion JSON appear as damaged. The cleanup command for a damaged raw upload also removes the dataset's packed versions. Omit the dataset to list the configured root. [`list_command`](../src/b2_dataset_chunks/cli.py#L280)
+Show ready and unfinished uploads, versions, and runs. Entries with invalid completion JSON appear as damaged. The cleanup command for a damaged raw upload also removes the dataset's packed versions. Omit the dataset to list the configured root. [`list_command`](../src/b2_dataset_chunks/cli.py#L278)
 
 Usage `b2-dataset-chunks list [DATASET] [options]`
 
@@ -130,7 +130,7 @@ Writes nothing to B2.
 
 ### Delete
 
-Preview permanent removal of owned object versions and delete markers. Review the preview before confirming. If missing or invalid completion records hide the raw source of a packed version outside the deletion plan, deletion stops and identifies the version to repair or remove separately. [`delete`](../src/b2_dataset_chunks/cli.py#L303)
+Preview permanent removal of owned object versions and delete markers. Review the preview before confirming. If missing or invalid completion records hide the raw source of a packed version outside the deletion plan, deletion stops and identifies the version to repair or remove separately. [`delete`](../src/b2_dataset_chunks/cli.py#L301)
 
 Usage `b2-dataset-chunks delete DATASET [options]`
 
