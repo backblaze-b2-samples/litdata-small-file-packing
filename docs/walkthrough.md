@@ -116,17 +116,19 @@ b2-dataset-chunks inspect bridge --index 0 --export-dir .work/bridgedata/export
 
 ## 6. Compare loading
 
+From here on, you can run on a GPU VM to measure loading and training on an NVIDIA GPU, reading data that another machine packed. [GPU VM guide](../infra/gpu-vm/README.md)
+
 **Reusable**. Use `benchmark` to find how much sooner data loads from chunks. It works with any dataset that has a raw source in B2. It verifies the same items on both sides, starting each read with an empty cache. See [`benchmark`](../src/b2_dataset_chunks/benchmark.py#L132).
 
 ```bash
 b2-dataset-chunks benchmark bridge --report-dir .work/bridgedata/reports
 ```
 
-Without request rejections, each small file still needs its own request and network round trip. Raw reads need many requests in parallel to keep data moving. Chunks need far fewer requests. Both comparisons default to 12 raw workers with up to 32 file downloads each, and 8 packed workers.
+Without request rejections, each small file still needs its own request and network round trip. Raw reads need many requests in parallel to keep data moving. Chunks need far fewer requests. This step and step 7 default to 12 raw workers with up to 32 file downloads each, and 8 packed workers.
 
 B2 limits request rates per account. Above the limit, it responds with `503 SlowDown` and the client waits and retries, so the advantage depends on the account's limit. Packing lowers the number of requests, and you can ask for a higher limit if your workload needs one. [Current limits and how to request an increase](https://www.backblaze.com/docs/en/cloud-storage-rate-limits)
 
-Both comparisons alternate which side goes first over three repetitions. They wait before the first measurement and before any measurement that follows a raw read, so requests from packing or a previous run have time to clear. The report records the wait. On a slow connection, packed reads can tie with or be slower than individual file reads because bandwidth limits throughput even when packing reduces the request count. Use a machine with a fast link to B2 to compare them.
+This step and step 7 each run three times per side, switching which side goes first. They wait before the first measurement and before any measurement that follows a raw read, so requests from packing or a previous run have time to clear. The report records the wait. On a slow connection, packed reads can tie with or be slower than individual file reads because bandwidth limits throughput even when packing reduces the request count. Use a machine with a fast link to B2 to compare them.
 
 **Expected:**
 
