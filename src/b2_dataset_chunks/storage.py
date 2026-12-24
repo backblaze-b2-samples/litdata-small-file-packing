@@ -305,14 +305,14 @@ class B2Storage:
             except ClientError as exc:
                 code = exc.response.get("Error", {}).get("Code")
                 if etag is not None and code in _MISSING | {"412", "PreconditionFailed"}:
-                    raise StorageError(f"B2 source changed under prefix {scope!r}.") from None
+                    raise StorageError(f"Source changed under prefix {scope!r}.") from None
                 if code in _MISSING:
                     yield None
                     return
                 raise
             with closing(response["Body"]) as body:
                 if expected_size is not None and response.get("ContentLength") != expected_size:
-                    raise StorageError(f"B2 object size differs from the recorded size under prefix {scope!r}.")
+                    raise StorageError(f"Object size differs from the recorded size under prefix {scope!r}.")
                 yield body
 
     def read_bytes(self, key: str, *, scope: str, version_id: str | None = None) -> bytes | None:
@@ -374,7 +374,7 @@ class B2Storage:
             if codes & DENIED_CODES:
                 raise access_denied(prefix)
             if codes - TEMPORARY_CODES or (errors and attempt == _DELETE_ATTEMPTS - 1):
-                raise StorageError(f"B2 reported {len(errors):,} delete errors under prefix {prefix!r}.")
+                raise StorageError(f"Delete response reported errors under prefix {prefix!r} ({len(errors):,}).")
             confirmed = {
                 (item.get("Key"), item.get("VersionId") or item.get("DeleteMarkerVersionId"))
                 for item in result.get("Deleted", ())
@@ -383,9 +383,9 @@ class B2Storage:
             expected = {entry.identity for entry in pending}
             missing = len(expected - confirmed - failed)
             if missing:
-                raise StorageError(f"B2 omitted {missing:,} delete confirmations under prefix {prefix!r}.")
+                raise StorageError(f"Could not confirm deletion under prefix {prefix!r} ({missing:,} missing).")
             if failed - expected or failed & confirmed:
-                raise StorageError(f"B2 returned mismatched delete confirmations under prefix {prefix!r}.")
+                raise StorageError(f"Delete response contained mismatched confirmations under prefix {prefix!r}.")
             pending = [entry for entry in pending if entry.identity in failed]
             if pending:
                 sleep(2 ** attempt)

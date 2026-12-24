@@ -11,9 +11,9 @@ PACKED = ROOT + "demo/v1/"
 SECOND_RANGE = "bytes=8388608-"
 
 
-# The SDK and transfer manager give up after at most 10 requests here, so 12 needs the sample's own retries.
+# Under these test settings, 12 simulated stalls exercise the sample retry layer.
 @pytest.mark.parametrize("stalls", [1, 12, None])
-def test_stalled_b2_range_is_retried_within_chunk_wait_limit(s3, tmp_path, monkeypatch, stalls):
+def test_packed_reader_retries_simulated_range_timeout_within_chunk_wait_limit(s3, tmp_path, monkeypatch, stalls):
     from b2_dataset_chunks import litdata_io, open_dataset, packing, storage
     from b2_dataset_chunks.catalog import Catalog
 

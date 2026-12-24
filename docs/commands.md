@@ -145,7 +145,7 @@ Usage `b2-dataset-chunks delete DATASET [options]`
 b2-dataset-chunks delete my-data
 ```
 
-Writes nothing to B2. Deletes the selected owned objects.
+Deletes the selected owned object versions and delete markers from B2.
 
 ### Input rules
 
@@ -245,7 +245,7 @@ Writes `owner.json`, `comparison.md`, `comparison.json`, and the completed `run.
 
 ### Train on BridgeData
 
-Train ResNet-18 on packed BridgeData items with a 4 GB chunk cache, then verify the stored checkpoint. Train again to replace a checkpoint from the previous model. The version defaults to the newest ready version. [`main`](../examples/bridgedata/train.py#L245)
+Train ResNet-18 on packed BridgeData items with a 4 GB chunk cache, then verify the stored checkpoint. Train again to publish a new checkpoint in a separate run. The version defaults to the newest ready version. [`main`](../examples/bridgedata/train.py#L245)
 
 Usage `python -m examples.bridgedata.train DATASET [VERSION] [options]`
 

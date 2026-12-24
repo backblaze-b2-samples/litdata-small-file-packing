@@ -58,6 +58,7 @@ def seed(s3, objects):
 def test_benchmark_reports_cold_reads_and_distinguishes_transformed_bytes(
     s3, bundles, tmp_path, monkeypatch, capsys, custom,
 ):
+    from b2_dataset_chunks import comparison
     from b2_dataset_chunks.cli import main
 
     objects = bundles[custom]
@@ -75,6 +76,7 @@ def test_benchmark_reports_cold_reads_and_distinguishes_transformed_bytes(
         return read(**kwargs)
 
     monkeypatch.setattr(s3, "get_object", track_raw)
+    monkeypatch.setattr(comparison, "sleep", lambda _: None)
     if custom:
         parent = tmp_path / "physical"
         parent.mkdir()
@@ -83,11 +85,13 @@ def test_benchmark_reports_cold_reads_and_distinguishes_transformed_bytes(
         report_dir = alias / "reports"
     else:
         report_dir = tmp_path / "reports"
-    assert main(["benchmark", "sample", *INLINE, "--report-dir", str(report_dir), "--json"]) == 0
+    assert main(["benchmark", "sample", *INLINE, "--cooldown", "1", "--report-dir", str(report_dir), "--json"]) == 0
     capture = capsys.readouterr()
     result = json.loads(capture.out)
     assert result["version"] == "v1" and result["read_order"] == ["packed", "raw"]
     assert "packed" in capture.err.lower() and SOURCE in capture.err
+    assert "Planned 1 read per source" in capture.err
+    assert "Waiting 1 second before packed read." in capture.err
     progress = [
         line.split(",", 1)[0] for line in capture.err.splitlines()
         if line.startswith(("Packed read ", "Raw read "))
@@ -320,7 +324,7 @@ if __name__ == "__main__":
     assert len(pauses) >= 2 and max(pauses) < 4, pauses
 
 
-def test_independent_http_counts_match_benchmark_with_503_retry(s3, bundles, tmp_path, monkeypatch, capsys):
+def test_independent_http_counts_match_benchmark_with_injected_503_retry(s3, bundles, tmp_path, monkeypatch, capsys):
     from b2_dataset_chunks import storage
     from b2_dataset_chunks.cli import main
 
@@ -527,6 +531,7 @@ def test_compare_sources_uses_native_streaming_and_releases_each_cache(s3, bundl
     seed(s3, objects)
     clock = 0
     waits = []
+    notes = []
     batches = []
     caches = []
     consumers = []
@@ -582,10 +587,13 @@ def test_compare_sources_uses_native_streaming_and_releases_each_cache(s3, bundl
         "sample", batch_size=1, from_packed=lambda item: item["path"],
         from_raw=lambda files: next(iter(files)), collate=list, make_consumer=consumer_factory,
         packed_workers=0, raw_workers=0, raw_threads=1, repeats=3, cooldown=7, shuffle=shuffle, seed=1,
+        note=notes.append,
     )
 
     assert result["read_order"] == ["packed", "raw", "raw", "packed", "packed", "raw"]
     assert waits == [7, 7, 7]
+    assert notes[0].startswith("Planned 3 reads per source")
+    assert "Waiting 7 seconds before packed read." in notes[1]
     expected = ["b", "a"] if shuffle else ["a", "b"]
     assert len(packed_loaders) == 3
     for source, batch in zip(result["read_order"], batches, strict=True):

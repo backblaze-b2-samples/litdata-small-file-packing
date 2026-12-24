@@ -82,12 +82,12 @@ def _external_files(catalog: Catalog, prefix: str) -> tuple[list[SourceFile], in
     for entry in catalog.storage.list_objects(prefix):
         key, size, etag = entry["Key"], entry["Size"], entry.get("ETag")
         if not key.startswith(prefix):
-            raise StorageError(f"B2 returned an object outside source prefix {prefix!r}.")
+            raise StorageError(f"Source listing contained an object outside prefix {prefix!r}.")
         if size == 0 and key.endswith("/"):
             skipped += 1
             continue
         if type(size) is not int or size < 0 or not isinstance(etag, str) or not etag:
-            raise StorageError(f"B2 returned an invalid size or missing ETag under prefix {prefix!r}.")
+            raise StorageError(f"Source listing contained an invalid size or missing ETag under prefix {prefix!r}.")
         files.append(SourceFile(key[len(prefix):], size, etag=etag))
     managed = False
     if prefix.endswith("/raw/") and any(file.path == OWNER for file in files):
@@ -293,7 +293,7 @@ def pack_dataset(
             directory = work / "packed"
             _verify_items(directory, index, manifest, raw_bytes, report)
             if kind == "prefix" and prefix is not None and _external_files(catalog, prefix) != (files, skipped, managed):
-                raise StorageError(f"B2 source changed under prefix {prefix!r} during packing.")
+                raise StorageError(f"Source changed under prefix {prefix!r} during packing.")
             note(f"Publishing {len(index['chunks']):,} chunks under prefix {scope.prefix!r}.")
             return _publish(catalog, scope, directory, index_body, index, manifest, raw_bytes, report, note)
         except OSError as error:

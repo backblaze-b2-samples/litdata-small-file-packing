@@ -5,7 +5,7 @@ from botocore.httpsession import URLLib3Session
 from live_b2_probe import install
 
 
-def test_live_recorder_passes_through_attempts_and_keeps_only_safe_metadata(monkeypatch, tmp_path):
+def test_live_recorder_passes_through_mocked_responses_and_keeps_only_safe_metadata(monkeypatch, tmp_path):
     path = tmp_path / "requests.jsonl"
     monkeypatch.setenv("B2_SAMPLE_ROOT", "sample/fixture/")
     monkeypatch.setenv("B2_BUCKET_NAME", "fixture-bucket")

@@ -397,7 +397,7 @@ def test_compare_reports_the_invalid_packed_position(steps, monkeypatch, capsys)
         ("open_dataset", "InputError", 2, "Set B2_SAMPLE_ROOT or pass --prefix with a nonempty prefix."),
         ("check_item", "StorageError", 1, "Item 0 failed packed checksum verification. Repack the dataset."),
         ("compare_sources", "StorageError", 1, "The raw loader stopped. Check memory or lower the worker count."),
-        ("save_run", "TransientStorageError", 1, "B2 upload failed under prefix 'sample/demo/' (RequestTimeout)."),
+        ("save_run", "TransientStorageError", 1, "Could not complete upload under prefix 'sample/demo/' (RequestTimeout)."),
     ],
 )
 def test_compare_shows_expected_library_errors(steps, tmp_path, monkeypatch, capsys, operation, error_type, code, message):
@@ -448,8 +448,8 @@ def test_compare_reports_all_notes_and_periodic_progress(tmp_path, monkeypatch, 
     from examples.bridgedata import compare
 
     def measure(*_, note, report, **__):
-        note("Planned 1 reads per source. Packed total 4096 bytes and about 3 requests.")
-        note("Waiting 1 seconds before raw read.")
+        note("Planned 1 read per source. Packed total 4096 bytes and about 3 requests.")
+        note("Waiting 1 second before raw read.")
         for completed in (0, 16, 33, 48, 68, 82, 100):
             report("Packed read", completed, 100, completed * 10, 1000)
         return _result()
@@ -460,7 +460,7 @@ def test_compare_reports_all_notes_and_periodic_progress(tmp_path, monkeypatch, 
     assert compare.main(["demo", "--report-dir", str(tmp_path), "--device", "cpu"]) == 0
     output = capsys.readouterr()
     assert "4096 bytes and about 3 requests." in output.err
-    assert "Waiting 1 seconds before raw read." in output.err
+    assert "Waiting 1 second before raw read." in output.err
     assert [line.split(" of ")[0] for line in output.err.splitlines() if line.startswith("Packed read")] == [
         "Packed read 0", "Packed read 33", "Packed read 68", "Packed read 100",
     ]

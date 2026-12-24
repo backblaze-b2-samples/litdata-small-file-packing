@@ -155,6 +155,8 @@ def test_upload_reports_safe_cause_and_the_object(
     result = capsys.readouterr()
     assert not result.out
     assert cause in result.err and "sample.bin" in result.err
+    if cause != "AccessDenied":
+        assert f"Could not complete upload for object 'sample.bin' under prefix {ROOT + 'demo/raw/'!r} ({cause})." in result.err
     assert "private-endpoint" not in result.err and BUCKET not in result.err
     if retryable:
         assert 2 <= len(attempts) <= 10

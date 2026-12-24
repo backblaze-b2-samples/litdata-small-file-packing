@@ -101,7 +101,7 @@ def storage_operation(operation: str, prefix: str, *, key: str | None = None) ->
         )
         error_type = TransientStorageError if _transient(source) else StorageError
         error = access_denied(prefix, object_name=where, code=code) if denied else error_type(
-            f"B2 {operation} failed{where} under prefix {prefix!r} ({code})."
+            f"Could not complete {operation}{where} under prefix {prefix!r} ({code})."
         )
     else:
         return

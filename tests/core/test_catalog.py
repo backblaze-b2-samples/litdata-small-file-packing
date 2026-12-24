@@ -219,8 +219,8 @@ def test_failed_delete_preserves_owner(catalog, s3, monkeypatch, failure):
 
     monkeypatch.setattr(s3, "delete_objects", partial)
     messages = {
-        "per-key": "delete errors", "denied": "docs/setup-b2.md#if-it-does-not-work",
-        "unconfirmed": "delete confirmations", "residual": "remain",
+        "per-key": "Delete response reported errors", "denied": "docs/setup-b2.md#if-it-does-not-work",
+        "unconfirmed": "Could not confirm deletion under prefix", "residual": "remain",
     }
     with pytest.raises(StorageError, match=messages[failure]) as error:
         catalog.execute_delete(catalog.plan_delete("demo"))

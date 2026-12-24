@@ -301,7 +301,7 @@ def test_pack_refuses_a_changed_external_object_before_staging(s3, monkeypatch, 
     monkeypatch.setattr(s3, "get_object", update)
     assert invoke("pack", "demo", "--from-prefix", "external/data/", "--json") == 1
     result = capfd.readouterr()
-    assert "changed" in result.err and not result.out
+    assert "Source changed under prefix 'external/data/'." in result.err and not result.out
     assert set(s3.objects) == {key}
 
 
@@ -320,7 +320,7 @@ def test_pack_detects_source_changes_during_optimization(s3, monkeypatch, capfd)
     monkeypatch.setattr(packing, "run_optimizer", change_source)
     assert invoke("pack", "demo", "--from-prefix", source, "--workers", "1", "--json") == 1
     result = capfd.readouterr()
-    assert "source changed" in result.err.lower() and not result.out
+    assert f"Source changed under prefix {source!r} during packing." in result.err and not result.out
     assert set(s3.objects) == {source + "file"}
 
 

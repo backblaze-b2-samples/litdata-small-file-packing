@@ -257,7 +257,7 @@ def test_upload_stops_submitting_after_failure_or_interrupt(s3, input_folder, mo
     assert ROOT + "upload.json" not in s3.objects
     result = capsys.readouterr()
     assert not result.out
-    assert ("Interrupted" if problem == "interrupt" else "failed") in result.err
+    assert ("Interrupted" if problem == "interrupt" else "Could not complete upload") in result.err
     assert backoff_stopped.is_set()
 
 

@@ -1,6 +1,6 @@
 # LitData Small File Packing
 
-Pack any folder of files into LitData chunks on [Backblaze B2 Cloud Storage](https://www.backblaze.com/sign-up/ai-cloud-storage?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-litdata-small-file-packing), then stream the items into your Python training code. The CLI accepts arbitrary file types and keeps each file's relative path and bytes by default. BridgeData V2 is the realistic example. It groups robot camera images and step metadata for PyTorch training.
+Pack a folder of regular files into LitData chunks on [Backblaze B2 Cloud Storage](https://www.backblaze.com/sign-up/ai-cloud-storage?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-litdata-small-file-packing), then stream the items into your Python training code. By default, the CLI keeps relative paths and bytes for all file types. BridgeData V2 is the realistic example. It groups robot camera images and step metadata for PyTorch training.
 
 Use this when the dataset does not fit on the training machine's disk or you want to avoid copying it to every training machine.
 
@@ -35,7 +35,7 @@ Results depend on network, data, and account request limit.
 
 Keep one copy of the dataset in B2 and train on whichever GPU machine you have. LitData streams the packed chunks through B2's [S3-compatible API](https://www.backblaze.com/docs/cloud-storage-s3-compatible-api), so each machine needs disk space for a cache, not for the whole dataset.
 
-With a cache smaller than the dataset, every epoch downloads the data again. B2 includes a free egress allowance, plus free egress to several compute partners. See [current pricing](https://www.backblaze.com/cloud-storage/pricing?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-litdata-small-file-packing).
+With a cache smaller than the dataset, every epoch downloads the data again. B2 offers a free egress allowance and free egress for eligible compute partner transfers. See [current pricing](https://www.backblaze.com/cloud-storage/pricing?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-litdata-small-file-packing).
 
 ## Quick start
 
