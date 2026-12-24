@@ -1,6 +1,6 @@
 # BridgeData V2 walkthrough
 
-This walkthrough downloads about 1.4 GB of robot data and uploads it to B2 as 68,650 files, which the comparisons then read several times. For a shorter run, add `--shards 3` to steps 1 and 2. A full run may go slightly over B2's free egress ([pricing](https://www.backblaze.com/cloud-storage/pricing)).
+This walkthrough downloads about 1.4 GB of robot data and uploads it to B2 as 68,650 files, which the comparisons then read several times. For a shorter run, add `--shards 3` to steps 1 and 2. A full run reads about 19 GB from B2, so egress beyond the free allowance costs at most about $0.20 ([pricing](https://www.backblaze.com/cloud-storage/pricing)).
 
 ## Before you start
 
