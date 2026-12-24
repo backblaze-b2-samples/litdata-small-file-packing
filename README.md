@@ -31,6 +31,8 @@ The [walkthrough](docs/walkthrough.md) reads 23,718 robot steps. On a VM with on
 
 Results depend on network, data, and account request limit.
 
+Some raw-file requests in this run were retried because of the account request limit. With 3 shards there were no retries, and loading took 13.7 s from raw files and 4.8 s packed.
+
 ## Why Backblaze B2
 
 Keep one copy of the dataset in B2 and train on whichever GPU machine you have. LitData streams the packed chunks through B2's [S3-compatible API](https://www.backblaze.com/docs/cloud-storage-s3-compatible-api), so each machine needs disk space for a cache, not for the whole dataset.
@@ -39,11 +41,11 @@ With a cache smaller than the dataset, every epoch downloads the data again. B2 
 
 ## Quick start
 
-Use Python 3.12 and [uv](https://docs.astral.sh/uv/). Create a private bucket and a scoped application key, then export the root from the [B2 setup guide](docs/setup-b2.md). The command uses your environment variables and fills gaps from a local `.env` in the current directory.
+Use Python 3.12 and [uv](https://docs.astral.sh/uv/). Follow the [B2 setup guide](docs/setup-b2.md) to create a private bucket and scoped key and export the root. A `.env` in the current directory fills gaps in your environment.
 
-`b2-dataset-chunks` is a sample separate from the official B2 CLI. Install it globally and clone this repository for the example inputs. If the command is missing from your shell after installation, run `uv tool update-shell` and open a new shell with the same B2 root exported.
+`b2-dataset-chunks` is separate from the official B2 CLI. Install it globally and clone the repo for example inputs. If the command is missing, run `uv tool update-shell` and reopen your shell with the same B2 root exported.
 
-Tests use Python 3.12 with LitData 0.2.78, PyTorch 2.16.0, boto3 1.45.5, and python-dotenv 1.2.4. The BridgeData example adds NumPy 2.5.5 and Pillow 13.0.0. The GPU results above used the versions locked at the [measured commit](docs/evidence.md). A global install can resolve newer versions.
+Tests use Python 3.12, LitData 0.2.78, PyTorch 2.16.0, boto3 1.45.5, and python-dotenv 1.2.4. BridgeData adds NumPy 2.5.5 and Pillow 13.0.0. GPU results use versions locked at the [measured commit](docs/evidence.md). Global installs can resolve newer versions.
 
 ```bash
 uv tool install --python 3.12 git+https://github.com/backblaze-b2-samples/litdata-small-file-packing
@@ -51,7 +53,7 @@ git clone https://github.com/backblaze-b2-samples/litdata-small-file-packing
 cd litdata-small-file-packing
 ```
 
-Pack the example directly from disk. Each text or label file becomes one item. Inspect the new version, export its first file to a fresh directory, and list what is ready in B2.
+Pack each text or label file as one item. Export the first item to a fresh directory and list ready versions in B2.
 
 ```bash
 b2-dataset-chunks pack support-files --folder examples/generic/files

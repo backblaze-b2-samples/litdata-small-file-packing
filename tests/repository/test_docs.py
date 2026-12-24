@@ -25,8 +25,6 @@ PAGES = (
     ROOT / "THIRD_PARTY_NOTICES.md",
     ROOT / "ASSETS.md",
     ROOT / "infra/gpu-vm/README.md",
-    DOCS / "exec-plans/completed/initial-scaffold.md",
-    DOCS / "exec-plans/tech-debt-tracker.md",
     *sorted(DOCS.glob("*.md")),
 )
 LINK = re.compile(r"\[[^\]\n]+\]\(<?([^)>\s]+)>?\)")
