@@ -35,7 +35,7 @@ Results depend on network, data, and account request limit.
 
 Keep one copy of the dataset in B2 and train on whichever GPU machine you have. LitData streams the packed chunks through B2's [S3-compatible API](https://www.backblaze.com/docs/cloud-storage-s3-compatible-api), so each machine needs disk space for a cache, not for the whole dataset.
 
-With a cache smaller than the dataset, every epoch downloads the data again. B2 includes a free egress allowance, plus free egress to several compute partners. See [current pricing](https://www.backblaze.com/cloud-storage/pricing).
+With a cache smaller than the dataset, every epoch downloads the data again. B2 includes a free egress allowance, plus free egress to several compute partners. See [current pricing](https://www.backblaze.com/cloud-storage/pricing?utm_source=github&utm_medium=referral&utm_campaign=ai_artifacts&utm_content=b2ai-litdata-small-file-packing).
 
 ## Quick start
 
@@ -43,7 +43,7 @@ Use Python 3.12 and [uv](https://docs.astral.sh/uv/). Create a private bucket an
 
 `b2-dataset-chunks` is a sample separate from the official B2 CLI. Install it globally and clone this repository for the example inputs. If the command is missing from your shell after installation, run `uv tool update-shell` and open a new shell with the same B2 root exported.
 
-The repository tests Python 3.12 with locked versions of LitData 0.2.76, PyTorch 2.15.0, boto3 1.44.13, and python-dotenv 1.2.4. The BridgeData example also tests NumPy 2.5.5 and Pillow 13.0.0. A global install can resolve newer versions where the dependency constraints allow them.
+Tests use Python 3.12 with LitData 0.2.78, PyTorch 2.16.0, boto3 1.45.5, and python-dotenv 1.2.4. The BridgeData example adds NumPy 2.5.5 and Pillow 13.0.0. The GPU results above used the versions locked at the [measured commit](docs/evidence.md). A global install can resolve newer versions.
 
 ```bash
 uv tool install --python 3.12 git+https://github.com/backblaze-b2-samples/litdata-small-file-packing

@@ -15,8 +15,8 @@ ROOT = next(package for package in PACKAGES if package["source"] == {"editable":
 
 def test_litdata_uses_the_version_verified_for_b2_transport():
     requirements = [Requirement(value) for value in PROJECT["project"]["dependencies"]]
-    assert [str(item.specifier) for item in requirements if item.name == "litdata"] == ["==0.2.76"]
-    assert [package["version"] for package in PACKAGES if package["name"] == "litdata"] == ["0.2.76"]
+    assert [str(item.specifier) for item in requirements if item.name == "litdata"] == ["==0.2.78"]
+    assert [package["version"] for package in PACKAGES if package["name"] == "litdata"] == ["0.2.78"]
 
 
 def test_lock_agrees_with_project_dependencies():

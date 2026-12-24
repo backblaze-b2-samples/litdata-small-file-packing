@@ -13,7 +13,7 @@ license-files = ["LICENSE"]
 dependencies = [
     "boto3>=1.44.13",
     # Pinned exactly: the B2 transport boundary is verified against this version.
-    "litdata==0.2.76",
+    "litdata==0.2.78",
     "python-dotenv>=1.2.4",
     "torch>=2.15.0",
 ]

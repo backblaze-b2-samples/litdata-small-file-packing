@@ -64,7 +64,7 @@ def _result():
         }
 
     return {
-        "version": "v4", "region": "us-west-004", "read_order": ["packed", "raw", "raw", "packed", "packed", "raw"],
+        "version": "v4", "region": "fixture-region", "read_order": ["packed", "raw", "raw", "packed", "packed", "raw"],
         "packed_prefix": PRIVATE[0], "raw_prefix": PRIVATE[-1],
         "configuration": {
             "packed_workers": 2, "raw_workers": 2, "raw_threads": 32, "repeats": 3, "cooldown": 0,
@@ -239,7 +239,7 @@ def test_reports_match_local_and_published_content_and_use_measured_runs(s3, tmp
     assert f"| Commit | {expected_commit} |" in report
     assert data["environment"]["commit"] == expected_commit
     assert len(git_calls) == 2
-    assert data["environment"]["b2_region"] == "us-west-004"
+    assert data["environment"]["b2_region"] == "fixture-region"
     assert data["configuration"]["lr"] == 0.001
     assert data["packed"]["runs"][0]["requests"]["extra_attempts"] == 1
     assert data["raw"]["runs"][0]["requests"]["extra_attempts"] == 2
