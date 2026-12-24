@@ -283,6 +283,13 @@ def test_open_snapshot_verifies_once_resolves_newest_and_cleans_up(s3, published
     assert not snapshot.exists() and caller_file.exists()
 
 
+def test_small_cache_opens_without_the_library_size_warning(published, caplog):
+    from b2_dataset_chunks import open_dataset
+
+    dataset = open_dataset("demo", max_cache_size="100MB")
+    assert len(dataset) and "max_cache_size" not in caplog.text
+
+
 @pytest.mark.parametrize(("field", "invalid", "error"), [
     ("index_sha256", "0" * 64, "digest"),
     ("item_count", 11, "item count"),
