@@ -226,10 +226,8 @@ PrepareChunksThread._report_crash = _report_stream_crash
 
 
 @contextmanager
-def _ignore_small_cache_warning(enabled: bool):
-    if not enabled:
-        yield
-        return
+def _ignore_small_cache_warning():
+    # The warning assumes 64 MB chunks and advises a 25 GB cache, whatever the dataset size.
     logger = logging.getLogger("litdata.streaming.dataset")
     caller = get_ident()
 
@@ -413,7 +411,7 @@ def open_verified_version(
         transport.request_log = b2.request_log
         transport.bucket = b2.bucket
         transport.quiet_prefetch_errors = _cache_budget is not None
-        with _ignore_small_cache_warning(transport.quiet_prefetch_errors):
+        with _ignore_small_cache_warning():
             reader = VerifiedDataset(
                 scope, receipt, path,
                 input_dir=Dir(path=str(directory), url=f"s3://{b2.bucket}/{quote(prefix.rstrip('/'), safe='/')}"),
