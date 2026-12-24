@@ -422,6 +422,8 @@ def test_compare_shows_expected_library_errors(steps, tmp_path, monkeypatch, cap
     output = capsys.readouterr()
     assert not output.out
     assert output.err.splitlines()[-1] == f"Error: {message}"
+    if operation == "open_dataset":
+        assert output.err.splitlines()[-2] == "Checking stored objects for dataset 'demo'."
 
 
 def test_compare_reports_all_notes_and_periodic_progress(tmp_path, monkeypatch, capsys):

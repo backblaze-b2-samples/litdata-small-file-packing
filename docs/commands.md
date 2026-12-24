@@ -16,7 +16,7 @@ Configure B2 using the [setup guide](setup-b2.md). Pass subcommand options after
 
 ### CLI help and version
 
-Find commands or show the installed version. [`build_parser`](../src/b2_dataset_chunks/cli.py#L345)
+Find commands or show the installed version. [`build_parser`](../src/b2_dataset_chunks/cli.py#L348)
 
 Usage `b2-dataset-chunks --help` or `b2-dataset-chunks --version`
 
@@ -114,7 +114,7 @@ Writes `owner.json`, `benchmark.md`, and the completed `run.json` to B2.
 
 ### List
 
-Show ready and unfinished uploads, versions, and runs. Entries with invalid completion JSON appear as damaged. The cleanup command for a damaged raw upload also removes the dataset's packed versions. Omit the dataset to list the configured root. [`list_command`](../src/b2_dataset_chunks/cli.py#L278)
+Show ready and unfinished uploads, versions, and runs. Entries with invalid completion JSON appear as damaged. The cleanup command for a damaged raw upload also removes the dataset's packed versions. Omit the dataset to list the configured root. [`list_command`](../src/b2_dataset_chunks/cli.py#L281)
 
 Usage `b2-dataset-chunks list [DATASET] [options]`
 
@@ -130,7 +130,7 @@ Writes nothing to B2.
 
 ### Delete
 
-Preview permanent removal of owned object versions and delete markers. Review the preview before confirming. If missing or invalid completion records hide the raw source of a packed version outside the deletion plan, deletion stops and identifies the version to repair or remove separately. [`delete`](../src/b2_dataset_chunks/cli.py#L301)
+Preview permanent removal of owned object versions and delete markers. Review the preview before confirming. If missing or invalid completion records hide the raw source of a packed version outside the deletion plan, deletion stops and identifies the version to repair or remove separately. [`delete`](../src/b2_dataset_chunks/cli.py#L304)
 
 Usage `b2-dataset-chunks delete DATASET [options]`
 
@@ -245,7 +245,7 @@ Writes `owner.json`, `comparison.md`, `comparison.json`, and the completed `run.
 
 ### Train on BridgeData
 
-Train ResNet-18 on packed BridgeData items with a 4 GB chunk cache, then verify the stored checkpoint. Train again to replace a checkpoint from the previous model. The version defaults to the newest ready version. [`main`](../examples/bridgedata/train.py#L243)
+Train ResNet-18 on packed BridgeData items with a 4 GB chunk cache, then verify the stored checkpoint. Train again to replace a checkpoint from the previous model. The version defaults to the newest ready version. [`main`](../examples/bridgedata/train.py#L244)
 
 Usage `python -m examples.bridgedata.train DATASET [VERSION] [options]`
 

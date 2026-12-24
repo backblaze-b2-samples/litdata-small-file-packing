@@ -661,7 +661,7 @@ def test_packed_shutdown_error_does_not_hide_interrupt(s3, monkeypatch, capsys, 
     if interrupted:
         assert main(["benchmark", "sample", *INLINE]) == 130
         capture = capsys.readouterr()
-        assert not capture.out and capture.err == "Interrupted.\n"
+        assert not capture.out and capture.err.splitlines()[-1] == "Interrupted."
     else:
         with pytest.raises(RuntimeError, match="worker shutdown failed"):
             main(["benchmark", "sample", *INLINE])

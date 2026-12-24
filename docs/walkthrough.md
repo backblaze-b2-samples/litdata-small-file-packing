@@ -182,7 +182,7 @@ python -m examples.bridgedata.train bridge --report-dir .work/bridgedata/reports
 
 ## 9. List what is stored
 
-**Reusable**. List the dataset's ready raw upload, version, and runs. If an upload or pack was interrupted, the listing also shows its unfinished objects and the cleanup command. See [`list_command`](../src/b2_dataset_chunks/cli.py#L278).
+**Reusable**. List the dataset's ready raw upload, version, and runs. If an upload or pack was interrupted, the listing also shows its unfinished objects and the cleanup command. See [`list_command`](../src/b2_dataset_chunks/cli.py#L281).
 
 ```bash
 b2-dataset-chunks list bridge
@@ -194,7 +194,7 @@ b2-dataset-chunks list bridge
 
 ## 10. Delete the dataset
 
-**Reusable**. Preview permanent deletion of the raw objects, packed version, and run files owned by the sample for this dataset. Review the prefix before confirming at the prompt. See [`delete`](../src/b2_dataset_chunks/cli.py#L301).
+**Reusable**. Preview permanent deletion of the raw objects, packed version, and run files owned by the sample for this dataset. Review the prefix before confirming at the prompt. See [`delete`](../src/b2_dataset_chunks/cli.py#L304).
 
 ```bash
 b2-dataset-chunks delete bridge

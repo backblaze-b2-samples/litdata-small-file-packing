@@ -91,6 +91,7 @@ def _parser() -> argparse.ArgumentParser:
 
 
 def _prepare(args: argparse.Namespace, shuffle_seed: int) -> tuple[str, int, float, dict, dict]:
+    emit(f"Checking stored objects for dataset {args.dataset!r}.", progress=True)
     with TemporaryDirectory(prefix="bridge-metadata-") as cache:
         dataset = open_dataset(args.dataset, args.version, prefix=args.prefix, shuffle=False,
                                seed=shuffle_seed, cache_dir=cache)

@@ -34,6 +34,22 @@ def folder(tmp_path):
     return path
 
 
+@pytest.mark.parametrize("command", ["pack", "inspect", "benchmark"])
+def test_commands_announce_the_object_check_before_any_request(s3, monkeypatch, capsys, tmp_path, command):
+    from b2_dataset_chunks.storage import StorageError
+
+    def stop(*args, **kwargs):
+        raise StorageError("Fixture stop.")
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(s3, "get_paginator", stop)
+    monkeypatch.setattr(s3, "get_object", stop)
+    assert invoke(command, "demo", "--json") == 1
+    result = capsys.readouterr()
+    assert not result.out
+    assert result.err.splitlines() == ["Checking stored objects for dataset 'demo'.", "Error: Fixture stop."]
+
+
 def test_installed_command_help_and_version_work_from_another_directory(tmp_path):
     for flag, expected in [
         ("--help", ("usage:", "upload", "list", "delete")),

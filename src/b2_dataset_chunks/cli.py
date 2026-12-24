@@ -177,6 +177,7 @@ def upload(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Re
 def pack(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:
     from .packing import pack_dataset
 
+    reporter.note(f"Checking stored objects for dataset {args.dataset!r}.")
     receipt = pack_dataset(
         catalog, args.dataset, folder=args.folder, from_prefix=args.from_prefix,
         chunk_bytes=args.chunk_size, workers=args.workers, include_sensitive=args.include_sensitive_files,
@@ -236,6 +237,7 @@ def _comparison_option(name: str, value: str) -> int | float:
 def inspect(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:
     from .inspection import inspect_item
 
+    reporter.note(f"Checking stored objects for dataset {args.dataset!r}.")
     data = inspect_item(
         catalog, args.dataset, args.version, args.index, args.export_dir, note=reporter.note,
     )
@@ -254,6 +256,7 @@ def inspect(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> R
 def benchmark_command(args: argparse.Namespace, catalog: Catalog, reporter: Reporter) -> Result:
     from .benchmark import benchmark
 
+    reporter.note(f"Checking stored objects for dataset {args.dataset!r}.")
     data = benchmark(
         catalog, args.dataset, args.version, packed_workers=args.packed_workers, raw_workers=args.raw_workers,
         raw_threads=args.raw_threads, repeats=args.repeats, cooldown=args.cooldown, report_dir=args.report_dir,
