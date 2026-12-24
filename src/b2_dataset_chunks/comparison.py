@@ -3,7 +3,7 @@ import os
 import re
 import struct
 from collections.abc import Callable
-from contextlib import ExitStack, contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext, suppress
 from dataclasses import dataclass, field, replace
 from functools import partial
 from pathlib import Path
@@ -227,6 +227,18 @@ class _CachePeak:
         self.thread.join()
 
 
+def _keep_exit_visible(_worker: int) -> None:
+    # On macOS, sharing tensors starts a helper process in each worker. If it inherits the pipe that signals
+    # the worker's exit, PyTorch waits five seconds per worker after the read has finished.
+    try:
+        descriptors = [int(name) for name in os.listdir("/dev/fd")]
+    except OSError:
+        return
+    for descriptor in descriptors:
+        with suppress(OSError):
+            os.set_inheritable(descriptor, False)
+
+
 @contextmanager
 def _loader(sources, source, work, rows_file, order, options, transform, collate, materialized, open_version, cache_limit):
     from litdata import StreamingDataLoader
@@ -238,6 +250,7 @@ def _loader(sources, source, work, rows_file, order, options, transform, collate
     loader_options = {
         "batch_size": batch_size, "num_workers": workers, "drop_last": False,
         "multiprocessing_context": "spawn" if workers else None,
+        "worker_init_fn": _keep_exit_visible if workers else None,
     }
     with ExitStack() as stack:
         if source == "packed":
