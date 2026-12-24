@@ -91,6 +91,7 @@ def test_train_keeps_metrics_local_and_verifies_the_readback(
     def open_dataset(dataset, version, **options):
         assert (dataset, version, options["prefix"]) == ("example", None, "sample/test/")
         assert options["shuffle"] is False and options["max_cache_size"] == "4GB"
+        assert options["max_pre_download"] == 2
         return Dataset(training_items)
 
     if mode == "corrupt":

@@ -7,6 +7,8 @@ import subprocess
 import sys
 from functools import partial
 from pathlib import Path
+from threading import Lock
+from time import sleep
 
 import pytest
 from fake_s3 import FakeS3
@@ -281,6 +283,33 @@ def test_open_snapshot_verifies_once_resolves_newest_and_cleans_up(s3, published
     del ds
     gc.collect()
     assert not snapshot.exists() and caller_file.exists()
+
+
+def test_explicit_prefetch_limit_bounds_concurrent_downloads(published, monkeypatch):
+    from b2_dataset_chunks import litdata_io, open_dataset
+
+    lock = Lock()
+    active = peak = 0
+    download = litdata_io._B2Downloader.download_file
+
+    def slow_download(self, remote, local):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        try:
+            sleep(0.05)
+            download(self, remote, local)
+        finally:
+            with lock:
+                active -= 1
+
+    monkeypatch.setenv("LITDATA_ASYNC_CHUNK_PREFETCH", "1")
+    monkeypatch.setattr(litdata_io._B2Downloader, "download_file", slow_download)
+    dataset = open_dataset("demo", max_pre_download=2)
+    assert len(dataset.packed_chunks) >= 4
+    assert sorted(item["index"] for item in dataset) == list(range(12))
+    assert peak == 2
 
 
 def test_small_cache_opens_without_the_library_size_warning(published, caplog):

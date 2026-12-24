@@ -204,7 +204,8 @@ def _main(argv: list[str] | None) -> int:
         emit(f"Checking stored objects for dataset {args.dataset!r}.", progress=True)
         # LitData uses NumPy's unsigned 32-bit shuffle seed.
         dataset = open_dataset(
-            args.dataset, args.version, prefix=args.prefix, shuffle=False, seed=args.seed % 2**32, max_cache_size="4GB",
+            args.dataset, args.version, prefix=args.prefix, shuffle=False, seed=args.seed % 2**32,
+            max_cache_size="4GB", max_pre_download=training.CHUNKS_AHEAD,
         )
         # Inspect one item before starting the training passes.
         first = dataset[0] if len(dataset) else {}

@@ -108,6 +108,7 @@ def test_compare_releases_preparation_and_warms_each_run_from_the_same_seed(
     def open_dataset(dataset, requested, **options):
         nonlocal reader, cache_path
         assert (dataset, requested, options["prefix"]) == ("demo", None, "sample/test/")
+        assert options["max_pre_download"] == 2
         instance = Dataset([item for _, item in steps])
         reader = weakref.ref(instance)
         cache_path = Path(options["cache_dir"])
@@ -424,6 +425,23 @@ def test_compare_shows_expected_library_errors(steps, tmp_path, monkeypatch, cap
     assert output.err.splitlines()[-1] == f"Error: {message}"
     if operation == "open_dataset":
         assert output.err.splitlines()[-2] == "Checking stored objects for dataset 'demo'."
+
+
+def test_compare_shows_why_the_metadata_pass_stopped(steps, tmp_path, monkeypatch, capsys):
+    from examples.bridgedata import compare
+    from examples.bridgedata.catalog import BridgeDataError
+
+    class Dataset(FixedOrderItems):
+        def reset(self):
+            pass
+
+    def fail(*_, **__):
+        raise BridgeDataError("Could not read packed steps.")
+
+    monkeypatch.setattr(compare, "open_dataset", lambda *_, **__: Dataset([item for _, item in steps]))
+    monkeypatch.setattr(compare.training, "_scan_metadata", fail)
+    assert compare.main(["demo", "--device", "cpu", "--report-dir", str(tmp_path)]) == 1
+    assert capsys.readouterr().err.splitlines()[-1] == "Error: Could not read packed steps."
 
 
 def test_compare_reports_all_notes_and_periodic_progress(tmp_path, monkeypatch, capsys):

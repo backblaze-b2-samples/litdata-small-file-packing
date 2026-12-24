@@ -29,6 +29,8 @@ from .catalog import BridgeDataError
 STD_FLOOR = 1e-6
 GRIPPER_THRESHOLD = 0.5
 DEFAULT_EPOCHS = 4
+# Chunks each loader worker downloads ahead. More at once would share the same link and arrive later.
+CHUNKS_AHEAD = 2
 DEFAULT_WORKERS = 8
 DEFAULT_LR = 1e-3
 PATIENCE = 3
@@ -132,7 +134,7 @@ def _read_rows(
     except Exception:
         # Loader exceptions can contain worker tracebacks, paths, and transport details.
         raise BridgeDataError(
-            "Could not read packed steps with loader workers. Check the dataset or retry with --workers 0."
+            "Could not read packed steps with loader workers. Check the dataset and the connection to B2, then try again."
         ) from None
     raise BridgeDataError("Could not decode a packed BridgeData step. Prepare the shard again and repack it.")
 
