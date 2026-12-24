@@ -130,7 +130,7 @@ def test_mixed_folder_packs_without_writing_raw_objects(s3, folder, tmp_path, ca
     assert all(key.startswith(data["prefix"]) for key in s3.objects)
     manifest, receipt = assert_published_bytes(s3, data["prefix"], expected, tmp_path)
     assert manifest["source"] == {"kind": "folder", "prefix": None}
-    assert receipt["litdata_version"] == "0.2.76"
+    assert receipt["litdata_version"] == "0.2.78"
 
 
 def test_one_oversized_item_with_four_workers(s3, folder, tmp_path, capfd):
